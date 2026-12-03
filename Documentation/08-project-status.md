@@ -177,9 +177,9 @@ Things that work, but not the way you'd hope.
 
 Older versions of the README described commands that never existed or were removed. To be explicit:
 
-**`build`, `chat`, `fix`, `edit`, `review`, `suggest`, `resume`, `watch` do not exist.** What does: a bare prompt, interactive mode, and `init`, `doctor`, `verify`, `models test`, `config list`, `config get`. See [CLI Reference](04-cli-reference.md#commands-that-no-longer-exist).
+**`build`, `chat`, `fix`, `edit`, `review`, `suggest`, `resume`, `watch` do not exist.** What does: a bare prompt, interactive mode, and `init`, `doctor`, `verify`, `log`, `models test`, `config list`, `config get`, `skills`, `mcp`, `memory`, `decide`. See [CLI Reference](04-cli-reference.md).
 
-**There is no `rudra skills` command yet**, and no `config set` — configuration is read-only from the CLI, so you edit the TOML.
+**There is no `config set`** — configuration is read-only from the CLI, so you edit the TOML.
 
 **These settings are ignored:** `MAX_AGENTS`, `MAX_ITERATIONS`, `CHECKPOINT_INTERVAL`, `TAVILY_API_KEY`, `USE_DUCKDUCKGO`.
 

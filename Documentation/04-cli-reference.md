@@ -8,8 +8,14 @@ Everything `rudra` accepts. It's a short list — that's deliberate.
 - [`rudra init`](#rudra-init)
 - [`rudra config`](#rudra-config)
 - [`rudra doctor`](#rudra-doctor)
+- [`rudra verify`](#rudra-verify)
 - [Global flags](#global-flags)
 - [Exit codes](#exit-codes)
+- [`rudra skills`](#rudra-skills)
+- [`rudra mcp`](#rudra-mcp)
+- [`rudra memory`](#rudra-memory)
+- [`rudra decide`](#rudra-decide)
+- [`rudra log`](#rudra-log)
 - [Commands that no longer exist](#commands-that-no-longer-exist)
 
 ---
@@ -240,19 +246,37 @@ reasoning is in [Configuration](02-configuration.md).
 
 ## `rudra doctor`
 
-Checks the whole setup and prints a table.
+Checks the whole setup and prints one table. It changes nothing.
 
 ```bash
 rudra doctor              # includes a live model check
 rudra doctor --offline    # skip the network, check everything else
+rudra doctor -d PATH      # check another project
 ```
 
-It reports which config files were found and in what order, which `.env` was
-read, whether the `.rudra/` layout is intact, the pinned versus installed
-`deepagents` version, and — prominently — that permission mode is **not
-enforced** yet.
+| Row | What it tells you |
+|---|---|
+| `project`, `config (user)`, `config (project)`, `.env` | Which folder is checked and which config files were found |
+| `.rudra layout` | Whether `rudra init` has been run here |
+| `.mcp.json`, `mcp: <name>` | Whether the file parses, and whether each server's command is on `PATH`. Servers are **not started** — `rudra mcp test` does that |
+| `stale checkpoints.db` | Only shown when an old, unused file is left over. Safe to delete |
+| `memory` | How many memories this project holds, or `fail — unreadable` when the store cannot be opened |
+| `memory model` | Whether the ~80 MB embedding model has been downloaded |
+| `mempalace config` | Only shown when you have `~/.mempalace/config.json`: it is deliberately ignored |
+| `memory export` | Whether a markdown copy exists in `.rudra/memory/export/` |
+| `ripgrep` | Whether `rg` is on `PATH`. Without it, searches fall back to a slower Python search |
+| `deepagents` | Installed versus pinned version |
+| `permissions` | The mode (`ask`, `auto`, `plan`), how many allow and deny rules you have, and whether any built-in deny rule is switched off with `floor_disable` |
+| `context window` | Whether every role sets `context_tokens`. A missing one changes when tool results are moved out of context, when summarization triggers, and how much memory is recalled |
+| `shell` | Whether the `execute` tool exists, and whether `--auto` may run commands |
+| `laya` | Whether the decision model is installed for your platform. See [laya](16-laya.md) |
+| `model (<roles>)` | One row per distinct endpoint: reachable, and able to call tools. Skipped with `--offline` |
 
-MCP servers, skills, and memory aren't checked because they don't exist yet.
+Skills are not checked here. Use [`rudra skills validate`](#rudra-skills).
+
+It exits **1** when any row reads `fail` or `error`, so it works in a setup
+script. `warn` and `-` are not failures, and neither is a missing `.rudra/`
+layout, which is what an uninitialised project looks like.
 
 ---
 
@@ -589,6 +613,55 @@ Completed: implement the farewell function in greet.py. Files: greet.py, test_gr
 
 `import` reads that tree back exactly — same rooms, same authors. Importing twice is
 safe; memories are content-addressed, so a repeat is an update rather than a duplicate.
+
+---
+
+## `rudra decide`
+
+Calibration for laya, the small decision model. **[laya](16-laya.md)** is the full
+guide: what it decides, why calibration matters, and the PyTorch requirement.
+
+```bash
+rudra decide status           # which backend is active, which decisions are calibrated
+rudra decide fit              # learn calibration from your archived runs
+rudra decide fit --runs PATH  # fit from a different archive root
+```
+
+`fit` reads the run archive (`$XDG_STATE_HOME/rudra/runs/` — every project on this
+machine) and writes `calibration.json` to `$XDG_STATE_HOME/rudra/calibration/`.
+Calibration is **per machine**, never per project, and never committed. Fitting needs
+PyTorch; loading the result does not.
+
+A decision with too few labelled rows stays **zero-shot**, and `fit` writes nothing at all
+when no decision could be calibrated — it never invents a number. Its output table gives the
+row count and verdict for each decision.
+
+With `[decide] auto_fit = true` (the default), the same fit runs at the end of a run once
+at least 5 new runs have been archived since the last one, provided PyTorch is installed.
+On Apple Silicon's MLX build that means running `fit` by hand once — see
+[laya](16-laya.md).
+
+When laya is not installed or `backend = "off"`, both commands say so and do nothing.
+
+---
+
+## `rudra log`
+
+Replay a past run's trace, rendered exactly as it was shown live.
+
+```bash
+rudra log                     # list this project's recorded runs
+rudra log --last              # replay the most recent one
+rudra log --run <id>          # replay one run
+rudra log --last --role coder # only one agent's lines (planner, coder, tester, reviewer)
+```
+
+It reads `.rudra/run/transcripts/`, which keeps the newest 20 runs. Payloads were capped at
+2000 characters when they were written. The complete record is
+`.rudra/run/logs/debug-<id>.jsonl`.
+
+It exits **1** when the project has no transcripts or the `--run` id is unknown, and lists
+the known runs in that case.
 
 ---
 
