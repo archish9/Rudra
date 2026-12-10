@@ -606,7 +606,7 @@ anything.
 | `run/logs/tests.log` | volatile | `testing/runner.py:155` | humans, the `run_tests` tool | The last test run's full output, which the tool's own result only tails. Copied out by `archive.py` |
 | `run/repl_history` | volatile | `cli_repl.build_session` | prompt_toolkit | Per project. A read-only project loses history, never the REPL |
 | `run/transcripts/<id>.jsonl` | volatile | `trace/transcript.py`, every run | humans, `rudra log` | One JSON object per `TraceEvent`, appended and flushed per event. Payloads capped at 2000 chars, newest 20 runs kept. Written by default — safe only because redaction happens where the event is built, not in the renderer |
-| `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries two kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok) and `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard). `_JsonLines.format` promotes `record.event` to the top level |
+| `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries three kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok), `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard) and `{"kind": "prompt"}` (OPEN-187: role, `system_digest`, `system_chars`, `system_changed`, `tail_text`, and the `system_text` only when the digest changed; `[agent] prompt_log` / `--no-prompt-log` turns it off). `_JsonLines.format` promotes `record.event` to the top level |
 | `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
 | `run/artifacts/` | volatile | deepagents eviction + summarization | the agent, via `/artifacts/` | Kept out of the project by `artifacts_root` |
 | `memory/export/` | durable | `rudra memory export` | `rudra memory import` | The portable markdown copy. `exporter.export_palace` is **not** used — it resolves collection and backend from the user's global config |
@@ -950,8 +950,9 @@ maintainer does not have, weeks later, with no ability to re-run anything.
   new sink, no new file and no new config key. Give it a `kind` and name that
   string as a module constant.
 - **A record is not a `TraceEvent` unless it describes something that was DONE.**
-  `TraceKind` is the vocabulary for actions; `model_call` and `subagent_done` are
-  measurements and sit beside it. Do not widen `TraceKind` to hold timings.
+  `TraceKind` is the vocabulary for actions; `model_call`, `subagent_done` and
+  `prompt` (OPEN-187) are measurements and sit beside it. Do not widen
+  `TraceKind` to hold timings or prompts.
 - **Bookkeeping may never end a run.** Every writer here swallows its own failure.
 - **Never put a secret in a diagnostic.** Redaction happens where the event is
   built, not where it is rendered; `archive.py` records the models a run used and
@@ -973,6 +974,8 @@ project is gone:
 | Which call was slow? | `debug-<id>.jsonl` | `"kind": "model_call"`, including the summariser's as role `summariser` |
 | Which invocation was the runaway? | `debug-<id>.jsonl` | `"kind": "subagent_done"` — sort by `seconds`, then read `tools` |
 | What was it thinking? | `debug-<id>.jsonl` | `"kind": "tool_call"` / `"ai_text"`, uncapped. With `--stream`, `ai_text` is one record per LINE — join consecutive records of one role+namespace |
+| What was it actually asked? | `debug-<id>.jsonl` | `"kind": "prompt"` (OPEN-187). `system_text` appears only on the call where the head **changed**, so search *backwards* from the call you care about; `tail_text` on every record is that call's last message. `--no-prompt-log` or `[agent] prompt_log = false` suppresses it |
+| Is the cacheable head stable? | `debug-<id>.jsonl` | count distinct `system_digest` per role over the `"kind": "prompt"` records. One per **invocation** is expected today; one per **run** is what OPEN-194 is trying to reach, and the number this record exists to make countable |
 | What did Rudra stop, and why? | `debug-<id>.jsonl` | `"kind": "notice"` — `guard`, `retry`, `suspended` |
 | Which task, how many tries, how long? | `ledger.json` | `seconds`, `attempts`, `halts`, `run_errors`, `files_touched`, `convergence`, `dependency_gates`, `unblocks` |
 | Did the gate pass, and on whose interpreter? | `verify.log` | the `command:` line of each stage. A Python venv's test command reads `<venv>/bin/python -m pytest` |

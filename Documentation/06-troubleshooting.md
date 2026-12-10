@@ -473,6 +473,31 @@ For *which* call missed rather than the role's total, each
 If every role shows `cache_reads: 0`, your endpoint does not report the
 field — the number is unavailable, not zero.
 
+### What was Rudra actually asked, and did its prompt head move?
+
+`debug-<run-id>.jsonl` records the outgoing prompt as a `"kind": "prompt"`
+line, one per model call. It carries:
+
+- `system_digest` — a short hash of the system prompt as sent.
+- `system_changed` — `true` on the call where the head differed from the
+  previous one for that role.
+- `system_text` — the system prompt itself, **present only when
+  `system_changed` is true.** To read what a given call was asked, search
+  *backwards* from it to the nearest record that carries `system_text`.
+- `tail_text` — the call's last message, on every record.
+
+Secrets are redacted and the text is truncated (a cut is marked
+`…[truncated]`), so the record is safe to attach to a bug report.
+
+To see whether the cacheable head is churning, count the distinct
+`system_digest` values a role shows. A new value means the server's prefix
+cache had to re-read the head from that point, which costs real time — so a
+role with one digest per call is re-prefilling its whole head every call. One
+digest for the whole run is the ideal the prefix cache rewards.
+
+Turn the record off for one run with `--no-prompt-log`, or for good with
+`[agent] prompt_log = false`.
+
 ### The clock says an hour, Rudra says twenty minutes
 
 Your machine went to sleep mid-run. An unattended `--auto` run holds no
