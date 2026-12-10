@@ -273,6 +273,7 @@ def cli_layer(
     *,
     allow_mcp: bool | None = None,
     stream_tokens: bool | None = None,
+    prompt_log: bool | None = None,
     allow_known_bad: bool | None = None,
 ) -> dict[str, Any]:
     """Layer 5. Only flags the user actually passed appear."""
@@ -282,6 +283,8 @@ def cli_layer(
         agent["verbose"] = verbose
     if stream_tokens is not None:
         agent["stream_tokens"] = stream_tokens
+    if prompt_log is not None:
+        agent["prompt_log"] = prompt_log
     if agent:
         layer["agent"] = agent
     if permission_mode is not None:

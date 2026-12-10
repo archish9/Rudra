@@ -334,12 +334,40 @@ def test_an_agent_boolean_must_actually_be_a_boolean(tmp_path: Path) -> None:
     untruncated-payload tracing and token streaming.
     """
     (tmp_path / ".rudra").mkdir()
-    for key in ("verbose", "stream_tokens"):
+    for key in ("verbose", "stream_tokens", "prompt_log"):
         (tmp_path / ".rudra" / "config.toml").write_text(
             f'[agent]\n{key} = "false"\n', encoding="utf-8"
         )
         with pytest.raises(ConfigError, match=f"{key} in .agent. must be true or false"):
             build_config(project_root=tmp_path)
+
+
+def test_prompt_log_defaults_to_true(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """OPEN-187: the outgoing-prompt record is on by default, like debug_log."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    assert build_config(project_root=tmp_path).agent.prompt_log is True
+
+
+def test_prompt_log_can_be_turned_off_in_toml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        "[agent]\nprompt_log = false\n", encoding="utf-8"
+    )
+    assert build_config(project_root=tmp_path).agent.prompt_log is False
+
+
+def test_an_unknown_agent_key_is_still_fatal(tmp_path: Path) -> None:
+    """Adding prompt_log did not widen what [agent] accepts (the key set is
+    closed and an unknown key still suggests the nearest valid name)."""
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        "[agent]\nprompt_logg = true\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=r"Unknown key 'prompt_logg' in \[agent\]"):
+        build_config(project_root=tmp_path)
 
 
 def test_a_scalar_where_a_table_belongs_is_a_config_error_not_a_traceback(tmp_path: Path) -> None:

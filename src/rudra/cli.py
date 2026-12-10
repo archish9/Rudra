@@ -1492,6 +1492,16 @@ def main(
             "it off for one run; [agent] debug_log = false turns it off for good."
         ),
     ),
+    prompt_log: Optional[bool] = typer.Option(
+        None,
+        "--prompt-log/--no-prompt-log",
+        help=(
+            "Record the outgoing prompt in the debug log: the system prompt's "
+            "digest on every model call, its full text only when it changes "
+            "(OPEN-187). On by default. --no-prompt-log turns it off for one "
+            "run; [agent] prompt_log = false turns it off for good."
+        ),
+    ),
     version: bool = typer.Option(
         False,
         "--version",
@@ -1564,6 +1574,10 @@ def main(
         # `rudra --stream` behaved exactly like `--verbose` while three
         # documents said it turned token streaming on (CR-G1).
         stream_tokens=True if stream else None,
+        # Three-state, resolved by the layered merge against [agent] prompt_log,
+        # not collapsed here: the project's rule is that a flag must not erase
+        # the difference between "the user asked for less" and "said nothing".
+        prompt_log=prompt_log,
         permission_mode=permission_mode,
         allow_shell=True if allow_shell else None,
         allow_mcp=True if allow_mcp else None,

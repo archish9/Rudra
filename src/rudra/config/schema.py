@@ -131,6 +131,15 @@ class AgentConfig:
     # a flag to. Uncapped and unfiltered, so it is bounded by retention
     # rather than by size -- newest 20 runs, and .rudra/run/ is gitignored.
     debug_log: bool = True
+    # Record the outgoing prompt in the debug log (OPEN-187): the system
+    # prompt's digest on every model call, its full text only when the digest
+    # changes. On by default, like debug_log, because the item exists because
+    # its ABSENCE cost a same-day answer -- and a prompt is not a new class of
+    # exposure, since debug_log already records write_file bodies (project
+    # source) in full. Its own key, not debug_log's, so a user who wants
+    # timings without the one record that can be large on every call can say so
+    # with --no-prompt-log.
+    prompt_log: bool = True
     # Copy this run's evidence -- usage.json, the ledger, the debug log and
     # the transcript -- out of the project and into
     # $XDG_STATE_HOME/rudra/runs/ when the run ends (OPEN-68). On by
@@ -352,6 +361,7 @@ DEFAULTS: dict[str, Any] = {
         "max_invocation_seconds": 1200,
         "stream_tokens": False,
         "debug_log": True,
+        "prompt_log": True,
         "run_archive": True,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},

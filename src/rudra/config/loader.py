@@ -68,6 +68,7 @@ _AGENT_KEYS = frozenset(
         "max_invocation_seconds",
         "stream_tokens",
         "debug_log",
+        "prompt_log",
         "run_archive",
     }
 )
@@ -207,7 +208,7 @@ def validate(
     # `debug_log` joined the list with OPEN-7 for the same reason, and it
     # defaults to ON -- so the truthiness bug there would be inverted and
     # worse: `debug_log = "false"` would keep writing the log.
-    for key in ("verbose", "stream_tokens", "debug_log", "run_archive"):
+    for key in ("verbose", "stream_tokens", "debug_log", "prompt_log", "run_archive"):
         value = agent.get(key)
         if value is not None and not isinstance(value, bool):
             raise ConfigError(f"{key} in [agent] must be true or false, got {value!r}.")
@@ -579,6 +580,7 @@ def build_config(
     allow_shell: bool | None = None,
     allow_mcp: bool | None = None,
     stream_tokens: bool | None = None,
+    prompt_log: bool | None = None,
     allow_known_bad: bool | None = None,
 ) -> Config:
     """Read all five layers, merge, validate, construct."""
@@ -620,6 +622,7 @@ def build_config(
                 allow_shell,
                 allow_mcp=allow_mcp,
                 stream_tokens=stream_tokens,
+                prompt_log=prompt_log,
                 allow_known_bad=allow_known_bad,
             ),
         ),
@@ -646,6 +649,7 @@ def build_config(
             max_invocation_seconds=int(merged.get("agent", {}).get("max_invocation_seconds", 1200)),
             stream_tokens=bool(merged.get("agent", {}).get("stream_tokens", False)),
             debug_log=bool(merged.get("agent", {}).get("debug_log", True)),
+            prompt_log=bool(merged.get("agent", {}).get("prompt_log", True)),
             run_archive=bool(merged.get("agent", {}).get("run_archive", True)),
         ),
         permissions=PermissionsConfig(
@@ -679,6 +683,7 @@ def get_config(
     allow_shell: bool | None = None,
     allow_mcp: bool | None = None,
     stream_tokens: bool | None = None,
+    prompt_log: bool | None = None,
     allow_known_bad: bool | None = None,
 ) -> Config:
     """Return the process-wide Config, loading it on first use.
@@ -696,6 +701,7 @@ def get_config(
             allow_shell=allow_shell,
             allow_mcp=allow_mcp,
             stream_tokens=stream_tokens,
+            prompt_log=prompt_log,
             allow_known_bad=allow_known_bad,
         )
     return _config

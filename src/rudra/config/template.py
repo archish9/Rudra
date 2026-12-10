@@ -83,6 +83,13 @@ max_invocation_seconds = 1200
 # and .rudra/run/ is gitignored. `--no-debug` skips it for a single run.
 debug_log = true
 
+# Record the outgoing prompt in that debug log: the system prompt's digest on
+# every model call, and its full text only on the call where the digest
+# changed. This is what makes the prompt Rudra actually sent recoverable, and
+# head instability countable. On by default; `--no-prompt-log` skips it for a
+# single run.
+# prompt_log = true
+
 # When a run ends, copy its evidence — usage.json, the ledger, the debug
 # log and the transcript — into $XDG_STATE_HOME/rudra/runs/<project>/<run>/
 # (~/.local/state/rudra/runs/... by default). Everything above is written
