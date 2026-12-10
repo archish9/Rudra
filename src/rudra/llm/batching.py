@@ -1,15 +1,24 @@
-"""The batching hint a Vaayu server advertises, read once at startup.
+"""The hints a Vaayu server advertises, read once at startup from `/v1/models`.
 
-`GET /v1/models` carries `data[0].batching.recommended_client_concurrency`: how
-many requests a client should keep in flight. An older or non-Vaayu endpoint
-says nothing, and the answer is then 1 -- serial, which is what Rudra did
-before the hint existed. A startup probe must never end a run, so every
-failure (transport, status, shape, value) reads as 1.
+`GET /v1/models` carries two numbers Rudra reads off the one probe:
+
+- `data[0].batching.recommended_client_concurrency` -- how many requests a client
+  should keep in flight. An older or non-Vaayu endpoint says nothing, and the
+  answer is then 1 -- serial, which is what Rudra did before the hint existed.
+- the server's advertised context ceiling (`max_seq_len`), searched through the
+  ordered `CEILING_KEY_PATHS` because the exact path is unverified across
+  endpoints. `ceiling_source` records which path answered, or is None when the
+  body parsed and no path did -- so a wrong guess is falsifiable from the first
+  real run's `meta.json` rather than hiding behind a green suite (OPEN-188).
+
+A startup probe must never end a run, so every failure (transport, status,
+shape, value) reads as a serial fallback with no ceiling and `answered = False`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -23,11 +32,102 @@ SERIAL = 1
 MAX_HINT_TIMEOUT = 5.0
 """Startup must not hang on a dead endpoint, whatever the role's own timeout."""
 
+# The candidate paths for the advertised ceiling, searched in this order,
+# relative to the parsed JSON body. §11.8: the exact path is unverified, so a
+# wrong guess must be visible (ceiling_source) rather than silent. An int
+# element indexes a list; a str indexes a dict.
+CEILING_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
+    ("data", 0, "max_seq_len"),
+    ("data", 0, "batching", "max_seq_len"),
+    ("data", 0, "max_model_len"),
+    ("max_seq_len",),
+)
+
+
+@dataclass(frozen=True)
+class EndpointHints:
+    """What one `/v1/models` probe told us about an endpoint.
+
+    `answered` tells "replied without a ceiling" apart from "never replied":
+    the first is a key-path suspect worth a NOTICE, the second is just an
+    endpoint that was never going to advertise one.
+    """
+
+    concurrency: int = SERIAL
+    max_seq_len: int | None = None
+    ceiling_source: str | None = None
+    answered: bool = False
+
 
 def _models_url(base_url: str) -> str:
     """`/models` under a base that already ends `/v1`, else `/v1/models`."""
     base = base_url.rstrip("/")
     return f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
+
+
+def _read_concurrency(body: Any) -> int:
+    """The recommended client concurrency from a parsed body, or SERIAL."""
+    try:
+        value = int(body["data"][0]["batching"]["recommended_client_concurrency"])
+    except Exception:  # noqa: BLE001 -- a startup probe never ends a run
+        return SERIAL
+    return value if value >= SERIAL else SERIAL
+
+
+def _walk(body: Any, path: tuple[Any, ...]) -> Any:
+    """Follow `path` into `body` (int indexes a list, str a dict), or None."""
+    current = body
+    for element in path:
+        try:
+            current = current[element]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return current
+
+
+def _is_ceiling(value: Any) -> bool:
+    """A usable ceiling is a positive int -- not a bool, float, or string."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _read_ceiling(body: Any) -> tuple[int | None, str | None]:
+    """The first advertised ceiling and the path that answered, or (None, None)."""
+    for path in CEILING_KEY_PATHS:
+        value = _walk(body, path)
+        if _is_ceiling(value):
+            return int(value), ".".join(str(element) for element in path)
+    return None, None
+
+
+def read_endpoint_hints(
+    base_url: str,
+    *,
+    timeout: float,
+    api_key: str | None = None,
+    _transport: httpx.BaseTransport | None = None,
+) -> EndpointHints:
+    """Read an endpoint's startup hints in one GET. Never raises.
+
+    The default `EndpointHints()` (serial, no ceiling, `answered=False`) is the
+    answer whenever the endpoint is unreachable, answers non-200, or hands back a
+    body that will not parse. `_transport` is a test seam (an `httpx.MockTransport`);
+    None means a real one.
+    """
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        with httpx.Client(transport=_transport, timeout=timeout) as client:
+            response = client.get(_models_url(base_url), headers=headers)
+            response.raise_for_status()
+            body = response.json()
+    except Exception:  # noqa: BLE001 -- a startup probe never ends a run
+        return EndpointHints()
+    max_seq_len, ceiling_source = _read_ceiling(body)
+    return EndpointHints(
+        concurrency=_read_concurrency(body),
+        max_seq_len=max_seq_len,
+        ceiling_source=ceiling_source,
+        answered=True,
+    )
 
 
 def read_client_concurrency(
@@ -39,17 +139,45 @@ def read_client_concurrency(
 ) -> int:
     """Return the server's recommended client concurrency, or 1. Never raises.
 
-    `_transport` is a test seam (an `httpx.MockTransport`); None means a real one.
+    A thin wrapper over `read_endpoint_hints` so the one GET serves both reads.
     """
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    try:
-        with httpx.Client(transport=_transport, timeout=timeout) as client:
-            response = client.get(_models_url(base_url), headers=headers)
-            response.raise_for_status()
-            value = int(response.json()["data"][0]["batching"]["recommended_client_concurrency"])
-    except Exception:  # noqa: BLE001 -- a startup probe never ends a run
-        return SERIAL
-    return value if value >= 1 else SERIAL
+    return read_endpoint_hints(
+        base_url, timeout=timeout, api_key=api_key, _transport=_transport
+    ).concurrency
+
+
+def resolve_endpoint_hints(
+    cfg: Any,
+    *,
+    fetch: Callable[..., EndpointHints] = read_endpoint_hints,
+) -> dict[str, EndpointHints]:
+    """`{resolved base_url: EndpointHints}` over the endpoints the roles use.
+
+    The hint is read once per distinct resolved base_url (first role in
+    BUILTIN_ROLES order wins its timeout and key). A provider that does not
+    advertise the hint contributes a serial, unanswered `EndpointHints` without a
+    call. A role with no resolvable endpoint is skipped. Never raises: an
+    unresolvable key is sent as None and `fetch` itself reads failure as serial.
+    """
+    from rudra.llm.factory import _resolve_api_key
+
+    hints: dict[str, EndpointHints] = {}
+    for role in BUILTIN_ROLES:
+        settings = cfg.model_for(role)
+        base_url = effective_base_url(settings)
+        if not base_url or base_url in hints:
+            continue
+        entry = PROVIDERS.get(settings.provider)
+        if entry is None or not entry.reads_batching_hint:
+            hints[base_url] = EndpointHints()
+            continue
+        try:
+            api_key: str | None = _resolve_api_key(role, settings)
+        except Exception:  # noqa: BLE001 -- a hint read never ends a run
+            api_key = None
+        timeout = min(settings.timeout or MAX_HINT_TIMEOUT, MAX_HINT_TIMEOUT)
+        hints[base_url] = fetch(base_url, timeout=timeout, api_key=api_key)
+    return hints
 
 
 def resolve_endpoint_concurrency(
@@ -57,30 +185,16 @@ def resolve_endpoint_concurrency(
     *,
     fetch: Callable[..., int] = read_client_concurrency,
 ) -> dict[str, int]:
-    """`{resolved base_url: concurrency}` over the endpoints the roles use.
+    """`{resolved base_url: concurrency}` -- a thin wrapper over the hints.
 
-    The cap is per endpoint, so the hint is read once per distinct resolved
-    base_url (first role in BUILTIN_ROLES order wins its timeout and key). A
-    provider that does not advertise the hint contributes 1 without a call.
-    A role with no resolvable endpoint is skipped. Never raises: an
-    unresolvable key is sent as None and `fetch` itself reads failure as 1.
+    Kept so callers and tests that only want the concurrency keep their
+    int-returning `fetch` contract while the real work lives in
+    `resolve_endpoint_hints`.
     """
-    from rudra.llm.factory import _resolve_api_key
 
-    limits: dict[str, int] = {}
-    for role in BUILTIN_ROLES:
-        settings = cfg.model_for(role)
-        base_url = effective_base_url(settings)
-        if not base_url or base_url in limits:
-            continue
-        entry = PROVIDERS.get(settings.provider)
-        if entry is None or not entry.reads_batching_hint:
-            limits[base_url] = SERIAL
-            continue
-        try:
-            api_key: str | None = _resolve_api_key(role, settings)
-        except Exception:  # noqa: BLE001 -- a hint read never ends a run
-            api_key = None
-        timeout = min(settings.timeout or MAX_HINT_TIMEOUT, MAX_HINT_TIMEOUT)
-        limits[base_url] = fetch(base_url, timeout=timeout, api_key=api_key)
-    return limits
+    def hints_fetch(base_url: str, *, timeout: float, api_key: str | None = None) -> EndpointHints:
+        return EndpointHints(concurrency=fetch(base_url, timeout=timeout, api_key=api_key))
+
+    return {
+        base: h.concurrency for base, h in resolve_endpoint_hints(cfg, fetch=hints_fetch).items()
+    }
