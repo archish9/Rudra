@@ -60,6 +60,33 @@ which is what a triage read needs.
 """
 
 
+def cache_read_from(metadata: Any) -> int | None:
+    """Prompt positions the server served from its prefix cache (OPEN-186).
+
+    `langchain_openai` maps the OpenAI-standard
+    `usage.prompt_tokens_details.cached_tokens` onto
+    `usage_metadata.input_token_details.cache_read` on BOTH the streaming and
+    non-streaming paths, so this is one dict read, not a parse. It lives here,
+    once, because the summariser's own out-of-graph call needs the same read
+    (loop/engine.py) and two copies of it are two chances to drift -- the
+    reason `verify/stubs.py::is_build_output` has exactly one copy.
+
+    `input_token_details` may be ABSENT or present-and-`None`, hence `or {}`
+    rather than a bare default. A value that is not a plain `int` (a string, a
+    float, a bool, an `object()`) reads as `None`: an absent count and a
+    malformed one are both "the server did not say", and a diagnostic must
+    never raise (CLAUDE.md §8a / Review Focus item 1).
+    """
+    try:
+        details = (metadata or {}).get("input_token_details") or {}
+        value = details.get("cache_read")
+    except Exception:  # noqa: BLE001 - accounting must not end a run
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def _detail(exc: BaseException | None) -> str:
     """What the provider actually said, redacted and bounded (OPEN-109).
 
@@ -88,6 +115,7 @@ def log_model_call(
     *,
     input_tokens: int | None = None,
     output_tokens: int | None = None,
+    cached_tokens: int | None = None,
     ok: bool = True,
     error: str = "",
     exc: BaseException | None = None,
@@ -136,6 +164,9 @@ def log_model_call(
                     "seconds": round(float(seconds), 2),
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
+                    # Present on every record so a reader's grep is never
+                    # empty on a role that reported no cache (OPEN-186).
+                    "cached_tokens": cached_tokens,
                     "ok": ok,
                     "error": error,
                     "error_detail": _detail(exc),
@@ -184,10 +215,12 @@ class UsageMiddleware(AgentMiddleware):
             self._say_if_slow(seconds)
             return
         metadata = getattr(messages[0], "usage_metadata", None) or {}
+        cached_tokens = cache_read_from(metadata)
         self.usage.record(
             self.role,
             input_tokens=metadata.get("input_tokens"),
             output_tokens=metadata.get("output_tokens"),
+            cached_tokens=cached_tokens,
             seconds=seconds,
         )
         # Beside the tally, never instead of it. usage.json answers "what
@@ -199,6 +232,7 @@ class UsageMiddleware(AgentMiddleware):
             seconds,
             input_tokens=metadata.get("input_tokens"),
             output_tokens=metadata.get("output_tokens"),
+            cached_tokens=cached_tokens,
         )
         self._say_if_slow(
             seconds,

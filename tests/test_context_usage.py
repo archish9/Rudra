@@ -27,6 +27,11 @@ def test_recording_accumulates_per_role():
         "calls": 2,
         "input_tokens": 350,
         "output_tokens": 40,
+        # Added by OPEN-186: prefix-cache positions summed, and the count of
+        # calls that reported the field. None/0 here because neither record
+        # carried input_token_details -- silence, not a cold cache.
+        "cached_input_tokens": None,
+        "cache_reads": 0,
         "compactions": 0,
         # Added by OPEN-45: how often the model call this row counts had to
         # be re-issued. It rides invisibly inside `calls` otherwise --
@@ -392,6 +397,8 @@ def test_seconds_per_call_is_never_stored() -> None:
         "calls",
         "input_tokens",
         "output_tokens",
+        "cached_input_tokens",
+        "cache_reads",
         "compactions",
         "retries",
         "exhaustions",

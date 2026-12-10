@@ -41,6 +41,12 @@ def test_sync_hook_records_the_reported_counts():
         "calls": 1,
         "input_tokens": 100,
         "output_tokens": 10,
+        # Added by OPEN-186, and None/0 here because this response carried no
+        # input_token_details: an endpoint that does not report the prefix-
+        # cache field must read as silence, not as a cold cache. cache_reads
+        # counts only the calls that reported it.
+        "cached_input_tokens": None,
+        "cache_reads": 0,
         "compactions": 0,
         # Added by OPEN-45, and zero here for the reason it must be: this
         # middleware never sees a retry. ModelRetryMiddleware sits OUTSIDE
@@ -252,7 +258,13 @@ def _capture_records():
     handler = logging.StreamHandler(buffer)
     handler.setFormatter(_JsonLines())
     logger = logging.getLogger("rudra")
-    previous = logger.handlers[:]
+    # Save EVERY field we touch, not just handlers. Leaving `propagate` False
+    # or `level` at DEBUG on the shared `rudra` logger silences `caplog` for
+    # any later test that reads records off this tree (the decide suite does),
+    # a cross-test failure that only surfaces under a full-suite run.
+    previous_handlers = logger.handlers[:]
+    previous_level = logger.level
+    previous_propagate = logger.propagate
     logger.handlers = [handler]
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
@@ -262,7 +274,9 @@ def _capture_records():
         return [json.loads(line) for line in buffer.getvalue().splitlines() if line.strip()]
 
     def restore():
-        logger.handlers = previous
+        logger.handlers = previous_handlers
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
 
     return read, restore
 

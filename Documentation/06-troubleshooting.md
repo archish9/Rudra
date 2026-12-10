@@ -449,6 +449,30 @@ first](02-configuration.md#which-role-to-change-first), and mind the 32B
 floor: a smaller coder that needs more attempts costs more calls than it
 saves in latency.
 
+### Is Rudra re-sending text the server already had?
+
+When your endpoint serves a prefix cache (Vaayu and OpenAI-compatible
+servers report this), `usage.json` records how much of each prompt the
+server answered from cache instead of re-reading. Per role, under
+`roles.<role>`:
+
+- `cached_input_tokens` — prompt positions served from the cache, summed
+  over the role's calls. The positions the server had to re-read are
+  `new_positions = input_tokens − cached_input_tokens`, and each one costs
+  real time, so a large gap on a role with many calls is where prompt-head
+  churn is spending your run.
+- `cache_reads` — how many of the role's calls reported the field at all.
+  **Read this first.** `0` means the server never told Rudra, not that
+  nothing was cached; `cached_input_tokens` will be `null` in that case.
+  A reported `0` (with `cache_reads` above zero) is a genuine cold cache.
+
+For *which* call missed rather than the role's total, each
+`"kind": "model_call"` line in `debug-<run-id>.jsonl` carries a
+`cached_tokens` key.
+
+If every role shows `cache_reads: 0`, your endpoint does not report the
+field — the number is unavailable, not zero.
+
 ### The clock says an hour, Rudra says twenty minutes
 
 Your machine went to sleep mid-run. An unattended `--auto` run holds no

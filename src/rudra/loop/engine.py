@@ -23,7 +23,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
-from rudra.context.middleware import log_model_call
+from rudra.context.middleware import cache_read_from, log_model_call
 from rudra.context.usage import SUSPENDED_NOTICE_SECONDS, render_usage
 from rudra.decide.gates import RecoveryAction, Triage, recovery_route, skip_clarify, triage
 from rudra.filesystem import is_greenfield
@@ -1877,6 +1877,10 @@ async def summarise_architecture(context: LoopContext, ledger: Ledger) -> None:
                 time.perf_counter() - started,
                 input_tokens=metadata.get("input_tokens"),
                 output_tokens=metadata.get("output_tokens"),
+                # The one call outside every graph needs the cache read wired
+                # separately, or it reproduces OPEN-127's gap in miniature
+                # (OPEN-186). Same single-source read as UsageMiddleware.
+                cached_tokens=cache_read_from(metadata),
             )
             return answer
 

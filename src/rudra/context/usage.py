@@ -30,6 +30,22 @@ class RoleUsage:
     calls: int = 0
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # Prompt positions the server served from its prefix cache, summed over
+    # this role's calls (OPEN-186). `None` until something reports it,
+    # exactly like `input_tokens` -- a local endpoint that omits the field
+    # must not read as "served nothing from cache". `new_positions` is
+    # DERIVED at read time as `input_tokens - cached_input_tokens`; it is
+    # never stored, because a stored derived number is a second chance to
+    # disagree.
+    #
+    # TWO fields, and the pair is the point (the reason `writes_skipped` and
+    # `writes_skipped_chars` are a pair). A sum of `None` and a sum of zeros
+    # are different claims: `cached_input_tokens: 0` alone cannot tell "the
+    # server served nothing from cache" from "the server never said". So
+    # `cache_reads` counts how many of this role's `calls` reported the field
+    # at all -- read it FIRST, and 0 means silence, not a cold cache.
+    cached_input_tokens: int | None = None
+    cache_reads: int = 0
     compactions: int = 0
     # How many of this role's `calls` were re-issues of a call that failed
     # transiently (OPEN-45). It has to be counted separately rather than
@@ -418,6 +434,7 @@ class RunUsage:
         *,
         input_tokens: int | None,
         output_tokens: int | None,
+        cached_tokens: int | None = None,
         seconds: float = 0.0,
     ) -> None:
         """One model call by `role`, with whatever the provider reported.
@@ -425,11 +442,19 @@ class RunUsage:
         `seconds` defaults to 0.0 rather than None because, unlike the
         token counts, it is never "not reported" -- a caller that does not
         measure simply contributes nothing to the total.
+
+        `cached_tokens` is the prefix-cache hit count (OPEN-186), summed
+        through `_add` so a never-reported count stays `None` the way
+        `input_tokens` does; `cache_reads` counts only the calls that
+        reported it, so silence stays distinguishable from a reported zero.
         """
         slot = self._slot(role)
         slot.calls += 1
         slot.input_tokens = _add(slot.input_tokens, input_tokens)
         slot.output_tokens = _add(slot.output_tokens, output_tokens)
+        slot.cached_input_tokens = _add(slot.cached_input_tokens, cached_tokens)
+        if cached_tokens is not None:
+            slot.cache_reads += 1
         slot.seconds += seconds
 
     def model_time(self, role: str) -> tuple[int, float]:
@@ -680,6 +705,8 @@ class RunUsage:
                 "calls": tally.calls,
                 "input_tokens": tally.input_tokens,
                 "output_tokens": tally.output_tokens,
+                "cached_input_tokens": tally.cached_input_tokens,
+                "cache_reads": tally.cache_reads,
                 "compactions": tally.compactions,
                 "retries": tally.retries,
                 "exhaustions": tally.exhaustions,
