@@ -128,6 +128,24 @@ model = "qwen3:72b"      # inherits provider and base_url from default
 Role names are still not a closed list — an unknown one falls back to
 `[model.default]` rather than erroring.
 
+### The advertised context ceiling
+
+A Vaayu or OpenAI-wire server advertises its own context window on
+`GET /v1/models` (`max_seq_len`), which Rudra reads once at startup from the same
+probe it already makes — no extra request. At run start Rudra compares each
+role's `context_tokens` against **75% of** that advertised ceiling, and prints a
+one-line warning for any role over the line, naming the roles, your value and the
+safe number. It is a **warning, not a refusal**: set a larger window if you have a
+reason, exactly as the committed-key notice warns without blocking.
+
+The number comes from the server, not from Rudra. The `75%` is an **interim**
+factor (it is the largest window whose pooled cache still fits the server's
+budget) and will be replaced by a safe window the server advertises directly. The
+advertised ceiling, and which response field it was read from, are recorded in
+`.rudra/run/logs/meta.json` under `batching.<url>.max_seq_len` and
+`ceiling_source`. A `null` `ceiling_source` on a server that answered means Rudra
+read the response but recognised no ceiling field in it.
+
 `rudra models test` probes **distinct endpoints**, not roles. Five roles
 pointing at one model is one row, listing all five; the split above is two.
 

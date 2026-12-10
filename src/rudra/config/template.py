@@ -39,7 +39,9 @@ temperature = 0.3
 # api_key_env = "RUDRA_API_KEY"
 
 # Your model's real context window. Without it, history compaction never
-# triggers for local models. See Documentation/02-configuration.md.
+# triggers for local models. If your server advertises its own ceiling, Rudra
+# warns at run start when this exceeds 75% of it. See
+# Documentation/02-configuration.md.
 # context_tokens = 32768
 
 # Per-role overrides. Anything omitted is inherited from [model.default].
