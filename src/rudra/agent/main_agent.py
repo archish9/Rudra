@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from rudra.config import get_config
+from rudra.context.budget import window_warning
 from rudra.decide.engine import DecisionEngine
 from rudra.decide.gate import require_laya
 from rudra.decide.gates import clarify_label_row
@@ -24,6 +25,7 @@ from rudra.llm.batching import (
     resolve_endpoint_hints,
 )
 from rudra.llm.concurrency import EndpointLimiter
+from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import ProviderUnavailable
 from rudra.loop import plan, work
 from rudra.loop.plan_view import (
@@ -1141,6 +1143,18 @@ async def create_main_agent(
             # (OPEN-188, Review Focus item 3). Never fired for an unreachable one.
             for message in ceiling_silence_notices(endpoint_hints):
                 trace.notice(message, role="rudra", name="ceiling")
+            # The window warning: a role whose context_tokens exceeds 75% of its
+            # server's advertised ceiling will sail past the real limit (OPEN-188).
+            # Printed AND recorded -- a console line alone is §8a failure shape 1,
+            # known at the moment it mattered and never reaching disk.
+            window_note = window_warning(
+                cfg,
+                advertised={base: h.max_seq_len for base, h in endpoint_hints.items()},
+                base_for=effective_base_url,
+            )
+            if window_note:
+                console.print(f"[yellow]Warning:[/yellow] {escape(window_note)}")
+                trace.notice(window_note, role="rudra", name="window")
         except Exception:  # noqa: BLE001 -- bookkeeping never ends a run
             pass
 

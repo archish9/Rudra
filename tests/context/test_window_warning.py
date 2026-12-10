@@ -1,0 +1,85 @@
+"""The ×0.75 window warning: a project's context_tokens against the server's ceiling.
+
+Pure, like the rest of `context/budget.py`. Each role is judged against the ceiling
+advertised by the endpoint IT reaches, so a role pointed at a smaller server is
+warned even when a sibling at a bigger one is fine (OPEN-188).
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from rudra.context.budget import SAFE_WINDOW_FRACTION, window_warning
+from tests.test_llm_factory import make_config
+
+URL = "http://localhost:8000/v1"
+OTHER = "http://localhost:9000/v1"
+
+
+def _cfg(default_ctx=None, default_base=URL, **role_overrides):
+    """A Config whose `default` role sits at `default_base`, plus named roles."""
+    cfg = make_config(
+        provider="vaayu", base_url=default_base, model="m", context_tokens=default_ctx
+    )
+    models = {"default": cfg.model_for("default")}
+    for name, overrides in role_overrides.items():
+        models[name] = replace(cfg.model_for("default"), **overrides)
+    return replace(cfg, models=models)
+
+
+def test_safe_window_fraction_is_three_quarters():
+    assert SAFE_WINDOW_FRACTION == 0.75
+
+
+def test_a_window_over_three_quarters_of_the_ceiling_warns():
+    # context_tokens = 32768, advertised 32768 -> 0.75 * 32768 = 24576
+    msg = window_warning(_cfg(default_ctx=32768), advertised={URL: 32768})
+    assert msg is not None
+    assert "24,576" in msg
+
+
+def test_a_window_at_the_safe_number_exactly_does_not_warn():
+    assert window_warning(_cfg(default_ctx=24576), advertised={URL: 32768}) is None
+
+
+def test_no_advertised_ceiling_means_no_warning():
+    assert window_warning(_cfg(default_ctx=32768), advertised={URL: None}) is None
+
+
+def test_an_undeclared_context_tokens_means_no_warning():
+    # the rudra-init default: the key is commented out
+    assert window_warning(_cfg(default_ctx=None), advertised={URL: 32768}) is None
+
+
+def test_the_warning_names_every_role_over_the_line_sorted():
+    cfg = _cfg(
+        default_ctx=None,
+        planner={"context_tokens": 32768},
+        coder={"context_tokens": 32768},
+    )
+    msg = window_warning(cfg, advertised={URL: 32768})
+    assert msg is not None
+    assert "coder, planner" in msg
+
+
+def test_a_role_pointed_at_a_different_endpoint_is_judged_against_that_one():
+    # Two base_urls: 32768 (safe 24576) and 8192 (safe 6144). Both roles ask for
+    # 16384 -- fine against the big one, over against the small one.
+    cfg = _cfg(
+        default_ctx=None,
+        planner={"context_tokens": 16384, "base_url": URL},
+        coder={"context_tokens": 16384, "base_url": OTHER},
+    )
+    msg = window_warning(cfg, advertised={URL: 32768, OTHER: 8192})
+    assert msg is not None
+    assert "coder" in msg
+    assert "planner" not in msg
+    assert "6,144" in msg
+
+
+def test_the_warning_contains_no_api_key():
+    cfg = _cfg(default_ctx=32768)
+    cfg = replace(cfg, models={"default": replace(cfg.model_for("default"), api_key="sk-secret")})
+    msg = window_warning(cfg, advertised={URL: 32768})
+    assert msg is not None
+    assert "sk-" not in msg

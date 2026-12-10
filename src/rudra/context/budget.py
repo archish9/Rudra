@@ -17,6 +17,7 @@ Step 12a's spec, section 3.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 # One tool result may not exceed a tenth of the window.
@@ -128,6 +129,83 @@ RECALL_FRACTION = 0.02
 # window is 80 tokens; a block that can only ever be truncated to nothing
 # costs prompt space and delivers no memory.
 MIN_RECALL_TOKENS = 300
+
+
+# The share of the server's advertised ceiling a project may safely configure as
+# its context window. INTERIM (§12.1): the final trigger is a number the server
+# advertises directly (Vaayu's `safe_prefix_chain`, §22); 0.75 is the heuristic
+# that holds until Rudra reads that field. It is not a round number someone
+# liked: 0.75 * 32,768 = 24,576 is the largest window whose 3-session pooled KV
+# still fits Vaayu's budget (the plan's arithmetic table), where 32,768 itself
+# runs 0.12 GB over.
+SAFE_WINDOW_FRACTION = 0.75
+
+
+def _default_base_for(settings: Any) -> str | None:
+    """The explicit endpoint a role declares, if any. The pure fallback resolver.
+
+    Correct whenever a role sets `base_url` (every tested case, and the common
+    real one). A role that relies on its provider's default endpoint needs the
+    caller to inject `llm/providers.py::effective_base_url`, which this module
+    may not import and stay pure.
+    """
+    return getattr(settings, "base_url", None)
+
+
+def window_warning(
+    cfg: Any,
+    *,
+    advertised: dict[str, int | None],
+    base_for: Callable[[Any], str | None] | None = None,
+) -> str | None:
+    """One sentence when a role's `context_tokens` exceeds its server's safe window.
+
+    Args:
+        cfg: anything exposing `models` (role names) and `model_for(role)`.
+        advertised: `{resolved base_url: advertised ceiling | None}`, the number
+            the one `/v1/models` probe read (OPEN-188).
+        base_for: how to resolve a role's endpoint; defaults to its declared
+            `base_url`. main_agent injects `effective_base_url` so a role on a
+            provider default is judged too.
+
+    Returns:
+        `None` when nothing is over the line, when no role declares
+        `context_tokens`, or when no role's endpoint advertised a ceiling. A
+        warning, never a refusal (§15.5): a user with a reason may set a larger
+        window, exactly as `committed_api_key_notice` warns and does not block.
+
+    Each role is judged against the ceiling of the endpoint IT reaches, so a role
+    at a smaller server is warned while a sibling at a larger one is not.
+    """
+    resolve = base_for or _default_base_for
+    over: dict[str, list[tuple[str, int]]] = {}
+    for role in getattr(cfg, "models", {}):
+        declared = cfg.model_for(role).context_tokens
+        if declared is None:
+            continue
+        base = resolve(cfg.model_for(role))
+        ceiling = advertised.get(base) if base is not None else None
+        if ceiling is None:
+            continue
+        if declared > int(ceiling * SAFE_WINDOW_FRACTION):
+            over.setdefault(base, []).append((role, declared))
+    if not over:
+        return None
+    clauses: list[str] = []
+    for base in sorted(over):
+        ceiling = advertised[base]
+        safe = int(ceiling * SAFE_WINDOW_FRACTION)  # type: ignore[arg-type]
+        roles = ", ".join(sorted(role for role, _ in over[base]))
+        values = ", ".join(f"{value:,}" for value in sorted({value for _, value in over[base]}))
+        clauses.append(
+            f"{roles} (context_tokens {values}) exceed the safe window {safe:,} "
+            f"-- 75% of {base}'s advertised {ceiling:,}"
+        )
+    return (
+        "; ".join(clauses)
+        + ". Compaction may never trigger and a long request can take an HTTP 400 "
+        "-- lower context_tokens, or raise the server's ceiling."
+    )
 
 
 def recall_limit(cfg: Any, role: str) -> int:
