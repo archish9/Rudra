@@ -1126,38 +1126,6 @@ async def create_main_agent(
         trace = TraceSink(level=trace_level)
         trace.add(console_consumer(console, trace_level))
 
-        try:
-            for base, hint in endpoint_hints.items():
-                trace.notice(
-                    f"{base} -> client concurrency {hint.concurrency}",
-                    role="rudra",
-                    name="batching",
-                )
-                if hint.concurrency > 1:
-                    console.print(
-                        f"[dim]Vaayu batching -> {escape(str(base))}: "
-                        f"{hint.concurrency} concurrent[/dim]"
-                    )
-            # A reader that always finds nothing must not be silent: an endpoint
-            # that answered but advertised no ceiling is a key-path suspect
-            # (OPEN-188, Review Focus item 3). Never fired for an unreachable one.
-            for message in ceiling_silence_notices(endpoint_hints):
-                trace.notice(message, role="rudra", name="ceiling")
-            # The window warning: a role whose context_tokens exceeds 75% of its
-            # server's advertised ceiling will sail past the real limit (OPEN-188).
-            # Printed AND recorded -- a console line alone is §8a failure shape 1,
-            # known at the moment it mattered and never reaching disk.
-            window_note = window_warning(
-                cfg,
-                advertised={base: h.max_seq_len for base, h in endpoint_hints.items()},
-                base_for=effective_base_url,
-            )
-            if window_note:
-                console.print(f"[yellow]Warning:[/yellow] {escape(window_note)}")
-                trace.notice(window_note, role="rudra", name="window")
-        except Exception:  # noqa: BLE001 -- bookkeeping never ends a run
-            pass
-
         # The run's record (C9.5). NOT behind a flag: the point of a record is
         # that it exists when somebody wants it, which is always after the
         # fact. Safe to write by default only because A1.95's redaction
@@ -1194,6 +1162,43 @@ async def create_main_agent(
         # record down to errors.
         if telemetry is not None:
             trace.add_recorder(telemetry.consumer())
+
+        # The startup-hint notices, emitted only now -- AFTER the debug and
+        # telemetry recorders are attached (above) -- so they reach the bug-report
+        # log and not just the console. Emitting them right after the sink was
+        # built left them console-only, which is §8a failure shape 1: a number
+        # known at the moment it mattered that never reaches the folder a user
+        # sends (OPEN-188). Bookkeeping never ends a run, so the block is guarded.
+        try:
+            for base, hint in endpoint_hints.items():
+                trace.notice(
+                    f"{base} -> client concurrency {hint.concurrency}",
+                    role="rudra",
+                    name="batching",
+                )
+                if hint.concurrency > 1:
+                    console.print(
+                        f"[dim]Vaayu batching -> {escape(str(base))}: "
+                        f"{hint.concurrency} concurrent[/dim]"
+                    )
+            # A reader that always finds nothing must not be silent: an endpoint
+            # that answered but advertised no ceiling is a key-path suspect
+            # (OPEN-188, Review Focus item 3). Never fired for an unreachable one.
+            for message in ceiling_silence_notices(endpoint_hints):
+                trace.notice(message, role="rudra", name="ceiling")
+            # The window warning: a role whose context_tokens exceeds 75% of its
+            # server's advertised ceiling will sail past the real limit (OPEN-188).
+            # Printed AND recorded -- a console line alone is §8a failure shape 1.
+            window_note = window_warning(
+                cfg,
+                advertised={base: h.max_seq_len for base, h in endpoint_hints.items()},
+                base_for=effective_base_url,
+            )
+            if window_note:
+                console.print(f"[yellow]Warning:[/yellow] {escape(window_note)}")
+                trace.notice(window_note, role="rudra", name="window")
+        except Exception:  # noqa: BLE001 -- bookkeeping never ends a run
+            pass
 
         # One store, shared by reference between the subagents and the loop --
         # the rule the gate, the FactStore and the Ledger all follow. Two
