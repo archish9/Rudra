@@ -23,7 +23,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
-from rudra.context.middleware import cache_read_from, log_model_call
+from rudra.context.middleware import cache_read_from, log_model_call, log_prompt
 from rudra.context.usage import SUSPENDED_NOTICE_SECONDS, render_usage
 from rudra.decide.gates import RecoveryAction, Triage, recovery_route, skip_clarify, triage
 from rudra.filesystem import is_greenfield
@@ -1858,7 +1858,28 @@ async def summarise_architecture(context: LoopContext, ledger: Ledger) -> None:
         # the missing one was this call -- the last a run makes, so the one a
         # user reporting "it hung at the end" most needs timed. A failure is
         # recorded and re-raised unchanged: the retry middleware decides.
+        # OPEN-187: the prompt record, per attempt, wired here for the exact
+        # reason `cached_tokens` was (OPEN-186 above) -- this call is in no
+        # graph, so no UsageMiddleware emits it, and leaving it out reproduces
+        # OPEN-127's "everything except" gap: the run's LAST model call, the
+        # one a "it hung at the end" report most needs, would be the one with
+        # no record of what was sent. The summariser sends no system message,
+        # so the head is empty and the user prompt is the tail. Gated on the
+        # same switch (`[agent] prompt_log`), read defensively because the model
+        # here is sometimes a test double with a stand-in cfg.
+        prompt_log = getattr(getattr(context, "cfg", None), "agent", None)
+        prompt_log = getattr(prompt_log, "prompt_log", True)
+        last_prompt_digest: str | None = None
+
         async def timed(request: Any) -> Any:
+            nonlocal last_prompt_digest
+            if prompt_log:
+                last_prompt_digest = log_prompt(
+                    SUMMARISER_ROLE,
+                    "",
+                    request if isinstance(request, list) else [],
+                    previous_digest=last_prompt_digest,
+                )
             started = time.perf_counter()
             try:
                 answer = await call(request)

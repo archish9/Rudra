@@ -272,3 +272,38 @@ async def test_the_summariser_records_cached_tokens_too(tmp_path):
     record = _model_call_record(records)
     assert record["role"] == "summariser"
     assert record["cached_tokens"] == 300
+
+
+async def test_the_summariser_records_a_prompt_too(tmp_path):
+    """OPEN-187: the out-of-graph summariser emits ONE prompt record per
+    model_call record, like every in-graph call -- or the run's last model
+    call reproduces OPEN-127's "everything except" gap, which is exactly what
+    the live verification's count-match step is there to catch."""
+
+    @dataclass
+    class Reply:
+        content: str
+        usage_metadata: dict
+
+    class Model:
+        async def ainvoke(self, messages):
+            return Reply(content="The parser is hand-rolled.", usage_metadata={})
+
+    ledger = Ledger()
+    ledger.add("write the parser").status = TaskStatus.DONE
+
+    read, restore = _capture_records()
+    try:
+        await summarise_architecture(_context(tmp_path, Model()), ledger)
+        records = read()
+    finally:
+        restore()
+
+    prompts = [r for r in records if r.get("kind") == "prompt"]
+    calls = [r for r in records if r.get("kind") == MODEL_CALL_KIND]
+    assert len(prompts) == len(calls) == 1
+    assert prompts[0]["role"] == "summariser"
+    # The summariser sends no system message: the head is empty, the user
+    # prompt is the tail.
+    assert prompts[0]["system_changed"] is True
+    assert "Session Log" in prompts[0]["tail_text"] or "Architecture" in prompts[0]["tail_text"]

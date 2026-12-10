@@ -179,6 +179,36 @@ def log_model_call(
         return
 
 
+def log_prompt(
+    role: str,
+    system_text: str,
+    messages: Any,
+    *,
+    previous_digest: str | None,
+) -> str | None:
+    """Write one outgoing-prompt record and return the new digest. Never raises.
+
+    OPEN-187: the shared emitter, so the one UsageMiddleware does and the one
+    the out-of-graph AGENTS.md summariser does are the SAME spelling -- the
+    `is_build_output`/`cache_read_from` principle, one copy. It carries the
+    system prompt's digest every call and the full text only when the digest
+    moves (`prompt_event` decides). Through the same `_LOG` as `log_model_call`,
+    so `trace/debug.py` promotes it to a first-class line with no new sink.
+
+    Returns the digest so a per-instance (or per-call) caller can carry it to
+    the next call; on any failure it returns `previous_digest` unchanged, so a
+    broken record never flips a later call to `system_changed` by losing the
+    thread. Swallows for `log_model_call`'s reason: a diagnostic must not end a
+    run (CLAUDE.md §8a / Review Focus item 1).
+    """
+    try:
+        event = prompt_event(role, system_text, messages, previous_digest=previous_digest)
+        _LOG.debug("prompt", extra={"event": event})
+        return event["system_digest"]
+    except Exception:  # noqa: BLE001 - a diagnostic must not end a run
+        return previous_digest
+
+
 SLOW_CALL_SECONDS = 120.0
 """A model call at least this long is printed as it finishes (OPEN-113).
 
@@ -238,13 +268,11 @@ class UsageMiddleware(AgentMiddleware):
             # back to the message reader, which handles doubles and bare objects.
             system_text = content if isinstance(content, str) else message_text(system)
             messages = getattr(request, "messages", None) or []
-            event = prompt_event(
-                self.role, system_text, messages, previous_digest=self._last_prompt_digest
-            )
-            self._last_prompt_digest = event["system_digest"]
-            _LOG.debug("prompt", extra={"event": event})
         except Exception:  # noqa: BLE001 - a diagnostic must not end a run
             return
+        self._last_prompt_digest = log_prompt(
+            self.role, system_text, messages, previous_digest=self._last_prompt_digest
+        )
 
     def _record(self, response: Any, seconds: float) -> None:
         messages = getattr(response, "result", None) or []
@@ -395,4 +423,5 @@ __all__ = [
     "SLOW_CALL_SECONDS",
     "UsageMiddleware",
     "log_model_call",
+    "log_prompt",
 ]
