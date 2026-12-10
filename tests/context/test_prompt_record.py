@@ -16,14 +16,24 @@ Three layers, three sections below:
 
 from __future__ import annotations
 
-from langchain_core.messages import HumanMessage
+import io
+import json
+import logging
+from types import SimpleNamespace
 
+from langchain.agents.middleware.types import ModelResponse
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from rudra.context.middleware import UsageMiddleware
 from rudra.context.prompt_record import (
+    PROMPT_KIND,
     SYSTEM_TEXT_LIMIT,
     TAIL_TEXT_LIMIT,
     digest,
     prompt_event,
 )
+from rudra.context.usage import RunUsage
+from rudra.trace.debug import _JsonLines
 
 # --- Task 1: the pure recorder ----------------------------------------------
 
@@ -104,3 +114,155 @@ def test_the_tail_is_bounded():
 def test_the_limits_are_the_documented_sizes():
     assert SYSTEM_TEXT_LIMIT == 24_000
     assert TAIL_TEXT_LIMIT == 4_000
+
+
+# --- Task 3: UsageMiddleware emits one record per call ----------------------
+
+
+def _request(system_text="SYS", messages=None):
+    """A ModelRequest double: the two fields the middleware reads."""
+    return SimpleNamespace(
+        system_message=SystemMessage(content=system_text) if system_text is not None else None,
+        messages=messages or [],
+    )
+
+
+def _response():
+    return ModelResponse(result=[AIMessage(content="hi")])
+
+
+def _capture_records():
+    """The debug log's own formatter over an in-memory handler (mirrors
+    tests/context/test_cached_tokens.py::_capture_records)."""
+    buffer = io.StringIO()
+    handler = logging.StreamHandler(buffer)
+    handler.setFormatter(_JsonLines())
+    logger = logging.getLogger("rudra")
+    previous_handlers = logger.handlers[:]
+    previous_level = logger.level
+    previous_propagate = logger.propagate
+    logger.handlers = [handler]
+    logger.setLevel(logging.DEBUG)
+    logger.propagate = False
+
+    def read():
+        handler.flush()
+        return [json.loads(line) for line in buffer.getvalue().splitlines() if line.strip()]
+
+    def restore():
+        logger.handlers = previous_handlers
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+
+    return read, restore
+
+
+def _prompt_records(records):
+    return [r for r in records if r.get("kind") == PROMPT_KIND]
+
+
+def test_one_prompt_record_per_call():
+    usage = RunUsage()
+    read, restore = _capture_records()
+    try:
+        mw = UsageMiddleware("coder", usage)
+        mw.wrap_model_call(_request("SYS"), lambda request: _response())
+        mw.wrap_model_call(_request("SYS"), lambda request: _response())
+        records = _prompt_records(read())
+    finally:
+        restore()
+    # Two calls, same system prompt -> two records, second system_changed False.
+    assert [r["system_changed"] for r in records] == [True, False]
+    assert "system_text" in records[0]
+    assert "system_text" not in records[1]
+
+
+def test_the_system_text_carries_project_files_and_no_secret():
+    usage = RunUsage()
+    read, restore = _capture_records()
+    try:
+        head = "## PROJECT FILES\nsrc/app.py\nkey=sk-abcdefghijklmnopqrst\n"
+        UsageMiddleware("coder", usage).wrap_model_call(
+            _request(head, [HumanMessage(content="write it")]),
+            lambda request: _response(),
+        )
+        records = _prompt_records(read())
+    finally:
+        restore()
+    assert "## PROJECT FILES" in records[0]["system_text"]
+    assert "sk-abcdefghijklmnopqrst" not in records[0]["system_text"]
+
+
+def test_the_record_is_emitted_even_when_the_call_raises():
+    usage = RunUsage()
+    read, restore = _capture_records()
+
+    def boom(request):
+        raise RuntimeError("provider down")
+
+    try:
+        try:
+            UsageMiddleware("coder", usage).wrap_model_call(_request("SYS"), boom)
+        except RuntimeError:
+            pass
+        records = _prompt_records(read())
+    finally:
+        restore()
+    assert any(r["kind"] == PROMPT_KIND for r in records)
+
+
+def test_prompt_log_false_emits_nothing():
+    usage = RunUsage()
+    read, restore = _capture_records()
+    try:
+        UsageMiddleware("coder", usage, prompt_log=False).wrap_model_call(
+            _request("SYS"), lambda request: _response()
+        )
+        records = _prompt_records(read())
+    finally:
+        restore()
+    assert records == []
+
+
+def test_a_middleware_built_without_prompt_log_still_records():
+    # The duck-typed path: bare construction defaults prompt_log True, so the
+    # many tests that build UsageMiddleware without it keep recording.
+    usage = RunUsage()
+    read, restore = _capture_records()
+    try:
+        UsageMiddleware("coder", usage).wrap_model_call(
+            _request("SYS"), lambda request: _response()
+        )
+        records = _prompt_records(read())
+    finally:
+        restore()
+    assert any(r["kind"] == PROMPT_KIND for r in records)
+
+
+def test_a_raising_prompt_event_does_not_end_the_call(monkeypatch):
+    usage = RunUsage()
+    sentinel = _response()
+
+    def explode(*args, **kwargs):
+        raise ValueError("builder blew up")
+
+    monkeypatch.setattr("rudra.context.middleware.prompt_event", explode)
+    result = UsageMiddleware("coder", usage).wrap_model_call(
+        _request("SYS"), lambda request: sentinel
+    )
+    assert result is sentinel
+
+
+async def test_the_async_wrapper_records_too():
+    usage = RunUsage()
+    read, restore = _capture_records()
+
+    async def handler(request):
+        return _response()
+
+    try:
+        await UsageMiddleware("coder", usage).awrap_model_call(_request("SYS"), handler)
+        records = _prompt_records(read())
+    finally:
+        restore()
+    assert any(r["kind"] == PROMPT_KIND for r in records)

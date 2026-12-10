@@ -616,8 +616,16 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
         from rudra.context.middleware import UsageMiddleware
 
         # `console` so a slow call says so as it finishes (OPEN-113).
+        # `prompt_log` read defensively: a context built outside a full run may
+        # carry a stand-in cfg, so a missing cfg/agent defaults on (OPEN-187).
+        _agent_cfg = getattr(getattr(context, "cfg", None), "agent", None)
         middleware.append(
-            UsageMiddleware(spec.role, context.usage, console=getattr(context, "console", None))
+            UsageMiddleware(
+                spec.role,
+                context.usage,
+                console=getattr(context, "console", None),
+                prompt_log=getattr(_agent_cfg, "prompt_log", True),
+            )
         )
 
     if spec.wants_compaction:

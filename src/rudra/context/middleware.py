@@ -22,6 +22,8 @@ from typing import Any
 
 from langchain.agents.middleware.types import AgentMiddleware
 
+from rudra.context.prompt_record import message_text, prompt_event
+
 # The tool SummarizationToolMiddleware registers (C7.4). Counted here
 # rather than inside that middleware because the tally is per role, and
 # only this middleware knows the role.
@@ -198,11 +200,51 @@ class UsageMiddleware(AgentMiddleware):
     duck-typed: the tests that build this bare keep the silent behaviour.
     """
 
-    def __init__(self, role: str, usage: Any, console: Any = None) -> None:
+    def __init__(self, role: str, usage: Any, console: Any = None, prompt_log: bool = True) -> None:
         super().__init__()
         self.role = role
         self.usage = usage
         self.console = console
+        # OPEN-187: record the outgoing prompt. On by default so the many
+        # tests (and callers outside a full run) that build this bare keep
+        # recording; the two real construction sites thread cfg.agent.prompt_log.
+        self.prompt_log = prompt_log
+        # The last system-prompt digest THIS instance saw. One UsageMiddleware
+        # is built per role per agent build, so the instance IS the scope --
+        # no key needed. `system_changed` is true until this is first set.
+        self._last_prompt_digest: str | None = None
+
+    def _emit_prompt(self, request: Any) -> None:
+        """Record the outgoing prompt, before the call is made. Never raises.
+
+        Emitted BEFORE delegating to the handler (OPEN-187): a call that raises
+        still had a prompt, and a run that dies mid-call is exactly when this
+        record is worth most. The system prompt's full text rides only the call
+        where its digest changed -- `prompt_event` decides, this method only
+        carries the per-instance digest across calls.
+
+        Wrapped whole in try/except (Review Focus item 1, `00-master.md`): a
+        diagnostic that raised and ended a run is the failure this programme is
+        most on guard against. `request` is a `ModelRequest`, whose
+        `system_message` is a `SystemMessage | None` and whose `messages` is the
+        turn history excluding it.
+        """
+        if not self.prompt_log:
+            return
+        try:
+            system = getattr(request, "system_message", None)
+            content = getattr(system, "content", "") if system is not None else ""
+            # The common case is a plain string; a content-block list falls
+            # back to the message reader, which handles doubles and bare objects.
+            system_text = content if isinstance(content, str) else message_text(system)
+            messages = getattr(request, "messages", None) or []
+            event = prompt_event(
+                self.role, system_text, messages, previous_digest=self._last_prompt_digest
+            )
+            self._last_prompt_digest = event["system_digest"]
+            _LOG.debug("prompt", extra={"event": event})
+        except Exception:  # noqa: BLE001 - a diagnostic must not end a run
+            return
 
     def _record(self, response: Any, seconds: float) -> None:
         messages = getattr(response, "result", None) or []
@@ -301,6 +343,7 @@ class UsageMiddleware(AgentMiddleware):
             self.usage.record_compaction(self.role)
 
     def wrap_model_call(self, request, handler):
+        self._emit_prompt(request)
         started = time.perf_counter()
         try:
             response = handler(request)
@@ -314,6 +357,7 @@ class UsageMiddleware(AgentMiddleware):
         return response
 
     async def awrap_model_call(self, request, handler):
+        self._emit_prompt(request)
         started = time.perf_counter()
         try:
             response = await handler(request)

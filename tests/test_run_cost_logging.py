@@ -40,6 +40,7 @@ from rudra.context.middleware import (
     UsageMiddleware,
     log_model_call,
 )
+from rudra.context.prompt_record import PROMPT_KIND
 from rudra.context.usage import RunUsage, model_time_of, model_wait_note
 from rudra.loop.engine import flush_usage
 from rudra.subagents import runner as runner_module
@@ -140,8 +141,11 @@ def test_the_async_path_logs_too():
     finally:
         logger.removeHandler(handler)
 
-    assert [record["kind"] for record in seen] == [MODEL_CALL_KIND]
-    assert seen[0]["role"] == "planner"
+    # OPEN-187: the outgoing-prompt record now rides ahead of the cost record,
+    # on the async path too -- it is emitted before the handler is delegated to.
+    assert [record["kind"] for record in seen] == [PROMPT_KIND, MODEL_CALL_KIND]
+    call = next(record for record in seen if record["kind"] == MODEL_CALL_KIND)
+    assert call["role"] == "planner"
 
 
 def test_a_call_that_raised_is_logged_as_a_failure_and_still_raises(captured):

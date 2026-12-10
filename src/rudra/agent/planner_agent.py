@@ -384,6 +384,7 @@ def build_planner_middleware(
     can_read: bool = True,
     base_url: str | None = None,
     limiter: Any = None,
+    prompt_log: bool = True,
 ) -> list:
     """The planner's middleware stack, with both D4 workarounds gated.
 
@@ -577,7 +578,7 @@ def build_planner_middleware(
     if usage is not None:
         # `console` so a call slow enough to explain a wait says so as it
         # finishes (OPEN-113).
-        middleware.append(UsageMiddleware("planner", usage, console=console))
+        middleware.append(UsageMiddleware("planner", usage, console=console, prompt_log=prompt_log))
     if compat_task_anchor:
         middleware.append(TaskAnchorMiddleware(task))
     return middleware
@@ -766,6 +767,7 @@ def create_planner_agent(
         can_read=can_read,
         base_url=effective_base_url(cfg.model_for("planner")),
         limiter=limiter,
+        prompt_log=getattr(cfg.agent, "prompt_log", True),
     )
     if gate is not None:
         # First in the list: a denied call must be stopped before any other
