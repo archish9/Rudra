@@ -47,7 +47,7 @@ async def test_factories_set_and_callable(wired: Path, monkeypatch: pytest.Monke
     from rudra.loop.ledger import Task
 
     # Hermetic: no startup hint probe.
-    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_concurrency", lambda cfg, **_k: {})
+    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_hints", lambda cfg, **_k: {})
 
     agent = await create_main_agent(wired, "task")
     try:
@@ -84,7 +84,7 @@ async def test_cap_one_stays_serial(wired: Path, monkeypatch: pytest.MonkeyPatch
     from rudra.loop.engine import _should_parallelize, effective_fanout
 
     # No batching hint -> every endpoint reads as 1.
-    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_concurrency", lambda cfg, **_k: {})
+    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_hints", lambda cfg, **_k: {})
 
     agent = await create_main_agent(wired, "task")
     try:

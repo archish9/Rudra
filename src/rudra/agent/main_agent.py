@@ -18,7 +18,11 @@ from rudra.decide.log import record_label
 from rudra.facts import FactStore, facts_block
 from rudra.filesystem import is_greenfield
 from rudra.git.core import auto_branch
-from rudra.llm.batching import resolve_endpoint_concurrency
+from rudra.llm.batching import (
+    ceiling_silence_notices,
+    meta_batching_block,
+    resolve_endpoint_hints,
+)
 from rudra.llm.concurrency import EndpointLimiter
 from rudra.llm.retry import ProviderUnavailable
 from rudra.loop import plan, work
@@ -970,18 +974,20 @@ async def create_main_agent(
     # because the run that needs explaining is the one still going.
     archive_models = model_facts(cfg)
     archive_env = env_facts(cfg)
-    # The ONE startup read of the per-endpoint batching hint. Never raises
-    # (an unreachable endpoint reads as 1). The limiter is built per run,
-    # never a module global: a semaphore is bound to one event loop.
-    endpoint_limits = resolve_endpoint_concurrency(cfg)
-    limiter = EndpointLimiter(endpoint_limits)
+    # The ONE startup read of the per-endpoint hints -- concurrency AND the
+    # advertised context ceiling, off a single GET /v1/models (OPEN-188).
+    # Never raises (an unreachable endpoint reads as serial, no ceiling). The
+    # limiter is built per run, never a module global: a semaphore is bound to
+    # one event loop.
+    endpoint_hints = resolve_endpoint_hints(cfg)
+    limiter = EndpointLimiter({base: h.concurrency for base, h in endpoint_hints.items()})
     write_run_meta(
         paths,
         project_path=project_path,
         session_id=session_id,
         models=archive_models,
         env=archive_env,
-        batching={base: {"concurrency": n} for base, n in endpoint_limits.items()},
+        batching=meta_batching_block(endpoint_hints),
     )
 
     # Where this run reports itself, besides the folder it writes
@@ -1119,12 +1125,22 @@ async def create_main_agent(
         trace.add(console_consumer(console, trace_level))
 
         try:
-            for base, n in endpoint_limits.items():
-                trace.notice(f"{base} -> client concurrency {n}", role="rudra", name="batching")
-                if n > 1:
+            for base, hint in endpoint_hints.items():
+                trace.notice(
+                    f"{base} -> client concurrency {hint.concurrency}",
+                    role="rudra",
+                    name="batching",
+                )
+                if hint.concurrency > 1:
                     console.print(
-                        f"[dim]Vaayu batching -> {escape(str(base))}: {n} concurrent[/dim]"
+                        f"[dim]Vaayu batching -> {escape(str(base))}: "
+                        f"{hint.concurrency} concurrent[/dim]"
                     )
+            # A reader that always finds nothing must not be silent: an endpoint
+            # that answered but advertised no ceiling is a key-path suspect
+            # (OPEN-188, Review Focus item 3). Never fired for an unreachable one.
+            for message in ceiling_silence_notices(endpoint_hints):
+                trace.notice(message, role="rudra", name="ceiling")
         except Exception:  # noqa: BLE001 -- bookkeeping never ends a run
             pass
 

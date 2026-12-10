@@ -25,14 +25,15 @@ def hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 async def test_contexts_carry_limiter(hermetic: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from rudra.agent.main_agent import create_main_agent
+    from rudra.llm.batching import EndpointHints
 
     calls: list[object] = []
 
     def fake(cfg, **_kw):
         calls.append(cfg)
-        return {BASE: 3}
+        return {BASE: EndpointHints(concurrency=3, answered=True)}
 
-    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_concurrency", fake)
+    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_hints", fake)
     agent = await create_main_agent(hermetic, "task")
     try:
         loop_limiter = agent._loop_context.limiter

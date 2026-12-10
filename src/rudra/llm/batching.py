@@ -59,6 +59,38 @@ class EndpointHints:
     answered: bool = False
 
 
+def meta_batching_block(hints: dict[str, EndpointHints]) -> dict[str, dict[str, Any]]:
+    """The `batching` block meta.json records: numbers and a source, never a key.
+
+    One row per endpoint carrying the concurrency hint, the advertised ceiling
+    (or null), and which candidate path answered (or null). A null `ceiling_source`
+    on an endpoint that answered is the signal a reader looked and found nothing --
+    `Documentation/06-troubleshooting.md` says to suspect the key path first.
+    """
+    return {
+        base: {
+            "concurrency": hint.concurrency,
+            "max_seq_len": hint.max_seq_len,
+            "ceiling_source": hint.ceiling_source,
+        }
+        for base, hint in hints.items()
+    }
+
+
+def ceiling_silence_notices(hints: dict[str, EndpointHints]) -> list[str]:
+    """One message per endpoint that ANSWERED but advertised no ceiling.
+
+    Review Focus item 3: a reader that always finds nothing must not be silent.
+    `answered and ceiling_source is None` is the signal; `not answered` is just an
+    endpoint that was never going to advertise one, so it is never flagged.
+    """
+    return [
+        f"{base} answered but advertised no context ceiling (suspect the key path)"
+        for base, hint in hints.items()
+        if hint.answered and hint.ceiling_source is None
+    ]
+
+
 def _models_url(base_url: str) -> str:
     """`/models` under a base that already ends `/v1`, else `/v1/models`."""
     base = base_url.rstrip("/")

@@ -377,7 +377,9 @@ def run_meta(
         "env": env or {},
     }
     if batching is not None:
-        # {base_url: {"concurrency": N}} -- numbers only, never a key.
+        # {base_url: {"concurrency": N, "max_seq_len": M|null,
+        # "ceiling_source": S|null}} (OPEN-188) -- numbers and a source path,
+        # never a key.
         meta["batching"] = batching
     return meta
 

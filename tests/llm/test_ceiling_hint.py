@@ -13,6 +13,8 @@ import httpx
 from rudra.llm.batching import (
     CEILING_KEY_PATHS,
     EndpointHints,
+    ceiling_silence_notices,
+    meta_batching_block,
     read_client_concurrency,
     read_endpoint_hints,
 )
@@ -118,3 +120,51 @@ def test_ceiling_key_paths_are_the_documented_candidates():
         ("data", 0, "max_model_len"),
         ("max_seq_len",),
     )
+
+
+# --- Task 2: the ceiling reaches meta.json, and silence is audible ---
+
+
+def test_meta_batching_block_carries_the_advertised_ceiling():
+    hints = {
+        URL: EndpointHints(
+            concurrency=1, max_seq_len=32768, ceiling_source="data.0.max_seq_len", answered=True
+        )
+    }
+    assert meta_batching_block(hints)[URL] == {
+        "concurrency": 1,
+        "max_seq_len": 32768,
+        "ceiling_source": "data.0.max_seq_len",
+    }
+
+
+def test_meta_batching_block_records_an_absent_ceiling_as_null():
+    hints = {
+        URL: EndpointHints(concurrency=3, max_seq_len=None, ceiling_source=None, answered=True)
+    }
+    assert meta_batching_block(hints)[URL] == {
+        "concurrency": 3,
+        "max_seq_len": None,
+        "ceiling_source": None,
+    }
+
+
+def test_a_server_that_answered_without_a_ceiling_emits_a_notice():
+    hints = {URL: EndpointHints(concurrency=1, ceiling_source=None, answered=True)}
+    notices = ceiling_silence_notices(hints)
+    assert any("advertised no context ceiling" in n for n in notices)
+    assert any(URL in n for n in notices)
+
+
+def test_a_dead_endpoint_emits_no_such_notice():
+    # unreachable != answered-without-a-ceiling; do not cry wolf at a provider
+    # that was never going to advertise one.
+    hints = {URL: EndpointHints(answered=False)}
+    assert not any("advertised no context ceiling" in n for n in ceiling_silence_notices(hints))
+
+
+def test_an_answered_endpoint_with_a_ceiling_is_not_flagged():
+    hints = {
+        URL: EndpointHints(max_seq_len=32768, ceiling_source="data.0.max_seq_len", answered=True)
+    }
+    assert ceiling_silence_notices(hints) == []
