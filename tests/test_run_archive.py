@@ -179,6 +179,34 @@ def test_meta_records_where_the_run_came_from(home: Path, tmp_path: Path) -> Non
     assert meta["archived_at"] > 0
 
 
+def test_the_archive_carries_the_batching_block(home: Path, tmp_path: Path) -> None:
+    """OPEN-198: the advertised ceiling (OPEN-188) must outlive the project.
+
+    `write_run_meta` records `batching` into the project's start-time
+    meta.json; the archive is the only copy OPEN-193 can read once the
+    project is deleted, so it must carry the same block. Threaded through
+    exactly as `models` and `env` are.
+    """
+    project = _project_with_evidence(tmp_path / "app")
+    batching = {
+        "http://localhost:8000/v1": {
+            "concurrency": 1,
+            "max_seq_len": 32768,
+            "ceiling_source": "data.0.max_seq_len",
+        }
+    }
+    where = archive_run(
+        project_path=project,
+        session_id="abc123def456",
+        home=home,
+        paths=None,
+        batching=batching,
+    )
+    assert where is not None
+    meta = json.loads((where / META_NAME).read_text(encoding="utf-8"))
+    assert meta["batching"] == batching
+
+
 def test_a_missing_instrument_is_skipped_not_fatal(home: Path, tmp_path: Path) -> None:
     """`--no-debug` writes no debug log; a plan-only run writes no usage.json."""
     project = tmp_path / "app"

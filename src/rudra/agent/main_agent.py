@@ -185,6 +185,7 @@ class RudraAgent:
         archive_paths=None,
         archive_models=None,
         archive_env=None,
+        archive_batching=None,
         debug_handler=None,
         telemetry=None,
     ):
@@ -238,6 +239,13 @@ class RudraAgent:
         self._archive_models = archive_models or {}
         # What machine and what settings produced this run (OPEN-78).
         self._archive_env = archive_env or {}
+        # The advertised context ceiling per endpoint for that archive's
+        # meta.json (OPEN-198). Held at construction for the same reason as
+        # models/env: close() has no config, and the archived copy is the
+        # only one OPEN-193 can read once the project is deleted. The
+        # start-time meta.json already carries it (write_run_meta); this
+        # keeps the archive's copy from dropping it (OPEN-188's block).
+        self._archive_batching = archive_batching or {}
         # This run's Langfuse client, or None when it is not configured
         # (OPEN-110). Held so close() can post the verdict and flush --
         # the same moment the archive copies the local instruments out,
@@ -364,6 +372,7 @@ class RudraAgent:
                 paths=self._archive_paths,
                 models=self._archive_models,
                 env=self._archive_env,
+                batching=self._archive_batching,
             )
         # Refresh laya calibration from the archive (incl. this run, just
         # archived) where the fit can run -- OPEN-182. After the archive so this
@@ -983,13 +992,16 @@ async def create_main_agent(
     # one event loop.
     endpoint_hints = resolve_endpoint_hints(cfg)
     limiter = EndpointLimiter({base: h.concurrency for base, h in endpoint_hints.items()})
+    # Built once and held, so the archive's copy (OPEN-198) cannot disagree
+    # with the start-time one, the same invariant models/env keep.
+    archive_batching = meta_batching_block(endpoint_hints)
     write_run_meta(
         paths,
         project_path=project_path,
         session_id=session_id,
         models=archive_models,
         env=archive_env,
-        batching=meta_batching_block(endpoint_hints),
+        batching=archive_batching,
     )
 
     # Where this run reports itself, besides the folder it writes
@@ -1415,6 +1427,7 @@ async def create_main_agent(
             archive_paths=paths if cfg.agent.run_archive else None,
             archive_models=archive_models,
             archive_env=archive_env,
+            archive_batching=archive_batching,
             debug_handler=debug_handler,
             telemetry=telemetry,
         )

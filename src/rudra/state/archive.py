@@ -435,6 +435,7 @@ def archive_run(
     paths: Any = None,
     models: dict[str, Any] | None = None,
     env: dict[str, Any] | None = None,
+    batching: dict[str, Any] | None = None,
     home: Path | None = None,
     keep: int = KEEP_RUNS,
     max_bytes: int = MAX_PROJECT_BYTES,
@@ -491,7 +492,13 @@ def archive_run(
             copied.append(name)
 
         meta = {
-            **run_meta(project_path=project_path, session_id=session_id, models=models, env=env),
+            **run_meta(
+                project_path=project_path,
+                session_id=session_id,
+                models=models,
+                env=env,
+                batching=batching,
+            ),
             "archived_at": time.time(),
             "files": copied,
         }
