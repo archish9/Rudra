@@ -1265,7 +1265,6 @@ _STAGE_MESSAGES = {
 def _reconsult_message(
     reason: str,
     *,
-    request: str,
     ledger: Any,
     task: Any = None,
     feedback: str = "",
@@ -1418,9 +1417,7 @@ async def consult_planner(
         # text -- the blocker, and OPEN-189's MCP-ownership fact -- can be
         # asserted without a live agent (Review Focus item 5). The ledger
         # prefix (OPEN-65) is part of what it returns.
-        message = _reconsult_message(
-            reason, request=request, ledger=ledger, task=task, feedback=feedback
-        )
+        message = _reconsult_message(reason, ledger=ledger, task=task, feedback=feedback)
 
     # The return value is deliberately still discarded, and OPEN-100 is why
     # that is now acceptable: a halted stage announces itself through

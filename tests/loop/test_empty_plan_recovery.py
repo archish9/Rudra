@@ -78,7 +78,7 @@ def test_an_old_empty_ledger_with_no_flag_infers_false(tmp_path):
 
 def _message_for(*, reason: str, feedback: str) -> str:
     """The exact text a breakdown re-consult would send, built purely."""
-    return _reconsult_message(reason, request="build a web API", ledger=Ledger(), feedback=feedback)
+    return _reconsult_message(reason, ledger=Ledger(), feedback=feedback)
 
 
 @pytest.fixture
