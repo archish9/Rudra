@@ -177,6 +177,23 @@ def test_a_run_that_produced_no_archive_is_reported_not_crashed(tmp_path):
     assert out["archive_path"] is None
 
 
+def test_ledger_status_is_matched_as_the_real_enum_serialises_it_lowercase():
+    # TaskStatus is a StrEnum: the ledger on disk carries "done"/"blocked"
+    # lowercase (loop/ledger.py:34-37). The counts and the highest-signal
+    # files_touched-empty metric must match that, not an uppercase fiction.
+    ledger = {
+        "tasks": [
+            {"status": "done", "attempts": 1, "files_touched": ["a.py"]},
+            {"status": "done", "attempts": 1, "files_touched": []},
+            {"status": "blocked", "attempts": 3, "files_touched": ["b.py"]},
+        ]
+    }
+    out = summarise(_usage({}), ledger, {}, [])
+    assert out["ledger"]["tasks_done"] == 2
+    assert out["ledger"]["tasks_blocked"] == 1
+    assert out["files_touched_empty_on_done"] == 1
+
+
 def test_a_non_dict_usage_is_coerced_not_crashed():
     # a run's reader can hand summarise a valid-but-non-dict JSON value off a
     # corrupt artefact; the "never raises" contract must survive it.

@@ -112,11 +112,18 @@ def _batching(meta: dict) -> dict:
     return out
 
 
+def _status(task: dict) -> str:
+    """The task's status, lowered. TaskStatus is a StrEnum serialised lowercase
+    (loop/ledger.py:34-37 -- "done"/"blocked"), but the brief's fixtures wrote
+    it uppercase, so match case-insensitively and be right for both."""
+    return str(task.get("status", "")).lower()
+
+
 def _ledger_summary(ledger: dict) -> dict:
-    tasks = ledger.get("tasks") or []
-    done = [t for t in tasks if isinstance(t, dict) and t.get("status") == "DONE"]
-    blocked = [t for t in tasks if isinstance(t, dict) and t.get("status") == "BLOCKED"]
-    attempts = sum(_int(t.get("attempts", 0)) for t in tasks if isinstance(t, dict))
+    tasks = [t for t in (ledger.get("tasks") or []) if isinstance(t, dict)]
+    done = [t for t in tasks if _status(t) == "done"]
+    blocked = [t for t in tasks if _status(t) == "blocked"]
+    attempts = sum(_int(t.get("attempts", 0)) for t in tasks)
     return {
         "tasks_done": len(done),
         "tasks_blocked": len(blocked),
@@ -133,7 +140,7 @@ def _files_touched_empty_on_done(ledger: dict) -> int:
     return sum(
         1
         for t in (ledger.get("tasks") or [])
-        if isinstance(t, dict) and t.get("status") == "DONE" and t.get("files_touched") == []
+        if isinstance(t, dict) and _status(t) == "done" and t.get("files_touched") == []
     )
 
 
