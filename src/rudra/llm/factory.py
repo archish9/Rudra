@@ -102,7 +102,7 @@ def build_model(
 
     spec = f"{entry.lc_prefix}:{settings.model}"
 
-    role_kwargs: dict[str, Any] = entry.build_kwargs(settings)
+    role_kwargs: dict[str, Any] = entry.build_kwargs(settings, role=role)
     if entry.needs_api_key:
         role_kwargs["api_key"] = _resolve_api_key(role, settings)
 

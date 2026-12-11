@@ -65,6 +65,16 @@ class ProviderEntry:
     `max_tokens` exceeds every current Anthropic and OpenAI model's cap
     (CR-D2)."""
 
+    role_max_output_tokens: Mapping[str, int] | None = None
+    """Per-role output cap, consulted when the role declares none and before
+    `default_max_output_tokens` (OPEN-190). Here and NOT in DEFAULTS for the
+    same CR-D1/CR-D2 reason as `default_max_output_tokens`: these values were
+    measured in Vaayu's cost law, and a DEFAULTS value cannot be cleared by a
+    project TOML, so a Vaayu-tuned ceiling would stick on a hosted-provider
+    user permanently (§11.4). On the entry it reaches only the providers it was
+    measured against, and the user's own `max_output_tokens` still overrides
+    it. Set only for `vaayu` and `openai_compatible`; None everywhere else."""
+
     no_client_retries: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     """Kwargs that switch the provider client's OWN retries off (OPEN-115).
 
@@ -106,11 +116,18 @@ class ProviderEntry:
     request (OpenAI-wire providers do; ollama/anthropic/google do not). Vaayu
     keys its prefix cache on it."""
 
-    def build_kwargs(self, settings: ModelConfig) -> dict[str, Any]:
+    def build_kwargs(self, settings: ModelConfig, *, role: str = "default") -> dict[str, Any]:
         """Emit exactly the kwargs this provider accepts.
 
         A `None` setting emits no kwarg at all, so the provider's own default
         applies rather than an explicit `None` being sent over the wire.
+
+        `role` is keyword-only with a default so every existing caller keeps
+        working. It selects the output cap when the role declares none, in the
+        precedence (highest first, §11.5): the user's own
+        `settings.max_output_tokens` -> this entry's
+        `role_max_output_tokens[role]` -> `default_max_output_tokens` -> emit
+        nothing.
         """
         kwargs: dict[str, Any] = {}
         base_url = settings.base_url if settings.base_url is not None else self.default_base_url
@@ -118,11 +135,7 @@ class ProviderEntry:
             kwargs["base_url"] = base_url
         if settings.temperature is not None:
             kwargs["temperature"] = settings.temperature
-        max_output = (
-            settings.max_output_tokens
-            if settings.max_output_tokens is not None
-            else self.default_max_output_tokens
-        )
+        max_output = self._resolve_max_output(settings, role)
         if self.max_output_kwarg is not None and max_output is not None:
             kwargs[self.max_output_kwarg] = max_output
         if self.context_kwarg is not None and settings.context_tokens is not None:
@@ -134,6 +147,18 @@ class ProviderEntry:
         kwargs.update(self.no_client_retries)
         kwargs.update(self.extra_kwargs)
         return kwargs
+
+    def _resolve_max_output(self, settings: ModelConfig, role: str) -> int | None:
+        """The output cap for this role, highest-precedence first (§11.5).
+
+        A `None` at every level means emit nothing, so the provider's own
+        default applies rather than an explicit `None` crossing the wire.
+        """
+        if settings.max_output_tokens is not None:
+            return settings.max_output_tokens
+        if self.role_max_output_tokens is not None and role in self.role_max_output_tokens:
+            return self.role_max_output_tokens[role]
+        return self.default_max_output_tokens
 
 
 def effective_base_url(settings: ModelConfig) -> str | None:
@@ -148,6 +173,25 @@ def effective_base_url(settings: ModelConfig) -> str | None:
         return settings.base_url
     entry = PROVIDERS.get(settings.provider)
     return entry.default_base_url if entry is not None else None
+
+
+# OPEN-190: per-role output caps for the two OpenAI-wire self-hosted providers
+# (vaayu, openai_compatible). Measured in Vaayu's cost law and reviewed in
+# §11.4 as "right as a starting point". `default` is deliberately generous, not
+# tight (§11.5): the AGENTS.md architecture summariser runs as
+# build_model("default", ...) at the end of every run, and a cap set too low
+# there truncates Architecture Notes that every later planner call re-reads --
+# damage that outlives the run, unlike a truncated coder write the gate catches
+# the same minute. One shared mapping so both entries carry identical caps.
+_SELF_HOSTED_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
+    {
+        "planner": 1500,
+        "coder": 2000,
+        "tester": 1500,
+        "reviewer": 800,
+        "default": 4000,
+    }
+)
 
 
 PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
@@ -172,6 +216,7 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             needs_api_key=True,
             supports_timeout=True,
             chunk_timeout_kwarg="stream_chunk_timeout",
+            role_max_output_tokens=_SELF_HOSTED_ROLE_CAPS,
             # A1.38: this path maps to the `openai` prefix and would otherwise
             # inherit deepagents' ProviderProfile(use_responses_api=True).
             # vLLM, LM Studio, Groq, Together, and OpenRouter serve
@@ -195,6 +240,7 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             needs_api_key=False,
             supports_timeout=True,
             chunk_timeout_kwarg="stream_chunk_timeout",
+            role_max_output_tokens=_SELF_HOSTED_ROLE_CAPS,
             default_base_url="http://localhost:8000/v1",
             # Placeholder: ChatOpenAI refuses to construct without a key, and a
             # local Vaayu server needs none.
