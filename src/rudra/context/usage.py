@@ -266,6 +266,16 @@ class RoleUsage:
     upgrade_guards_fired: int = 0
     upgrade_overrides: int = 0
     kg_edges_written: int = 0
+    # Completions this role had cut off by an output cap -- the provider
+    # reported finish_reason length/max_tokens (OPEN-190). The first output
+    # bounds Rudra has ever set, so a truncation must be a number, not a
+    # symptom somebody re-derives: a coder write cut at its cap is a broken
+    # file the gate then blames on the model, when the cause is a cap Rudra
+    # chose. A non-zero count on a role means raise its cap, not distrust the
+    # model. Read it beside the `truncated` NOTICE in debug-<id>.jsonl, which
+    # names the role, and the `model_call` record's `"truncated": true`, which
+    # names the call.
+    truncations: int = 0
     # Wall clock this role spent inside model calls, in seconds (C9.6).
     # Measured by Rudra rather than reported by a provider, which makes it
     # the one number that is always there: token counts are frequently
@@ -494,6 +504,16 @@ class RunUsage:
         trace in tokens, seconds or tool results.
         """
         self._slot(role).reads_deduped += 1
+
+    def record_truncation(self, role: str) -> None:
+        """One of this role's completions cut off by an output cap (OPEN-190).
+
+        Mirrors record_dedupe: a count of something the run must surface that
+        no other field shows -- a truncated completion is otherwise
+        indistinguishable from a model that simply stopped, which is the bug
+        this makes visible (the gate would blame the model for a cap Rudra set).
+        """
+        self._slot(role).truncations += 1
 
     def record_write_skipped(self, role: str, chars: int) -> None:
         """One no-op rewrite the guard refused, and what it would have cost.
@@ -733,6 +753,7 @@ class RunUsage:
                 "upgrade_guards_fired": tally.upgrade_guards_fired,
                 "upgrade_overrides": tally.upgrade_overrides,
                 "kg_edges_written": tally.kg_edges_written,
+                "truncations": tally.truncations,
                 "seconds": round(tally.seconds, 3),
             }
             for role, tally in self.per_role.items()

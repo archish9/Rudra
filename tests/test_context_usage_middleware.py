@@ -111,6 +111,9 @@ def test_sync_hook_records_the_reported_counts():
         "upgrade_guards_fired": 0,
         "upgrade_overrides": 0,
         "kg_edges_written": 0,
+        # Added by OPEN-190: completions cut off by an output cap. Zero here
+        # because this response carried no finish_reason length/max_tokens.
+        "truncations": 0,
     }
     assert result.result[0].content == "hi"
 

@@ -118,6 +118,7 @@ def log_model_call(
     input_tokens: int | None = None,
     output_tokens: int | None = None,
     cached_tokens: int | None = None,
+    truncated: bool = False,
     ok: bool = True,
     error: str = "",
     exc: BaseException | None = None,
@@ -169,6 +170,10 @@ def log_model_call(
                     # Present on every record so a reader's grep is never
                     # empty on a role that reported no cache (OPEN-186).
                     "cached_tokens": cached_tokens,
+                    # OPEN-190: present on every record (False on an ordinary
+                    # stop) so a reader's grep for the truncated calls is never
+                    # empty on a role that was never cut off.
+                    "truncated": truncated,
                     "ok": ok,
                     "error": error,
                     "error_detail": _detail(exc),
@@ -230,11 +235,23 @@ class UsageMiddleware(AgentMiddleware):
     duck-typed: the tests that build this bare keep the silent behaviour.
     """
 
-    def __init__(self, role: str, usage: Any, console: Any = None, prompt_log: bool = True) -> None:
+    def __init__(
+        self,
+        role: str,
+        usage: Any,
+        console: Any = None,
+        prompt_log: bool = True,
+        trace: Any = None,
+    ) -> None:
         super().__init__()
         self.role = role
         self.usage = usage
         self.console = console
+        # OPEN-190: the sink a truncation NOTICE goes to. Optional and
+        # defaulting to None, like `console`: a UsageMiddleware built bare in a
+        # test, or outside a full run, simply does not announce -- it still
+        # counts the truncation and writes the model_call record.
+        self.trace = trace
         # OPEN-187: record the outgoing prompt. On by default so the many
         # tests (and callers outside a full run) that build this bare keep
         # recording; the two real construction sites thread cfg.agent.prompt_log.
@@ -285,7 +302,14 @@ class UsageMiddleware(AgentMiddleware):
             self._say_if_slow(seconds)
             return
         metadata = getattr(messages[0], "usage_metadata", None) or {}
+        response_meta = getattr(messages[0], "response_metadata", None) or {}
         cached_tokens = cache_read_from(metadata)
+        # OPEN-190: finish_reason length/max_tokens means an output cap cut the
+        # reply off. Counted and announced here, where the cap otherwise leaves
+        # no mark -- a truncated completion is byte-for-byte a model that just
+        # stopped, and a coder write cut at its cap becomes a broken file the
+        # gate then blames on the model.
+        truncated = self._is_truncation(response_meta)
         self.usage.record(
             self.role,
             input_tokens=metadata.get("input_tokens"),
@@ -293,6 +317,9 @@ class UsageMiddleware(AgentMiddleware):
             cached_tokens=cached_tokens,
             seconds=seconds,
         )
+        if truncated:
+            self.usage.record_truncation(self.role)
+            self._announce_truncation(output_tokens=metadata.get("output_tokens"))
         # Beside the tally, never instead of it. usage.json answers "what
         # did this role cost in total"; this answers "which call, and when"
         # (OPEN-87). A per-role total cannot show that one invocation spent
@@ -303,13 +330,50 @@ class UsageMiddleware(AgentMiddleware):
             input_tokens=metadata.get("input_tokens"),
             output_tokens=metadata.get("output_tokens"),
             cached_tokens=cached_tokens,
+            truncated=truncated,
         )
         self._say_if_slow(
             seconds,
             input_tokens=metadata.get("input_tokens"),
             output_tokens=metadata.get("output_tokens"),
-            model=(getattr(messages[0], "response_metadata", None) or {}).get("model_name") or "",
+            model=response_meta.get("model_name") or "",
         )
+
+    @staticmethod
+    def _is_truncation(response_meta: Any) -> bool:
+        """Whether an output cap cut this reply off (OPEN-190). Never raises.
+
+        Accepts both spellings the wire uses: OpenAI-family servers report
+        `finish_reason: "length"`, some others `"max_tokens"`.
+        """
+        try:
+            return (response_meta or {}).get("finish_reason") in ("length", "max_tokens")
+        except Exception:  # noqa: BLE001 - a diagnostic must not end a run
+            return False
+
+    def _announce_truncation(self, *, output_tokens: int | None) -> None:
+        """Emit one NOTICE that an output cap cut this role's reply off.
+
+        Never raises (CLAUDE.md §8a): a diagnostic must not end a run. Routed
+        through TraceSink.notice -- the one path that redacts -- and names the
+        role and where it was cut, because "it was truncated" is a symptom and
+        "the coder hit its cap after 2,000 tokens" is the diagnosis a reader
+        can act on (raise the cap, do not blame the model).
+        """
+        if self.trace is None:
+            return
+        try:
+            where = (
+                f" after {output_tokens:,} output tokens" if isinstance(output_tokens, int) else ""
+            )
+            payload = (
+                f"the {self.role} model's output was truncated — it hit its output cap"
+                f"{where}. If real work was cut, raise [model.{self.role}] max_output_tokens; "
+                "this is a cap Rudra set, not a failing model."
+            )
+            self.trace.notice(payload, role=self.role, name="truncated")
+        except Exception:  # noqa: BLE001 - a diagnostic must not end a run
+            return
 
     def _say_if_slow(
         self,

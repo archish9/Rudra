@@ -583,7 +583,9 @@ def build_planner_middleware(
     if usage is not None:
         # `console` so a call slow enough to explain a wait says so as it
         # finishes (OPEN-113).
-        middleware.append(UsageMiddleware("planner", usage, console=console, prompt_log=prompt_log))
+        middleware.append(
+            UsageMiddleware("planner", usage, console=console, prompt_log=prompt_log, trace=trace)
+        )
     if compat_task_anchor:
         middleware.append(TaskAnchorMiddleware(task))
     return middleware

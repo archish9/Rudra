@@ -625,6 +625,8 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
                 context.usage,
                 console=getattr(context, "console", None),
                 prompt_log=getattr(_agent_cfg, "prompt_log", True),
+                # OPEN-190: so a truncated completion is announced as a NOTICE.
+                trace=getattr(context, "trace", None),
             )
         )
 

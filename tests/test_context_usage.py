@@ -110,6 +110,8 @@ def test_recording_accumulates_per_role():
         "upgrade_guards_fired": 0,
         "upgrade_overrides": 0,
         "kg_edges_written": 0,
+        # Added by OPEN-190: completions cut off by an output cap.
+        "truncations": 0,
     }
     assert data["planner"]["calls"] == 1
 
@@ -425,6 +427,7 @@ def test_seconds_per_call_is_never_stored() -> None:
         "upgrade_guards_fired",
         "upgrade_overrides",
         "kg_edges_written",
+        "truncations",
         "seconds",
     }
 
