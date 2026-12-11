@@ -42,7 +42,12 @@ from rudra.facts import facts_block
 from rudra.filesystem import TREE_MAX_ENTRIES, as_virtual_paths, is_greenfield, project_tree
 from rudra.llm import build_model
 from rudra.llm.providers import effective_base_url
-from rudra.loop.tools import BLOCKED_RECOVERY, create_ledger_tools, render_ledger
+from rudra.loop.tools import (
+    BLOCKED_RECOVERY,
+    NEVER_PLANNED_RECOVERY,
+    create_ledger_tools,
+    render_ledger,
+)
 from rudra.middleware import (
     PLANNER_MEMORY_SOURCES,
     DelegationGuardMiddleware,
@@ -1257,55 +1262,39 @@ _STAGE_MESSAGES = {
 }
 
 
-async def consult_planner(
-    agent: Any,
-    ledger: Any,
-    request: str,
+def _reconsult_message(
+    reason: str,
     *,
-    stage: str,
-    reason: str = "initial",
+    request: str,
+    ledger: Any,
     task: Any = None,
     feedback: str = "",
-    gate: Any,
-    console: Console,
-    session_id: str,
-    trace: Any = None,
-    usage: Any = None,
-    telemetry: Any = None,
-) -> None:
-    """Ask one planning stage to do its job. It mutates state via tools.
+) -> str:
+    """The exact text a non-`initial` breakdown re-consult sends.
 
-    Three stages run once each, in order, before any coder runs. Only
-    `breakdown` is ever re-entered -- on a blocked task, an empty ledger,
-    or a user revising the plan (S10b.3, C6.9). Clarify and architect are
-    not: re-opening the questions after code exists spends a model call
-    churning decisions the coder has already built on, and after Step 10c
-    it would re-litigate facts the user has already approved.
-
-    A revision carries the user's words **verbatim**, for the reason the
-    gate's blocker goes back unparaphrased: a summary of an instruction is
-    a worse instruction. `feedback` carries whatever words the consult needs
-    -- the user's for a revision, the gate's unowned failure list for
-    `stale_failures` (OPEN-23) -- and both are interpolated unchanged.
-
-    Each stage has its own thread, so the only thing that carries between
-    them is what was recorded -- which is the point (S10b.1).
+    Pure, so the words themselves can be asserted without a live agent --
+    Review Focus item 5 requires the re-consult carry the blocker AND the
+    MCP-ownership fact, which is a claim about the MESSAGE, not merely that
+    a consult fired. `consult_planner` owns the stage/re-entry guard, the
+    thread and dispatch; this owns what is said, including the ledger prefix
+    every re-consult carries (OPEN-65).
     """
-    if stage not in STAGES:
-        known = ", ".join(STAGES)
-        msg = f"unknown planner stage {stage!r}; valid stages: {known}"
-        raise ValueError(msg)
-    if reason != "initial" and stage != "breakdown":
-        msg = f"stage {stage!r} runs once and cannot be re-entered (reason {reason!r})"
-        raise ValueError(msg)
-
-    if reason == "initial":
-        message = _STAGE_MESSAGES[stage].format(request=request)
-    elif reason == "ledger_empty":
+    if reason == "ledger_empty":
         message = (
             "Every task is finished. Is anything missing before we stop? "
             "Call add_tasks if so; otherwise reply DONE and stop."
         )
+    elif reason == "never_planned":
+        # OPEN-189. Unlike every other re-consult, an empty `feedback` is
+        # ALLOWED: the measured case (ae00fb793f2d) emitted only `DONE` and
+        # no prose, and that run still needs the retry. Whatever prose the
+        # stage did emit goes back verbatim -- a retry against an unchanged
+        # prompt dead-ends identically (Review Focus item 5), and in the
+        # measured case the planner had already written the remedy itself.
+        # No `DONE` offer: the sentinel is what killed the run.
+        prose = feedback.strip()
+        echoed = f"Your own last reply to this planning stage:\n\n{prose}\n\n" if prose else ""
+        message = f"{echoed}{NEVER_PLANNED_RECOVERY}"
     elif reason == "blocked" and task is not None:
         # `{task.id} cannot be dropped` is load-bearing, not politeness
         # (OPEN-24). run_task has already set this task BLOCKED
@@ -1356,30 +1345,82 @@ async def consult_planner(
     else:  # pragma: no cover - guarded by the caller
         raise ValueError(f"unknown consult reason {reason!r}")
 
-    if reason != "initial":
-        # OPEN-65. Every re-consult asks about a ledger the planner is not
-        # otherwise shown -- and `ledger_empty` ASSERTS its state ("Every
-        # task is finished") without carrying it. That is not merely terse,
-        # because a stage's consults all run on one thread
-        # (`thread_id` below): the model reads the assertion against
-        # whatever `read_ledger` last returned it, which in run11 was a
-        # snapshot taken one turn after t5 was created and long before it
-        # was worked -- t5 [pending]. Contradicted and given nothing to
-        # reconcile with, it re-declared t5, reworded, and the run spent
-        # 133.1s writing nothing.
-        #
-        # Measured over run8-run13 by
-        # docs/superpowers/plans/2026-08-31-open59-duplicate-rate.py: six
-        # `ledger_empty` consults, `read_ledger` called on NONE of them, and
-        # the one that added a task added that duplicate. The tool has
-        # always been there; being shown is what the coder gets and this
-        # did not (OPEN-39 -- an agent that writes into something is shown
-        # it, never offered a tool that would fetch it).
-        #
-        # Before the ask, not after it: this is the state the instructions
-        # that follow are about, and `blocked` already opens with the state
-        # of the one task it names.
-        message = f"The task ledger as it stands:\n\n{render_ledger(ledger)}\n\n{message}"
+    # OPEN-65. Every re-consult asks about a ledger the planner is not
+    # otherwise shown -- and `ledger_empty` ASSERTS its state ("Every task is
+    # finished") without carrying it. That is not merely terse, because a
+    # stage's consults all run on one thread (`thread_id` in consult_planner):
+    # the model reads the assertion against whatever `read_ledger` last
+    # returned it, which in run11 was a snapshot taken one turn after t5 was
+    # created and long before it was worked -- t5 [pending]. Contradicted and
+    # given nothing to reconcile with, it re-declared t5, reworded, and the run
+    # spent 133.1s writing nothing.
+    #
+    # Measured over run8-run13 by
+    # docs/superpowers/plans/2026-08-31-open59-duplicate-rate.py: six
+    # `ledger_empty` consults, `read_ledger` called on NONE of them, and the
+    # one that added a task added that duplicate. The tool has always been
+    # there; being shown is what the coder gets and this did not (OPEN-39 -- an
+    # agent that writes into something is shown it, never offered a tool that
+    # would fetch it).
+    #
+    # Before the ask, not after it: this is the state the instructions that
+    # follow are about, and `blocked` already opens with the state of the one
+    # task it names.
+    return f"The task ledger as it stands:\n\n{render_ledger(ledger)}\n\n{message}"
+
+
+async def consult_planner(
+    agent: Any,
+    ledger: Any,
+    request: str,
+    *,
+    stage: str,
+    reason: str = "initial",
+    task: Any = None,
+    feedback: str = "",
+    gate: Any,
+    console: Console,
+    session_id: str,
+    trace: Any = None,
+    usage: Any = None,
+    telemetry: Any = None,
+) -> None:
+    """Ask one planning stage to do its job. It mutates state via tools.
+
+    Three stages run once each, in order, before any coder runs. Only
+    `breakdown` is ever re-entered -- on a blocked task, an empty ledger,
+    or a user revising the plan (S10b.3, C6.9). Clarify and architect are
+    not: re-opening the questions after code exists spends a model call
+    churning decisions the coder has already built on, and after Step 10c
+    it would re-litigate facts the user has already approved.
+
+    A revision carries the user's words **verbatim**, for the reason the
+    gate's blocker goes back unparaphrased: a summary of an instruction is
+    a worse instruction. `feedback` carries whatever words the consult needs
+    -- the user's for a revision, the gate's unowned failure list for
+    `stale_failures` (OPEN-23) -- and both are interpolated unchanged.
+
+    Each stage has its own thread, so the only thing that carries between
+    them is what was recorded -- which is the point (S10b.1).
+    """
+    if stage not in STAGES:
+        known = ", ".join(STAGES)
+        msg = f"unknown planner stage {stage!r}; valid stages: {known}"
+        raise ValueError(msg)
+    if reason != "initial" and stage != "breakdown":
+        msg = f"stage {stage!r} runs once and cannot be re-entered (reason {reason!r})"
+        raise ValueError(msg)
+
+    if reason == "initial":
+        message = _STAGE_MESSAGES[stage].format(request=request)
+    else:
+        # Every non-initial reason is built by the pure helper above, so its
+        # text -- the blocker, and OPEN-189's MCP-ownership fact -- can be
+        # asserted without a live agent (Review Focus item 5). The ledger
+        # prefix (OPEN-65) is part of what it returns.
+        message = _reconsult_message(
+            reason, request=request, ledger=ledger, task=task, feedback=feedback
+        )
 
     # The return value is deliberately still discarded, and OPEN-100 is why
     # that is now acceptable: a halted stage announces itself through

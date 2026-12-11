@@ -79,6 +79,29 @@ BLOCKED_RECOVERY = (
 )
 
 
+# OPEN-189. What the planner is told when a run is re-consulted having
+# declared NO tasks at all -- distinct from `ledger_empty`, which reports a
+# plan that FINISHED. The measured loss (session ae00fb793f2d, 46 min, zero
+# tasks, no provider error) was a `breakdown` stage that answered the `DONE`
+# sentinel after writing its own remedy in prose: it wanted an MCP tool this
+# stage does not hold. The planner stages hold no MCP or file-writing tools by
+# design; the subagents that do the work -- the coder and the tester -- do, so
+# a step the planner cannot perform is still one it can PLAN. One literal, two
+# readers (the consult, and whatever refuses a second empty answer), pinned by
+# the tests that import it, for BLOCKED_RECOVERY's reason: two literals are two
+# chances to drift. It names no `DONE`, because the sentinel is what killed the
+# measured run.
+NEVER_PLANNED_RECOVERY = (
+    "No tasks were declared, so this run has nothing to do and will build "
+    "nothing. That is a failed plan, not a finished one. The subagents that "
+    "do the work -- the coder and the tester -- hold tools this planning stage "
+    "does not, including any MCP tools and the file-writing tools, so a step "
+    "you cannot carry out here is one you can still plan for them to perform. "
+    "Call add_tasks with the work that needs doing, named concretely. A plan "
+    "with no tasks ends the run with nothing built."
+)
+
+
 def _duplicate_refusal(text: str, clash: Task) -> str:
     """Name the collision and a move that works, or this is OPEN-24 again.
 
