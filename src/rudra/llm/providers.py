@@ -116,6 +116,21 @@ class ProviderEntry:
     request (OpenAI-wire providers do; ollama/anthropic/google do not). Vaayu
     keys its prefix cache on it."""
 
+    max_output_via_extra_body: bool = False
+    """Whether to carry the output cap in `extra_body` under `max_output_kwarg`,
+    instead of as a top-level client kwarg (OPEN-200).
+
+    `langchain_openai` serialises a constructor `max_tokens` as the wire's
+    `max_completion_tokens` (openai deprecated `max_tokens` for o1+). A Vaayu /
+    vLLM-style server HONOURS body `max_tokens` and IGNORES
+    `max_completion_tokens`, so a cap set the ordinary way is sent under a field
+    the server never reads -- the wire carried `max_completion_tokens` on all of
+    OPEN-190's first live run and bounded nothing. The openai SDK merges
+    `extra_body` verbatim into the request body, so routing the cap there sends
+    it as raw body `max_tokens`. True only for the self-hosted OpenAI-wire
+    entries (vaayu, openai_compatible); anthropic/openai/google keep the cap on
+    the client field their own SDK serialises correctly."""
+
     def build_kwargs(self, settings: ModelConfig, *, role: str = "default") -> dict[str, Any]:
         """Emit exactly the kwargs this provider accepts.
 
@@ -137,7 +152,16 @@ class ProviderEntry:
             kwargs["temperature"] = settings.temperature
         max_output = self._resolve_max_output(settings, role)
         if self.max_output_kwarg is not None and max_output is not None:
-            kwargs[self.max_output_kwarg] = max_output
+            if self.max_output_via_extra_body:
+                # OPEN-200: into the raw request body, so it leaves as
+                # `max_tokens`, not langchain's translated `max_completion_tokens`
+                # that this server ignores. `session_id` is merged in later
+                # (factory), after construction.
+                extra_body = dict(kwargs.get("extra_body") or {})
+                extra_body[self.max_output_kwarg] = max_output
+                kwargs["extra_body"] = extra_body
+            else:
+                kwargs[self.max_output_kwarg] = max_output
         if self.context_kwarg is not None and settings.context_tokens is not None:
             kwargs[self.context_kwarg] = settings.context_tokens
         if self.supports_timeout and settings.timeout is not None:
@@ -217,6 +241,7 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             supports_timeout=True,
             chunk_timeout_kwarg="stream_chunk_timeout",
             role_max_output_tokens=_SELF_HOSTED_ROLE_CAPS,
+            max_output_via_extra_body=True,  # OPEN-200
             # A1.38: this path maps to the `openai` prefix and would otherwise
             # inherit deepagents' ProviderProfile(use_responses_api=True).
             # vLLM, LM Studio, Groq, Together, and OpenRouter serve
@@ -241,6 +266,7 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             supports_timeout=True,
             chunk_timeout_kwarg="stream_chunk_timeout",
             role_max_output_tokens=_SELF_HOSTED_ROLE_CAPS,
+            max_output_via_extra_body=True,  # OPEN-200
             default_base_url="http://localhost:8000/v1",
             # Placeholder: ChatOpenAI refuses to construct without a key, and a
             # local Vaayu server needs none.

@@ -21,7 +21,10 @@ def _cfg(provider: str, **kw):
 
 def test_session_id_sets_extra_body_on_vaayu() -> None:
     model = build_model("coder", _cfg("vaayu"), session_id="run-7-coder-t1")
-    assert model.extra_body == {"session_id": "run-7-coder-t1"}
+    # OPEN-200 also rides extra_body (the output cap); the session_id merge must
+    # not clobber it, and vice versa.
+    assert model.extra_body["session_id"] == "run-7-coder-t1"
+    assert model.extra_body["max_tokens"] == 4096
 
 
 def test_session_id_ignored_on_ollama() -> None:
@@ -29,9 +32,11 @@ def test_session_id_ignored_on_ollama() -> None:
     assert getattr(model, "extra_body", None) in (None, {})
 
 
-def test_no_session_id_leaves_model_unchanged() -> None:
+def test_no_session_id_adds_no_session_id_key() -> None:
+    # extra_body still carries the OPEN-200 output cap; what must be absent
+    # without a session_id is the session_id key itself.
     model = build_model("coder", _cfg("vaayu"))
-    assert getattr(model, "extra_body", None) in (None, {})
+    assert "session_id" not in (getattr(model, "extra_body", None) or {})
 
 
 def test_vaayu_constructs_without_any_api_key_in_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,4 +65,6 @@ def test_session_id_not_sent_to_canonical_openai() -> None:
 
 def test_session_id_sets_extra_body_on_openai_compatible() -> None:
     model = build_model("coder", _cfg("openai_compatible", api_key="k"), session_id="x")
-    assert model.extra_body == {"session_id": "x"}
+    # OPEN-200 cap coexists; the session_id merge must preserve it.
+    assert model.extra_body["session_id"] == "x"
+    assert model.extra_body["max_tokens"] == 4096

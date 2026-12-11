@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 from langchain.agents.middleware.types import ModelResponse
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from rudra.config import AgentConfig
 from rudra.config.loader import build_config
@@ -50,27 +50,38 @@ def _settings(**overrides: Any) -> _Settings:
     return _Settings(**overrides)
 
 
+def _emitted(kwargs: dict[str, Any], key: str = "max_tokens") -> Any:
+    """The cap as `build_kwargs` emits it, wherever it put it.
+
+    The self-hosted entries route it through `extra_body` so it reaches the
+    wire as raw body `max_tokens` (OPEN-200); the others keep it a top-level
+    client kwarg. Reading both keeps these tests about WHICH cap resolves for a
+    role, not about the routing (which the OPEN-200 tests pin directly)."""
+    extra_body = kwargs.get("extra_body") or {}
+    if key in extra_body:
+        return extra_body[key]
+    return kwargs.get(key)
+
+
 def test_vaayu_caps_the_coder_at_two_thousand() -> None:
     kwargs = PROVIDERS["vaayu"].build_kwargs(_settings(), role="coder")
-    assert kwargs["max_tokens"] == 2000
+    assert _emitted(kwargs) == 2000
 
 
 def test_vaayu_caps_the_reviewer_lower_than_the_coder() -> None:
     v = PROVIDERS["vaayu"]
-    assert (
-        v.build_kwargs(_settings(), role="reviewer")["max_tokens"]
-        < v.build_kwargs(_settings(), role="coder")["max_tokens"]
+    assert _emitted(v.build_kwargs(_settings(), role="reviewer")) < _emitted(
+        v.build_kwargs(_settings(), role="coder")
     )
 
 
 def test_the_default_role_cap_is_generous_because_agents_md_outlives_the_run() -> None:
-    assert PROVIDERS["vaayu"].build_kwargs(_settings(), role="default")["max_tokens"] >= 4000
+    assert _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role="default")) >= 4000
 
 
 def test_openai_compatible_gets_the_same_caps() -> None:
-    assert (
-        PROVIDERS["openai_compatible"].build_kwargs(_settings(), role="coder")["max_tokens"]
-        == PROVIDERS["vaayu"].build_kwargs(_settings(), role="coder")["max_tokens"]
+    assert _emitted(PROVIDERS["openai_compatible"].build_kwargs(_settings(), role="coder")) == (
+        _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role="coder"))
     )
 
 
@@ -85,11 +96,11 @@ def test_ollama_still_emits_its_own_provider_default() -> None:
 
 def test_an_explicit_user_value_beats_the_role_cap() -> None:
     s = _settings(max_output_tokens=9999)
-    assert PROVIDERS["vaayu"].build_kwargs(s, role="coder")["max_tokens"] == 9999
+    assert _emitted(PROVIDERS["vaayu"].build_kwargs(s, role="coder")) == 9999
 
 
 def test_an_unknown_role_falls_back_and_emits_nothing_for_vaayu() -> None:
-    assert "max_tokens" not in PROVIDERS["vaayu"].build_kwargs(_settings(), role="weird")
+    assert _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role="weird")) is None
 
 
 def test_the_old_positional_call_still_works() -> None:
@@ -139,18 +150,63 @@ def test_output_caps_false_in_toml_is_honoured(
 
 def test_output_caps_true_emits_the_role_cap() -> None:
     model = build_model("coder", _vaayu_cfg(output_caps=True))
-    assert model.max_tokens == 2000
+    assert _wire_max_tokens(model) == 2000
 
 
 def test_output_caps_false_emits_no_role_cap() -> None:
     model = build_model("coder", _vaayu_cfg(output_caps=False))
-    assert model.max_tokens is None
+    assert _wire_max_tokens(model) is None
 
 
 def test_output_caps_false_still_honours_an_explicit_user_value() -> None:
     # The switch turns off RUDRA's defaults, not the user's own setting.
     model = build_model("coder", _vaayu_cfg(output_caps=False, max_output_tokens=9999))
-    assert model.max_tokens == 9999
+    assert _wire_max_tokens(model) == 9999
+
+
+# --- OPEN-200: the cap must reach the WIRE as body-level max_tokens -------
+
+
+def _wire_max_tokens(model: Any) -> int | None:
+    """The body-level `max_tokens` the openai client will send.
+
+    `langchain_openai` serialises a constructor `max_tokens` as the wire's
+    `max_completion_tokens` (openai deprecated `max_tokens` for o1+), and this
+    Vaayu build HONOURS `max_tokens` but IGNORES `max_completion_tokens`. So the
+    self-hosted entries route the cap through `extra_body`, which the openai SDK
+    merges verbatim into the request body — it leaves as raw body `max_tokens`.
+    Asserting the client attribute (`model.max_tokens`) is exactly what let the
+    gap through; these tests assert the wire.
+    """
+    payload = model._get_request_payload([HumanMessage("hi")], stop=None)
+    extra_body = payload.get("extra_body") or {}
+    return extra_body.get("max_tokens", payload.get("max_tokens"))
+
+
+def test_the_vaayu_cap_reaches_the_wire_as_max_tokens_not_max_completion_tokens() -> None:
+    model = build_model("coder", _vaayu_cfg(output_caps=True))
+    payload = model._get_request_payload([HumanMessage("hi")], stop=None)
+    body_max_tokens = (payload.get("extra_body") or {}).get("max_tokens", payload.get("max_tokens"))
+    assert body_max_tokens == 2000
+    # The field this Vaayu build ignores must NOT be the sole carrier.
+    assert payload.get("max_completion_tokens") is None
+
+
+def test_the_openai_compatible_cap_rides_extra_body_not_a_translated_kwarg() -> None:
+    # Same routing as vaayu, checked at the kwargs level (openai_compatible has
+    # no placeholder key to construct a client with). The cap must be in
+    # extra_body, NOT the top-level max_tokens langchain would translate.
+    kwargs = PROVIDERS["openai_compatible"].build_kwargs(_settings(), role="coder")
+    assert (kwargs.get("extra_body") or {}).get("max_tokens") == 2000
+    assert "max_tokens" not in kwargs
+
+
+def test_a_real_openai_provider_still_uses_the_client_field_not_extra_body() -> None:
+    # OPEN-200 is self-hosted-only: anthropic/openai/google keep the cap on the
+    # client field their own SDK serialises correctly, never in extra_body.
+    kwargs = PROVIDERS["anthropic"].build_kwargs(_settings(max_output_tokens=777), role="coder")
+    assert kwargs["max_tokens"] == 777
+    assert "extra_body" not in kwargs
 
 
 # --- Task 3: a truncation must be visible, not silent ---------------------

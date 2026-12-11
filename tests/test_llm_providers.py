@@ -76,7 +76,10 @@ def test_ollama_sets_the_server_side_context_window() -> None:
 @pytest.mark.parametrize(
     ("provider", "expected"),
     [
-        ("openai_compatible", "max_tokens"),
+        # openai_compatible is NOT here: OPEN-200 routes its cap through
+        # extra_body (langchain would translate a top-level max_tokens to the
+        # wire's max_completion_tokens, which the self-hosted server ignores).
+        # Asserted below and in tests/llm/test_output_caps.py.
         ("openai", "max_tokens"),
         ("anthropic", "max_tokens"),
         ("google", "max_output_tokens"),
@@ -85,6 +88,14 @@ def test_ollama_sets_the_server_side_context_window() -> None:
 def test_hosted_providers_use_their_own_max_output_kwarg(provider: str, expected: str) -> None:
     kwargs = PROVIDERS[provider].build_kwargs(FakeSettings())
     assert kwargs[expected] == 4096
+
+
+def test_openai_compatible_routes_its_cap_through_extra_body() -> None:
+    # OPEN-200: the name is still max_tokens, but it rides extra_body so the
+    # openai SDK sends it as raw body max_tokens, not max_completion_tokens.
+    kwargs = PROVIDERS["openai_compatible"].build_kwargs(FakeSettings())
+    assert kwargs["extra_body"]["max_tokens"] == 4096
+    assert "max_tokens" not in kwargs
 
 
 @pytest.mark.parametrize("provider", ["openai_compatible", "openai", "anthropic", "google"])
