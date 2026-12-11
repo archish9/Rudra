@@ -138,11 +138,16 @@ def _files_touched_empty_on_done(ledger: dict) -> int:
 
 
 def summarise(usage: dict, ledger: dict, meta: dict, prompts: list[dict]) -> dict:
-    """Fold a run's four artefacts into one comparison row. Pure, never raises."""
-    usage = usage or {}
-    ledger = ledger or {}
-    meta = meta or {}
-    prompts = prompts or []
+    """Fold a run's four artefacts into one comparison row. Pure, never raises.
+
+    Each artefact is coerced to its expected shape: a corrupt run can leave a
+    valid-but-non-dict JSON value on disk, and a summary builder that crashes on
+    it has destroyed the only copy of the measurement (Review Focus #1).
+    """
+    usage = usage if isinstance(usage, dict) else {}
+    ledger = ledger if isinstance(ledger, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    prompts = prompts if isinstance(prompts, list) else []
 
     run = usage.get("run") or {}
     role_stats = usage.get("roles") or {}
@@ -203,12 +208,16 @@ def scaffold(project_dir: Path) -> Path:
 
 
 def _read_json(path: Path | None) -> dict:
+    """Read one artefact as a dict. A missing, unreadable, non-JSON or
+    valid-but-non-dict file is ``{}`` -- the reader guarantees the shape so no
+    caller crashes on a corrupt run's only surviving copy."""
     if path is None:
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        parsed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _find_file(source: Path, name: str) -> Path | None:

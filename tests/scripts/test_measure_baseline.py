@@ -177,6 +177,21 @@ def test_a_run_that_produced_no_archive_is_reported_not_crashed(tmp_path):
     assert out["archive_path"] is None
 
 
+def test_a_non_dict_usage_is_coerced_not_crashed():
+    # a run's reader can hand summarise a valid-but-non-dict JSON value off a
+    # corrupt artefact; the "never raises" contract must survive it.
+    assert summarise([1, 2], [3], "nope", "also-nope") is not None
+
+
+def test_an_artefact_file_that_is_a_json_list_does_not_crash_build_report(tmp_path):
+    archive = tmp_path / "arch"
+    archive.mkdir()
+    (archive / "usage.json").write_text("[1, 2, 3]", encoding="utf-8")
+    out = build_report(tmp_path / "proj", archive)
+    assert out["archived"] is True
+    assert out["roles"] == {}
+
+
 def test_build_report_reads_the_archive_when_present(tmp_path):
     archive = tmp_path / "arch"
     archive.mkdir()
