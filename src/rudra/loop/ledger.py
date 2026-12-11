@@ -136,6 +136,14 @@ class Ledger:
     # When it was last written, ISO-8601. Shown in the resume summary so a
     # user can tell a ledger from this morning from one from last week.
     saved_at: str = ""
+    # Run-level failures that no task can carry (OPEN-189). Task.run_errors is
+    # the per-task version, but the failure that matters most here -- a run
+    # whose `breakdown` stage declared NO task -- has no task at all, so this
+    # is its home. Append-only, for CLAUDE.md §8a failure shape 4: a record
+    # must not be a single field that a later branch overwrites. Serialised to
+    # ledger.json, which state/archive.py copies out, so the reader's checklist
+    # finds it even after the project is gone.
+    run_errors: tuple[str, ...] = ()
     # Has the over-decomposition guard already refused a list this run
     # (OPEN-90)? Deliberately NOT persisted -- `save` builds its payload
     # field by field, so this stays out of ledger.json -- because it is a
@@ -289,6 +297,8 @@ class Ledger:
             # finished plan from one that never planned. Distinct from
             # len(tasks) -- see the field's own comment.
             "ever_held_a_task": self._ever_held,
+            # OPEN-189: run-level failures with no task to carry them.
+            "run_errors": list(self.run_errors),
             "tasks": [{**asdict(task), "status": task.status.value} for task in self.tasks],
         }
         temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
@@ -336,6 +346,7 @@ class Ledger:
             tasks=tasks,
             request=payload.get("request", ""),
             saved_at=payload.get("saved_at", ""),
+            run_errors=tuple(payload.get("run_errors", ())),
             # OPEN-189: restore defensively. A ledger.json written before the
             # flag existed carries no key; len(tasks) > 0 is the honest
             # inference for it, and --continue must read such a file.

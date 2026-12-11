@@ -9,14 +9,18 @@ instead of being handed the `DONE` sentinel that ends the run.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 
 import pytest
 from rich.console import Console
 
 from rudra.agent import planner_agent
 from rudra.agent.planner_agent import _reconsult_message, consult_planner
+from rudra.loop import engine
+from rudra.loop.engine import LoopContext, Outcome, run_loop
 from rudra.loop.ledger import Ledger, TaskStatus
 from rudra.loop.tools import NEVER_PLANNED_RECOVERY
+from rudra.state.paths import rudra_paths
 
 # ---------------------------------------------------------------------------
 # Task 1: the ledger can tell "finished" from "never planned"
@@ -137,3 +141,152 @@ async def test_never_planned_on_a_non_breakdown_stage_raises(captured):
 async def test_the_ledger_is_rendered_into_it_like_every_other_reconsult(captured):
     await _consult("breakdown", reason="never_planned", feedback="x")
     assert "The task ledger as it stands" in captured[0]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Task 3: work() chooses the right reason, and the run says what happened
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _Cfg:
+    agent: object = field(
+        default_factory=lambda: type("A", (), {"max_fix_attempts": 3, "verbose": False})()
+    )
+    tools: object = field(default_factory=lambda: type("T", (), {"test_timeout": 600})())
+    models: dict = field(default_factory=dict)
+
+
+class _FakeTrace:
+    """Collects the NOTICE names the run emits (role='rudra' etc.)."""
+
+    def __init__(self):
+        self.notices: list[str] = []
+
+    def notice(self, text, *, role="rudra", name=""):
+        # Store both so an assertion can match on either the name or the text.
+        self.notices.append(f"{name}: {text}")
+
+
+@dataclass
+class _FakeSubagents:
+    gate: object = None
+    session_id: str = "s1"
+    trace: object = None
+
+
+def _make_context(tmp_path, *, trace=None, failure_baseline=frozenset()):
+    return LoopContext(
+        subagents=_FakeSubagents(trace=trace),
+        project_path=tmp_path,
+        console=Console(quiet=True),
+        cfg=_Cfg(),
+        paths=rudra_paths(tmp_path),
+        failure_baseline=failure_baseline,
+    )
+
+
+class _ScriptedPlanner:
+    """Records the reason of every breakdown consult; adds its scripted tasks."""
+
+    def __init__(self, script):
+        self.reasons: list[str] = []
+        self.feedback: list[str] = []
+        self.script = list(script)
+
+    async def __call__(
+        self, ledger, request, *, stage="breakdown", reason="initial", task=None, feedback=""
+    ):
+        if stage != "breakdown":
+            return
+        self.reasons.append(reason)
+        self.feedback.append(feedback)
+        if self.script:
+            for description in self.script.pop(0):
+                ledger.add(description)
+
+    @property
+    def reconsults(self) -> list[str]:
+        return [r for r in self.reasons if r != "initial"]
+
+
+def _outcomes(*outcomes):
+    remaining = list(outcomes)
+
+    async def fake_run_task(task, ledger, *, context):
+        outcome = remaining.pop(0) if remaining else Outcome.DONE
+        task.status = {
+            Outcome.DONE: TaskStatus.DONE,
+            Outcome.BLOCKED: TaskStatus.BLOCKED,
+            Outcome.STOP_RUN: TaskStatus.PENDING,
+        }[outcome]
+        task.attempts = 1
+        return outcome
+
+    return fake_run_task
+
+
+async def _noop(context, ledger=None):
+    return None
+
+
+async def test_a_ledger_that_never_held_a_task_gets_never_planned(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([[], []])  # initial plans nothing; retry plans nothing
+    monkeypatch.setattr(engine, "run_task", _outcomes())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    await run_loop("do it", context=_make_context(tmp_path), planner=planner)
+    assert planner.reconsults == ["never_planned"]
+
+
+async def test_a_ledger_that_finished_its_tasks_still_gets_ledger_empty(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([["a"], []])  # plans one, finishes it, re-consulted
+    monkeypatch.setattr(engine, "run_task", _outcomes(Outcome.DONE))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    await run_loop("do it", context=_make_context(tmp_path), planner=planner)
+    assert planner.reconsults == ["ledger_empty"]
+
+
+async def test_a_second_empty_answer_ends_the_run_and_does_not_loop(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([[], []])  # the planner adds nothing on the retry either
+    monkeypatch.setattr(engine, "run_task", _outcomes())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    await run_loop("do it", context=_make_context(tmp_path), planner=planner)
+    assert len(planner.reconsults) == 1
+
+
+async def test_a_task_added_by_the_retry_is_actually_worked(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([[], ["fix the thing"]])  # never-planned, retry adds work
+    dispatched: list[str] = []
+
+    async def fake_run_task(task, ledger, *, context):
+        dispatched.append(task.id)
+        task.status = TaskStatus.DONE
+        task.attempts = 1
+        return Outcome.DONE
+
+    monkeypatch.setattr(engine, "run_task", fake_run_task)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    await run_loop("do it", context=_make_context(tmp_path), planner=planner)
+    assert dispatched == ["t1"]
+
+
+async def test_a_run_that_planned_nothing_records_why(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([[], []])
+    trace = _FakeTrace()
+    ledger = Ledger()
+    monkeypatch.setattr(engine, "run_task", _outcomes())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    await run_loop(
+        "do it", context=_make_context(tmp_path, trace=trace), planner=planner, ledger=ledger
+    )
+    assert any("planned no tasks" in sentence for sentence in ledger.run_errors)
+    assert any("never-planned" in n for n in trace.notices)
+
+
+async def test_a_stale_red_suite_still_gets_stale_failures_first(monkeypatch, tmp_path):
+    planner = _ScriptedPlanner([[], [], []])  # never plans a task
+    monkeypatch.setattr(engine, "run_task", _outcomes())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    context = _make_context(tmp_path, failure_baseline=frozenset({"tests/test_x.py:1"}))
+    await run_loop("do it", context=context, planner=planner)
+    assert planner.reconsults[0] == "stale_failures"

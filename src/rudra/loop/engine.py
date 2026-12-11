@@ -792,6 +792,12 @@ DEPENDENCY_GATE_NOTICE = "dependency-gate"
 FIX_BUDGET_NOTICE = "fix-budget"
 
 
+# The NOTICE a run whose breakdown stage declared no task is recorded under
+# (OPEN-189). Spelled once, for 8a's grep -- the maintainer greps this to find
+# the 46-minute, zero-task, no-provider-error loss the fix converts to a retry.
+NEVER_PLANNED_NOTICE = "never-planned"
+
+
 def _exhaustion_line(task: Task, answered: Any, last: Any, context: LoopContext) -> str:
     """The sentence under `N attempts exhausted`: was it converging? (OPEN-160)
 
@@ -2353,7 +2359,42 @@ async def work(
             if consulted_on_empty:
                 break
             consulted_on_empty = True
-            await planner(ledger, request, stage="breakdown", reason="ledger_empty")
+            if ledger.ever_held_a_task():
+                await planner(ledger, request, stage="breakdown", reason="ledger_empty")
+            else:
+                # OPEN-189. The breakdown stage declared NO task -- a failed
+                # plan, not a finished one. Do NOT assert "every task is
+                # finished" and do NOT offer the DONE sentinel (the sentinel is
+                # what killed session ae00fb793f2d); tell the planner the truth
+                # and that the subagents hold tools this stage does not,
+                # including MCP, so a step it cannot take here it can still
+                # plan for them. `consulted_on_empty` is the SAME one-shot
+                # guard, so a second empty answer still breaks above and this
+                # cannot loop.
+                #
+                # The planner's own last prose would be the fourth clause, but
+                # consult_planner discards its return by a decided disposition
+                # (OPEN-100) and the trace sink does not retain it, so sourcing
+                # it would widen a contract the plan says not to reverse. Send
+                # no feedback -- consult_planner defaults it to empty, which is
+                # the "prose unavailable" fallback, and it keeps this call
+                # symmetric with its ledger_empty sibling; the MCP-ownership
+                # fact, the one thing the measured planner provably lacked,
+                # still reaches it via NEVER_PLANNED_RECOVERY.
+                await planner(ledger, request, stage="breakdown", reason="never_planned")
+                # The run must say it happened, in a field no later branch
+                # overwrites (CLAUDE.md §8a shape 4) and in a NOTICE. Persist
+                # it: the task-is-None arm does not otherwise save, and a
+                # record that never reaches ledger.json is not a record.
+                sentence = (
+                    "the breakdown stage planned no tasks; re-consulted once "
+                    "(planner prose was not captured)"
+                )
+                ledger.run_errors = (*ledger.run_errors, sentence)
+                ledger.save(context.paths.ledger_json)
+                trace = getattr(getattr(context, "subagents", None), "trace", None)
+                if trace is not None:
+                    trace.notice(sentence, role="rudra", name=NEVER_PLANNED_NOTICE)
             continue
 
         try:
