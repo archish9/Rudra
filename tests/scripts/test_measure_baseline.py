@@ -1,0 +1,145 @@
+"""Tests for the pure summary builder of the baseline-run harness (OPEN-196).
+
+`summarise` is pure: it folds a run's four on-disk artefacts into one
+comparison row. It is read off a possibly-interrupted run, so every test
+here that hands it a partial artefact asserts it degrades to a summary
+rather than raising -- a baseline script that crashes on a partial archive
+has destroyed the only copy of the measurement (Review Focus #1).
+"""
+
+from __future__ import annotations
+
+import json
+
+from scripts.measure_baseline import summarise
+
+
+def _usage(roles: dict, run: dict | None = None) -> dict:
+    return {"roles": roles, "run": run or {}}
+
+
+def test_failure_rate_uses_both_retries_and_exhaustions():
+    roles = {"coder": {"calls": 10, "retries": 2, "exhaustions": 1}}
+    assert summarise(_usage(roles), {}, {}, [])["roles"]["coder"]["failure_rate"] == 0.3
+
+
+def test_failure_rate_of_a_role_with_no_calls_is_none_not_zero():
+    roles = {"coder": {"calls": 0, "retries": 0, "exhaustions": 0}}
+    assert summarise(_usage(roles), {}, {}, [])["roles"]["coder"]["failure_rate"] is None
+
+
+def test_distinct_system_digests_counts_uniques_per_role():
+    prompts = [
+        {"kind": "prompt", "role": "coder", "system_digest": "aaa"},
+        {"kind": "prompt", "role": "coder", "system_digest": "aaa"},
+        {"kind": "prompt", "role": "coder", "system_digest": "bbb"},
+        {"kind": "prompt", "role": "planner", "system_digest": "ccc"},
+    ]
+    out = summarise(_usage({}), {}, {}, prompts)
+    assert out["roles"]["coder"]["distinct_system_digests"] == 2
+    assert out["roles"]["planner"]["distinct_system_digests"] == 1
+
+
+def test_a_done_task_with_no_files_touched_is_counted():
+    ledger = {
+        "tasks": [
+            {"id": "t1", "status": "DONE", "files_touched": []},
+            {"id": "t2", "status": "DONE", "files_touched": ["a.py"]},
+        ]
+    }
+    assert summarise(_usage({}), ledger, {}, [])["files_touched_empty_on_done"] == 1
+
+
+def test_a_missing_artefact_yields_a_summary_not_an_exception():
+    assert summarise({}, {}, {}, []) is not None
+
+
+def test_the_summary_holds_no_api_key():
+    meta = {"models": {"coder": {"provider": "vaayu", "model": "m"}}}
+    assert "api_key" not in json.dumps(summarise(_usage({}), {}, meta, []))
+
+
+# --- edge cases summarise must survive (Review Focus #1) ---
+
+
+def test_run_clocks_pass_through_from_usage_run():
+    run = {"wall_seconds": 120.5, "suspended_seconds": 3.0, "counted_seconds": 117.5}
+    out = summarise(_usage({}, run), {}, {}, [])
+    assert out["run"]["wall_seconds"] == 120.5
+    assert out["run"]["suspended_seconds"] == 3.0
+    assert out["run"]["counted_seconds"] == 117.5
+
+
+def test_batching_surfaces_max_seq_len_and_ceiling_source_per_url():
+    meta = {
+        "batching": {
+            "https://a/v1": {
+                "concurrency": 1,
+                "max_seq_len": 32768,
+                "ceiling_source": "data.0.max_seq_len",
+            }
+        }
+    }
+    out = summarise(_usage({}), {}, meta, [])
+    url = out["batching"]["https://a/v1"]
+    assert url["max_seq_len"] == 32768
+    assert url["ceiling_source"] == "data.0.max_seq_len"
+
+
+def test_a_prompt_record_missing_role_or_digest_is_ignored_not_crashed():
+    prompts = [
+        {"kind": "prompt", "role": "coder", "system_digest": "aaa"},
+        {"kind": "prompt", "role": "coder"},  # no digest
+        {"kind": "prompt", "system_digest": "zzz"},  # no role
+        {"kind": "model_call", "role": "coder", "system_digest": "qqq"},  # not a prompt
+        "not-a-dict",
+    ]
+    out = summarise(_usage({}), {}, {}, prompts)
+    assert out["roles"]["coder"]["distinct_system_digests"] == 1
+
+
+def test_a_role_only_seen_in_prompts_still_appears_with_none_failure_rate():
+    prompts = [{"kind": "prompt", "role": "tester", "system_digest": "aaa"}]
+    out = summarise(_usage({}), {}, {}, prompts)
+    assert out["roles"]["tester"]["distinct_system_digests"] == 1
+    assert out["roles"]["tester"]["failure_rate"] is None
+
+
+def test_cache_reads_zero_is_preserved_distinct_from_absent():
+    present = {"coder": {"calls": 1, "cache_reads": 0, "cached_input_tokens": 0}}
+    out = summarise(_usage(present), {}, {}, [])
+    assert out["roles"]["coder"]["cache_reads"] == 0
+    absent = {"coder": {"calls": 1}}
+    out2 = summarise(_usage(absent), {}, {}, [])
+    assert out2["roles"]["coder"]["cache_reads"] is None
+
+
+def test_ledger_tallies_done_blocked_and_attempts():
+    ledger = {
+        "tasks": [
+            {"status": "DONE", "attempts": 1, "files_touched": ["a"]},
+            {"status": "BLOCKED", "attempts": 3, "files_touched": ["b"]},
+            {"status": "DONE", "attempts": 2, "files_touched": ["c"]},
+        ]
+    }
+    out = summarise(_usage({}), ledger, {}, [])
+    assert out["ledger"]["tasks_done"] == 2
+    assert out["ledger"]["tasks_blocked"] == 1
+    assert out["ledger"]["attempts"] == 6
+
+
+def test_models_surface_endpoint_without_leaking_secrets():
+    meta = {
+        "models": {
+            "coder": {
+                "provider": "openai_compatible",
+                "model": "vaayu",
+                "base_url": "https://a/v1",
+                "api_key": "sk-should-never-appear",
+            }
+        }
+    }
+    out = summarise(_usage({}), {}, meta, [])
+    assert out["models"]["coder"]["model"] == "vaayu"
+    assert out["models"]["coder"]["base_url"] == "https://a/v1"
+    assert "api_key" not in json.dumps(out)
