@@ -153,6 +153,18 @@ class Ledger:
     # plan. `_front_at` is where the consult's next task goes.
     _unblocking: str = field(default="", repr=False)
     _front_at: int | None = field(default=None, repr=False)
+    # Has this ledger ever held a task, whatever its status and whether it
+    # was later dropped (OPEN-189)? A monotonic flag, NOT len(self.tasks) > 0,
+    # because the two questions differ: a run that planned and then retracted
+    # is a different conversation to have with the planner than a run whose
+    # `breakdown` stage declared nothing at all. The task-is-None arm of
+    # loop/engine.py reads this to choose between the `ledger_empty` re-consult
+    # ("every task is finished") and the `never_planned` one ("nothing was
+    # declared"). Set by `add`, serialised by `save`, restored defensively by
+    # `load` -- a pre-flag ledger.json carries no key and reads as
+    # len(tasks) > 0, the honest inference for a file written before the flag,
+    # which `--continue` must still read.
+    _ever_held: bool = field(default=False, repr=False)
 
     def add(self, description: str) -> Task:
         """Add a task and return it -- appended, or next if unblocking.
@@ -169,6 +181,7 @@ class Ledger:
         hit MAX_BLOCKED_CONSULTS with its fix still queued, and run
         4989aefefacb's t18 was 17th in line.
         """
+        self._ever_held = True
         task = Task(id=f"t{len(self.tasks) + 1}", description=description)
         if not self._unblocking:
             self.tasks.append(task)
@@ -206,6 +219,15 @@ class Ledger:
 
     def next_pending(self) -> Task | None:
         return next((task for task in self.tasks if task.status is TaskStatus.PENDING), None)
+
+    def ever_held_a_task(self) -> bool:
+        """True once any task has been added, whatever its status and
+        whether it was later dropped (OPEN-189).
+
+        Monotonic: `add` sets it and nothing clears it. Tells a run whose
+        plan finished apart from one that never planned a task at all.
+        """
+        return self._ever_held
 
     def resumable(self) -> tuple[Task, ...]:
         """The tasks a resume would work, in the order they will be worked.
@@ -263,6 +285,10 @@ class Ledger:
         payload = {
             "request": self.request,
             "saved_at": self.saved_at,
+            # OPEN-189: a monotonic flag, serialised so --continue can tell a
+            # finished plan from one that never planned. Distinct from
+            # len(tasks) -- see the field's own comment.
+            "ever_held_a_task": self._ever_held,
             "tasks": [{**asdict(task), "status": task.status.value} for task in self.tasks],
         }
         temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
@@ -310,6 +336,10 @@ class Ledger:
             tasks=tasks,
             request=payload.get("request", ""),
             saved_at=payload.get("saved_at", ""),
+            # OPEN-189: restore defensively. A ledger.json written before the
+            # flag existed carries no key; len(tasks) > 0 is the honest
+            # inference for it, and --continue must read such a file.
+            _ever_held=payload.get("ever_held_a_task", len(tasks) > 0),
         )
 
 
