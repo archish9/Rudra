@@ -17,6 +17,22 @@ partial archive has destroyed the only copy of the measurement.
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from rudra.state.archive import archive_home, project_slug
+
+_HERE = Path(__file__).resolve().parent
+_SEED = _HERE / "baseline_project"
+_OUT = _HERE / "out"
+
 # Role model fields safe to surface -- an explicit allow-list, never the whole
 # model dict, because `api_key` may sit beside these (CLAUDE.md §8a: a baseline
 # summary is going to be pasted into a public GitHub issue).
@@ -153,3 +169,248 @@ def summarise(usage: dict, ledger: dict, meta: dict, prompts: list[dict]) -> dic
         "ledger": _ledger_summary(ledger),
         "files_touched_empty_on_done": _files_touched_empty_on_done(ledger),
     }
+
+
+# ---------------------------------------------------------------------------
+# The runner half: scaffold a user-style project, run Rudra, read the archive.
+# Not unit-tested where it launches a subprocess; `scaffold`, `read_artefacts`,
+# `locate_archive` and `build_report` are pure enough to test and are tested.
+# ---------------------------------------------------------------------------
+
+
+def scaffold(project_dir: Path) -> Path:
+    """Render the seed config into ``<project>/.rudra/config.toml``, the way a
+    user would configure a project. Writes NO ``.env`` (CLAUDE.md §9). The
+    endpoint, model and key-var name come from the environment with Vaayu
+    defaults, so one checkout can point the baseline at any OpenAI-wire server.
+    """
+    project_dir = Path(project_dir)
+    values = {
+        "provider": os.environ.get("RUDRA_BASELINE_PROVIDER", "vaayu"),
+        "base_url": os.environ.get("RUDRA_BASELINE_BASE_URL", "http://localhost:8000/v1"),
+        "model": os.environ.get("RUDRA_BASELINE_MODEL", "vaayu"),
+        "api_key_env": os.environ.get("RUDRA_BASELINE_API_KEY_ENV", "RUDRA_BASELINE_API_KEY"),
+        "context_tokens": int(os.environ.get("RUDRA_BASELINE_CONTEXT_TOKENS", "16384")),
+        "timeout": int(os.environ.get("RUDRA_BASELINE_TIMEOUT", "900")),
+    }
+    template = (_SEED / "config.toml.template").read_text(encoding="utf-8")
+    rendered = template.format(**values)
+    config_dir = project_dir / ".rudra"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    config_path = config_dir / "config.toml"
+    config_path.write_text(rendered, encoding="utf-8")
+    return config_path
+
+
+def _read_json(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _find_file(source: Path, name: str) -> Path | None:
+    """An artefact sits flat in an archive dir, but under ``.rudra/run`` in a
+    live project (``ledger.json`` in ``run/``, the rest in ``run/logs/``)."""
+    for rel in (name, f".rudra/run/logs/{name}", f".rudra/run/{name}"):
+        candidate = source / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _find_debug(source: Path) -> Path | None:
+    for rel in (".", ".rudra/run/logs"):
+        directory = source / rel
+        if directory.is_dir():
+            hits = sorted(directory.glob("debug-*.jsonl"))
+            if hits:
+                return hits[-1]
+    return None
+
+
+def _read_prompt_records(debug_path: Path | None) -> list[dict]:
+    """The ``prompt`` records (OPEN-187) carry role + system_digest. Read off a
+    possibly-truncated JSONL log: a malformed line is skipped, never fatal."""
+    if debug_path is None:
+        return []
+    out: list[dict] = []
+    try:
+        text = debug_path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("kind") == "prompt":
+            out.append(record)
+    return out
+
+
+def read_artefacts(source: Path) -> tuple[dict, dict, dict, list[dict]]:
+    """Read ``usage``, ``ledger``, ``meta`` and the prompt records from a run,
+    whether ``source`` is the flat archive copy or the live project tree."""
+    usage = _read_json(_find_file(source, "usage.json"))
+    ledger = _read_json(_find_file(source, "ledger.json"))
+    meta = _read_json(_find_file(source, "meta.json"))
+    prompts = _read_prompt_records(_find_debug(source))
+    return usage, ledger, meta, prompts
+
+
+def locate_archive(project_dir: Path, *, home: Path | None = None) -> Path | None:
+    """The newest archived run for this project, or None if it never archived.
+
+    Uses Rudra's own ``project_slug`` / ``archive_home`` so a change to the
+    archive layout moves this with it rather than drifting from it.
+    """
+    runs = archive_home(home) / project_slug(Path(project_dir))
+    if not runs.is_dir():
+        return None
+    run_dirs = [d for d in runs.iterdir() if d.is_dir()]
+    if not run_dirs:
+        return None
+    return max(run_dirs, key=lambda d: d.stat().st_mtime)
+
+
+def build_report(project_dir: Path, archive_dir: Path | None, *, extra: dict | None = None) -> dict:
+    """Summarise one run. Prefers the archive copy (it outlives the project);
+    falls back to the live project tree. ``archived`` says which it read."""
+    source = archive_dir if archive_dir is not None else Path(project_dir)
+    usage, ledger, meta, prompts = read_artefacts(source)
+    report = summarise(usage, ledger, meta, prompts)
+    report["archived"] = archive_dir is not None
+    report["archive_path"] = str(archive_dir) if archive_dir is not None else None
+    if extra:
+        report.update(extra)
+    return report
+
+
+def _spread(reports: list[dict]) -> dict:
+    """min / max / mean / range of ``wall_seconds`` over the archived runs.
+
+    A run with no wall clock (crashed, no archive) is excluded: it is not a
+    slow arm, it is a killed one, and must not widen or narrow the spread.
+    """
+    walls = [
+        r["run"]["wall_seconds"]
+        for r in reports
+        if r.get("archived") and isinstance(r.get("run", {}).get("wall_seconds"), (int, float))
+    ]
+    if not walls:
+        return {"n": 0, "min": None, "max": None, "mean": None, "range": None}
+    return {
+        "n": len(walls),
+        "min": min(walls),
+        "max": max(walls),
+        "mean": sum(walls) / len(walls),
+        "range": max(walls) - min(walls),
+    }
+
+
+def _run_once(request: str, project_dir: Path, rudra_bin: str, console_log: Path) -> int:
+    """Scaffold, then run Rudra once unattended. Console output goes OUTSIDE the
+    project: the agent's virtual filesystem would otherwise read its own log as
+    a project file (observed on OPEN-188's run)."""
+    scaffold(project_dir)
+    with console_log.open("w", encoding="utf-8") as handle:
+        proc = subprocess.run(
+            [rudra_bin, "--auto", "--allow-shell", request],
+            cwd=project_dir,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    return proc.returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--label", required=True, help="names the output files")
+    parser.add_argument("--repeat", type=int, default=1, help="runs (n=1 is not a measurement)")
+    parser.add_argument(
+        "--project-root",
+        type=Path,
+        default=None,
+        help="parent for the per-repeat projects (default: a fresh temp dir)",
+    )
+    parser.add_argument(
+        "--request-file",
+        type=Path,
+        default=_SEED / "REQUEST.txt",
+        help="the fixed request (default: the committed seed)",
+    )
+    parser.add_argument(
+        "--rudra-bin",
+        default=os.environ.get("RUDRA_BIN", "rudra"),
+        help="the rudra executable to drive",
+    )
+    args = parser.parse_args(argv)
+
+    if args.repeat < 1:
+        print("--repeat must be >= 1", file=sys.stderr)
+        return 2
+    if args.repeat == 1:
+        print("WARNING: --repeat 1 is not a measurement; later plans must say n=1", file=sys.stderr)
+
+    request = args.request_file.read_text(encoding="utf-8").strip()
+    _OUT.mkdir(exist_ok=True)
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    root = (
+        Path(args.project_root)
+        if args.project_root
+        else Path(tempfile.mkdtemp(prefix="rudra-baseline-"))
+    )
+    root.mkdir(parents=True, exist_ok=True)
+
+    reports: list[dict] = []
+    for index in range(args.repeat):
+        project_dir = root / f"{args.label}-run{index}"
+        project_dir.mkdir(parents=True, exist_ok=True)
+        console_log = _OUT / f"baseline-{args.label}-{timestamp}-run{index}.console.log"
+        print(f"[{index + 1}/{args.repeat}] running rudra in {project_dir} ...", file=sys.stderr)
+        return_code = _run_once(request, project_dir, args.rudra_bin, console_log)
+        archive = locate_archive(project_dir)
+        if archive is not None:
+            shutil.copytree(
+                archive,
+                _OUT / f"baseline-{args.label}-{timestamp}-run{index}-archive",
+                dirs_exist_ok=True,
+            )
+        report = build_report(
+            project_dir,
+            archive,
+            extra={
+                "label": args.label,
+                "repeat_index": index,
+                "return_code": return_code,
+                "project_dir": str(project_dir),
+                "console_log": str(console_log),
+            },
+        )
+        reports.append(report)
+        status = "archived" if report["archived"] else "NO ARCHIVE"
+        print(f"    -> rc={return_code}, {status}", file=sys.stderr)
+
+    summary = {
+        "label": args.label,
+        "timestamp": timestamp,
+        "repeat": args.repeat,
+        "request": request,
+        "runs": reports,
+        "wall_seconds_spread": _spread(reports),
+    }
+    out_path = _OUT / f"baseline-{args.label}-{timestamp}.json"
+    out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"written: {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,39 @@
+# Baseline project config for OPEN-196 — rendered by scripts/measure_baseline.py.
+#
+# Configured the way a USER would configure a project (CLAUDE.md §9): its own
+# provider / base_url / model, with api_key_env naming an environment variable.
+# It is NEVER produced by copying this repo's development .env — reasoning from
+# that file's presence produces false findings.
+#
+# provider = "vaayu" needs no key (needs_api_key=False; the provider supplies
+# its own placeholder), so the named env var may be left unset. It is named
+# anyway because a baseline is configured the user's way.
+#
+# Everything a comparison must pin lives here, and nothing that would make two
+# runs incomparable is left to a default: see scripts/README-baseline.md.
+
+[model.default]
+provider       = "{provider}"
+base_url       = "{base_url}"
+model          = "{model}"
+api_key_env    = "{api_key_env}"
+temperature    = 0.3
+# The compaction trigger AND the eviction threshold AND the recall budget —
+# pinned so two baseline runs shed context at the same point. Kept below
+# 0.75 × max_seq_len (32768) so OPEN-188's window warning does not fire.
+context_tokens = {context_tokens}
+# Both the httpx read timeout and the inter-chunk timeout (OPEN-183). 900 s
+# because the planner's cold first-prefill exceeds the 300 s default on Vaayu.
+timeout        = {timeout}
+
+[tools]
+shell              = true
+# --auto --allow-shell is the pinned invocation; shell_in_auto lets the gate
+# actually run the tests under an unattended run.
+shell_in_auto      = true
+# Fan-out changes the number of sessions and therefore prefix-pool pressure.
+max_parallel_tasks = 1
+
+[decide]
+# laya changes the number of round-trips per decision; pinned on (the default).
+enabled = true

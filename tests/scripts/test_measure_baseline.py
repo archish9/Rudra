@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from scripts.measure_baseline import summarise
+from scripts.measure_baseline import build_report, scaffold, summarise
 
 
 def _usage(roles: dict, run: dict | None = None) -> dict:
@@ -143,3 +143,47 @@ def test_models_surface_endpoint_without_leaking_secrets():
     assert out["models"]["coder"]["model"] == "vaayu"
     assert out["models"]["coder"]["base_url"] == "https://a/v1"
     assert "api_key" not in json.dumps(out)
+
+
+# --- the fixed project and the runner (Task 2) ---
+
+
+def test_the_project_is_scaffolded_with_its_own_config_and_no_dotenv(tmp_path):
+    scaffold(tmp_path)
+    assert (tmp_path / ".rudra" / "config.toml").is_file()
+    assert not (tmp_path / ".env").exists()
+
+
+def test_the_scaffolded_config_names_an_env_var_and_holds_no_literal_key(tmp_path):
+    scaffold(tmp_path)
+    text = (tmp_path / ".rudra" / "config.toml").read_text()
+    assert "api_key_env" in text
+    assert "api_key =" not in text
+
+
+def test_the_scaffolded_config_pins_the_values_a_comparison_needs_fixed(tmp_path):
+    scaffold(tmp_path)
+    text = (tmp_path / ".rudra" / "config.toml").read_text()
+    assert "max_parallel_tasks = 1" in text
+    assert "context_tokens" in text
+    assert "[decide]" in text
+    assert "shell_in_auto      = true" in text
+
+
+def test_a_run_that_produced_no_archive_is_reported_not_crashed(tmp_path):
+    # no $XDG_STATE_HOME/rudra/runs/... -> a summary with archived: false
+    out = build_report(tmp_path, None)
+    assert out["archived"] is False
+    assert out["archive_path"] is None
+
+
+def test_build_report_reads_the_archive_when_present(tmp_path):
+    archive = tmp_path / "arch"
+    archive.mkdir()
+    (archive / "usage.json").write_text(
+        json.dumps({"run": {"wall_seconds": 5.0}, "roles": {}}), encoding="utf-8"
+    )
+    out = build_report(tmp_path / "proj", archive)
+    assert out["archived"] is True
+    assert out["archive_path"] == str(archive)
+    assert out["run"]["wall_seconds"] == 5.0
