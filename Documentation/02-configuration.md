@@ -418,6 +418,7 @@ this.
 | `max_fix_attempts` | How many times the fix loop retries one task before giving up, per run. Default 3 |
 | `max_questions` | How many clarifying questions the planner may ask across one whole run. Default 5; `0` never asks |
 | `run_archive` | Copy each run's evidence out of the project when it ends. Default `true` — see below |
+| `output_caps` | Send Rudra's per-role output caps on the `vaayu` / `openai_compatible` providers. Default `true` — see below |
 
 `run_archive` exists because everything Rudra records about a run —
 `usage.json`, the ledger, the transcript and `debug-<id>.jsonl` — is written
@@ -495,6 +496,39 @@ nobody is there to give.
 It must be a whole number of 1 or more. Zero would block every task without
 the coder running once, which reads as a broken model rather than a config
 mistake, so it is rejected at load time.
+
+### Output caps
+
+`output_caps` sends a per-role `max_tokens` on every request to a self-hosted
+OpenAI-wire endpoint, so the server can size its admission reservation to
+something real and no reply can decode unbounded. It is on by default and
+applies to **two providers only**:
+
+| role | cap |
+|---|---|
+| `planner` | 1,500 |
+| `coder` | 2,000 |
+| `tester` | 1,500 |
+| `reviewer` | 800 |
+| `default` | 4,000 |
+
+These numbers were **measured against the Vaayu engine** and ride on the
+`vaayu` and `openai_compatible` provider entries alone. An Anthropic, OpenAI,
+Google or Ollama role **inherits none of them** — a value tuned for one engine
+must not become every provider's ceiling. (Ollama keeps its own
+`num_predict` default, which is the provider's, not Rudra's.)
+
+A `max_output_tokens` you set yourself **always wins**: write
+`[model.coder] max_output_tokens = 8000` and that is what the coder sends,
+caps or no caps. To turn Rudra's own caps off entirely — for a measured A/B,
+say — pass `--no-output-caps` for one run, or set `output_caps = false` for
+good; either way a `max_output_tokens` you wrote is still honoured.
+
+If a reply is ever cut short, that is visible, not silent:
+`usage.json` → `roles.<role>.truncations` counts them, and each truncated call
+carries `"truncated": true` in its `debug-<id>.jsonl` `model_call` record. **A
+non-zero count means raise that role's cap, not distrust the model** — the cap
+is one Rudra set.
 
 ## Permissions
 
