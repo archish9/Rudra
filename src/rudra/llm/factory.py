@@ -31,6 +31,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# OPEN-190 / §11.6: Rudra's per-role output caps live on the self-hosted
+# ProviderEntries, keyed by role (llm/providers.py). The [agent] output_caps
+# switch turns RUDRA's caps off for a measured A/B WITHOUT discarding a
+# max_output_tokens the user wrote themselves -- build_kwargs checks the
+# user's value before any role cap, so the only lever it exposes is the role
+# name. "Off" therefore asks for a role the cap mapping deliberately does not
+# hold, falling straight through to the user's value or to the provider's own
+# default. build_kwargs stays ignorant of the config, as the plan requires.
+_UNCAPPED_ROLE = "__output_caps_disabled__"
+
 
 def _apply_provider_profile():
     """Resolve deepagents' beta provider-profile helper.
@@ -93,7 +103,8 @@ def build_model(
             is unset.
         ModelCapabilityError: the model's profile reports tool_calling=False.
     """
-    settings = (cfg or get_config()).model_for(role)
+    config = cfg or get_config()
+    settings = config.model_for(role)
 
     try:
         entry = PROVIDERS[settings.provider]
@@ -102,7 +113,8 @@ def build_model(
 
     spec = f"{entry.lc_prefix}:{settings.model}"
 
-    role_kwargs: dict[str, Any] = entry.build_kwargs(settings, role=role)
+    cap_role = role if config.agent.output_caps else _UNCAPPED_ROLE
+    role_kwargs: dict[str, Any] = entry.build_kwargs(settings, role=cap_role)
     if entry.needs_api_key:
         role_kwargs["api_key"] = _resolve_api_key(role, settings)
 

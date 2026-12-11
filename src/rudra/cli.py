@@ -1502,6 +1502,17 @@ def main(
             "run; [agent] prompt_log = false turns it off for good."
         ),
     ),
+    output_caps: Optional[bool] = typer.Option(
+        None,
+        "--output-caps/--no-output-caps",
+        help=(
+            "Send Rudra's per-role output caps on the vaayu / openai_compatible "
+            "providers (OPEN-190). On by default. --no-output-caps turns Rudra's "
+            "own caps off for one run — for a measured A/B — without discarding a "
+            "max_output_tokens you set yourself; [agent] output_caps = false turns "
+            "them off for good."
+        ),
+    ),
     version: bool = typer.Option(
         False,
         "--version",
@@ -1578,6 +1589,9 @@ def main(
         # not collapsed here: the project's rule is that a flag must not erase
         # the difference between "the user asked for less" and "said nothing".
         prompt_log=prompt_log,
+        # Three-state too, same reason: --no-output-caps for one measured run,
+        # [agent] output_caps for good, nothing said leaves the default on.
+        output_caps=output_caps,
         permission_mode=permission_mode,
         allow_shell=True if allow_shell else None,
         allow_mcp=True if allow_mcp else None,
@@ -1785,6 +1799,12 @@ def main(
                         project_path,
                         verbose=True if stream else verbose,
                         stream_tokens=True if stream else None,
+                        # Threaded on rebuild (unlike prompt_log) because this
+                        # changes model construction, not just logging: a
+                        # --no-output-caps REPL session must keep its caps off
+                        # for every task turn, or the flag silently defeats a
+                        # measured A/B (OPEN-190).
+                        output_caps=output_caps,
                         permission_mode=permission_mode,
                         allow_shell=True if allow_shell else None,
                         allow_mcp=True if allow_mcp else None,

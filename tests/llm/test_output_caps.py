@@ -12,12 +12,17 @@ other provider inherits anything.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from rudra.config import AgentConfig
+from rudra.config.loader import build_config
+from rudra.llm import build_model
 from rudra.llm.providers import PROVIDERS
+from tests.test_llm_factory import make_config
 
 
 @dataclass(frozen=True)
@@ -89,3 +94,55 @@ def test_the_old_positional_call_still_works() -> None:
 def test_no_cap_reaches_the_wire_as_an_explicit_none() -> None:
     kwargs = PROVIDERS["anthropic"].build_kwargs(_settings(), role="coder")
     assert "max_tokens" not in kwargs or kwargs["max_tokens"] is not None
+
+
+# --- Task 2: the [agent] output_caps switch -------------------------------
+
+
+def _vaayu_cfg(*, output_caps: bool, max_output_tokens: int | None = None) -> Any:
+    """A Config whose coder role points at vaayu (no key needed), with the
+    switch set. `max_output_tokens=None` lets Rudra's role cap apply; a value
+    here is the user's own override."""
+    cfg = make_config(
+        provider="vaayu",
+        model="vaayu",
+        base_url="http://localhost:8000/v1",
+        api_key_env=None,
+        max_output_tokens=max_output_tokens,
+    )
+    return replace(cfg, agent=AgentConfig(verbose=False, output_caps=output_caps))
+
+
+def test_output_caps_defaults_to_true(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    cfg = build_config(proj)
+    assert cfg.agent.output_caps is True
+
+
+def test_output_caps_false_in_toml_is_honoured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    proj = tmp_path / "proj"
+    (proj / ".rudra").mkdir(parents=True)
+    (proj / ".rudra" / "config.toml").write_text("[agent]\noutput_caps = false\n")
+    cfg = build_config(proj)
+    assert cfg.agent.output_caps is False
+
+
+def test_output_caps_true_emits_the_role_cap() -> None:
+    model = build_model("coder", _vaayu_cfg(output_caps=True))
+    assert model.max_tokens == 2000
+
+
+def test_output_caps_false_emits_no_role_cap() -> None:
+    model = build_model("coder", _vaayu_cfg(output_caps=False))
+    assert model.max_tokens is None
+
+
+def test_output_caps_false_still_honours_an_explicit_user_value() -> None:
+    # The switch turns off RUDRA's defaults, not the user's own setting.
+    model = build_model("coder", _vaayu_cfg(output_caps=False, max_output_tokens=9999))
+    assert model.max_tokens == 9999

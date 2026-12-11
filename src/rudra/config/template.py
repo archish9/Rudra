@@ -100,6 +100,14 @@ debug_log = true
 # runs per project, and never more than 2 GiB of them.
 run_archive = true
 
+# Send Rudra's per-role output caps on the vaayu / openai_compatible
+# providers, so the server can size its admission reservation and no reply
+# decodes unbounded. On by default and measured against those two engines
+# only — no other provider is affected, and a `[model.<role>] max_output_tokens`
+# you set yourself always wins. `--no-output-caps` turns Rudra's own caps off
+# for a single run (an A/B); set this to false to turn them off for good.
+# output_caps = true
+
 [permissions]
 # ask | auto | plan
 #

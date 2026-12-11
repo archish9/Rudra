@@ -150,6 +150,13 @@ class AgentConfig:
     # against was found deleted. A copy that stays inside the project
     # survives nothing.
     run_archive: bool = True
+    # Send Rudra's per-role output caps (OPEN-190, §11.6) on the vaayu /
+    # openai_compatible providers. On by default; --no-output-caps / [agent]
+    # output_caps = false turns RUDRA's own caps off for a measured A/B
+    # without discarding a max_output_tokens the user wrote themselves (that
+    # value is the user's and still wins). Same default-on, one-flag-flip
+    # shape as debug_log/prompt_log, so one measured run isolates the change.
+    output_caps: bool = True
 
 
 @dataclass(frozen=True)
@@ -363,6 +370,7 @@ DEFAULTS: dict[str, Any] = {
         "debug_log": True,
         "prompt_log": True,
         "run_archive": True,
+        "output_caps": True,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},
