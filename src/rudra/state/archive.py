@@ -281,6 +281,11 @@ def env_facts(cfg: Any) -> dict[str, Any]:
         # against the limit that was in force, and it is configurable
         # (OPEN-91).
         "max_invocation_seconds": getattr(agent, "max_invocation_seconds", None),
+        # OPEN-191: a "summaries lose detail" / "coder re-reads" complaint is
+        # only readable against the summary cap that was in force -- the same
+        # argument as max_invocation_seconds above. (Interim: OPEN-195 removes
+        # the generated summary and this line with it.)
+        "summary_max_tokens": getattr(agent, "summary_max_tokens", None),
         "python": platform.python_version(),
         "platform": f"{platform.system()} {platform.release()}",
         "deepagents": _package_version("deepagents"),

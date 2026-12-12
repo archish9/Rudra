@@ -179,6 +179,26 @@ def test_meta_records_where_the_run_came_from(home: Path, tmp_path: Path) -> Non
     assert meta["archived_at"] > 0
 
 
+def test_env_facts_records_the_summary_cap_in_force() -> None:
+    """OPEN-191 / §8a: a 'summaries lose detail' or 'coder re-reads' complaint
+    is only readable against the summary cap that was in force -- the same
+    argument max_invocation_seconds is recorded for. A reader with only
+    .rudra/run/logs/ must be able to see it, so meta.json carries it."""
+    from rudra.config import AgentConfig
+    from rudra.state.archive import env_facts
+
+    cfg = type(
+        "C",
+        (),
+        {
+            "agent": AgentConfig(verbose=False, summary_max_tokens=300),
+            "permissions": None,
+            "tools": None,
+        },
+    )()
+    assert env_facts(cfg)["summary_max_tokens"] == 300
+
+
 def test_the_archive_carries_the_batching_block(home: Path, tmp_path: Path) -> None:
     """OPEN-198: the advertised ceiling (OPEN-188) must outlive the project.
 
