@@ -419,6 +419,7 @@ this.
 | `max_questions` | How many clarifying questions the planner may ask across one whole run. Default 5; `0` never asks |
 | `run_archive` | Copy each run's evidence out of the project when it ends. Default `true` — see below |
 | `output_caps` | Send Rudra's per-role output caps on the `vaayu` / `openai_compatible` providers. Default `true` — see below |
+| `summary_max_tokens` | Cap the compaction summary's output length. Default 250; `0` disables the cap — see below |
 
 `run_archive` exists because everything Rudra records about a run —
 `usage.json`, the ledger, the transcript and `debug-<id>.jsonl` — is written
@@ -529,6 +530,23 @@ If a reply is ever cut short, that is visible, not silent:
 carries `"truncated": true` in its `debug-<id>.jsonl` `model_call` record. **A
 non-zero count means raise that role's cap, not distrust the model** — the cap
 is one Rudra set.
+
+### Summary length
+
+When the conversation fills the window, deepagents summarises the older turns
+and keeps the recent tail verbatim. That summary call is unbounded upstream and
+was, on one measured run, the single most expensive thing in the run — output
+length costs more than anything else on a self-hosted engine. `summary_max_tokens`
+caps it, default **250**. The recent tail is kept whole, so only the old turns
+are replaced by the shorter summary.
+
+Set it to `0` to remove the cap (the summary then decodes to whatever length the
+model stops at — the behaviour before this key existed). The cap is applied the
+same way the output caps above are, so on a self-hosted provider it reaches the
+wire correctly, and it overrides a role's own output cap for the summary call
+only. This is an interim setting: a later release assembles the post-compaction
+context from Rudra's own local state instead of generating a summary, and retires
+the key.
 
 ## Permissions
 

@@ -386,6 +386,25 @@ src/rudra/
 │                             spelling (the inverse of machine_paths.py). Annotate,
 │                             never repair. The token must be one the SHELL itself
 │                             NAMED. The `cd` note stands it down when both apply
+│                           · summary_cap.py — BOTH stacks (OPEN-191, INTERIM —
+│                             OPEN-195 deletes it). `capped_summarization_
+│                             middleware` replaces deepagents' auto-added
+│                             SummarizationMiddleware BY NAME (not a join: a join
+│                             summarises twice) with the same class built from a
+│                             model whose output cap is overridden to `[agent]
+│                             summary_max_tokens` (default 250, 0 disables). The
+│                             summary call was unbounded and decoded ~885 s of the
+│                             measured run; nothing on the server can touch output
+│                             length. The override rides ProviderEntry.bind_output_
+│                             cap, so the cap reaches the WIRE on the same field
+│                             the role caps use — extra_body["max_tokens"] on the
+│                             self-hosted providers (OPEN-200) — and BEATS the
+│                             role default already on the model (§11.5). model_copy,
+│                             never .bind(): a bound Runnable is not a BaseChatModel
+│                             and create_summarization_middleware type-checks for
+│                             one. Appended at the two create_deep_agent sites
+│                             (_middleware_for, build_planner_middleware); the main
+│                             agent has none of its own
 ├── tools/                  EVERY tool the model can call, and nothing else:
 │                           interaction (record_fact · ask_user) · git_tools ·
 │                           testing_tools · memory_tools (remember ·
@@ -683,7 +702,7 @@ making it real (three of four inherited mechanisms were present and inert before
 
 | Mechanism | Origin | State |
 |---|---|---|
-| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role |
+| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role. Its **summary output** is capped at `[agent] summary_max_tokens` (default 250, 0 disables) by `middleware/summary_cap.py`, which replaces the inherited summarizer by name (OPEN-191, interim — OPEN-195 deletes it) |
 | Tool-result eviction to `/artifacts/` | inherited | Real since a derived threshold is passed |
 | `compact_conversation` | inherited | Registered for the coder and tester only. Control plane — outside `CONTROL_PLANE_TOOLS` the gate denies it |
 | Artifacts kept out of the user's repo | **designed** | `artifacts_root="/artifacts"` |
@@ -707,6 +726,12 @@ the prompt is rebuilt in full each time.
 **The compaction count is tool-driven only** — deepagents' automatic
 summarization fires without passing through any Rudra middleware, so
 `usage.json`'s `compactions` must not be read as "every time context was shed".
+**OPEN-191's summary cap does not change this**: it replaces the summarizer to
+bound the summary's *output length*, not to make the automatic *trigger* pass
+through a counter. `compactions` is still not a shed-count — the cap makes each
+shed cheaper, not more visible. (The summary call itself still shows up as a
+`model_call` with a few-hundred-token output and, when it hits the cap, a
+`finish_reason: length`.)
 
 **Continuity is the ledger, not the transcript.** `rudra --continue` works the
 remaining tasks from `.rudra/run/ledger.json` and never replays a conversation.
