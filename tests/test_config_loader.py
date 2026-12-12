@@ -301,3 +301,33 @@ def test_config_list_reports_max_questions(tmp_path: Path) -> None:
 
     keys = [key for key, _ in _flatten(get_config(tmp_path))]
     assert "agent.max_questions" in keys
+
+
+def test_summary_max_tokens_defaults_to_250(tmp_path: Path) -> None:
+    assert get_config(tmp_path).agent.summary_max_tokens == 250
+
+
+def test_summary_max_tokens_can_be_zero_to_disable_the_cap(tmp_path: Path) -> None:
+    """0 is legal, like max_questions: it is how the measured A-arm asks for
+    the pre-change behaviour (no Rudra-imposed cap on the summary)."""
+    project = tmp_path / "proj"
+    _write_project_toml(project, "[agent]\nsummary_max_tokens = 0\n")
+    cfg = get_config(project)
+    assert cfg.agent.summary_max_tokens == 0
+    assert cfg.provenance["agent.summary_max_tokens"] == "project"
+
+
+@pytest.mark.parametrize("bad", ["-1", "true", '"many"', "2.5"])
+def test_a_bad_summary_max_tokens_is_a_config_error(tmp_path: Path, bad: str) -> None:
+    project = tmp_path / "proj"
+    _write_project_toml(project, f"[agent]\nsummary_max_tokens = {bad}\n")
+    with pytest.raises(ConfigError) as caught:
+        get_config(project)
+    assert "summary_max_tokens" in str(caught.value)
+
+
+def test_config_list_reports_summary_max_tokens(tmp_path: Path) -> None:
+    from rudra.cli import _flatten
+
+    keys = [key for key, _ in _flatten(get_config(tmp_path))]
+    assert "agent.summary_max_tokens" in keys

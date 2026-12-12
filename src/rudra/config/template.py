@@ -108,6 +108,14 @@ run_archive = true
 # for a single run (an A/B); set this to false to turn them off for good.
 # output_caps = true
 
+# Cap the compaction summary's output length. deepagents summarises old turns
+# when context fills; that summary is unbounded upstream and decoded ~885 s of
+# one measured run. 250 tokens is enough because the recent conversation tail
+# is kept verbatim and only the old turns are replaced. Set to 0 to disable the
+# cap. (Interim: a later release replaces the generated summary with a local
+# state block and retires this key.)
+# summary_max_tokens = 250
+
 [permissions]
 # ask | auto | plan
 #

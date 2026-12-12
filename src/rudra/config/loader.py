@@ -71,6 +71,7 @@ _AGENT_KEYS = frozenset(
         "prompt_log",
         "run_archive",
         "output_caps",
+        "summary_max_tokens",
     }
 )
 _PERMISSION_KEYS = frozenset({"mode", "allow", "deny", "floor_disable"})
@@ -252,6 +253,17 @@ def validate(
         raise ConfigError(
             "max_invocation_seconds in [agent] must be a whole number of 0 or more, "
             f"got {seconds!r}."
+        )
+
+    summary_cap = agent.get("summary_max_tokens")
+    if summary_cap is not None and (
+        not isinstance(summary_cap, int) or isinstance(summary_cap, bool) or summary_cap < 0
+    ):
+        # 0 is legal, like max_questions: it is how a measured A-arm asks for
+        # the pre-change behaviour (no Rudra cap on the compaction summary).
+        raise ConfigError(
+            "summary_max_tokens in [agent] must be a whole number of 0 or more, "
+            f"got {summary_cap!r}."
         )
 
     permissions = merged.get("permissions", {})
@@ -662,6 +674,7 @@ def build_config(
             prompt_log=bool(merged.get("agent", {}).get("prompt_log", True)),
             run_archive=bool(merged.get("agent", {}).get("run_archive", True)),
             output_caps=bool(merged.get("agent", {}).get("output_caps", True)),
+            summary_max_tokens=int(merged.get("agent", {}).get("summary_max_tokens", 250)),
         ),
         permissions=PermissionsConfig(
             mode=permissions.get("mode", "ask"),

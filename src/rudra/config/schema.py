@@ -157,6 +157,15 @@ class AgentConfig:
     # value is the user's and still wins). Same default-on, one-flag-flip
     # shape as debug_log/prompt_log, so one measured run isolates the change.
     output_caps: bool = True
+    # Cap the compaction (summarization) summary's output length (OPEN-191,
+    # §11.6). The summary call is unbounded upstream and decoded 555/595/595
+    # tokens (~885 s at 0.504 s/token) in the measured run; 250 makes it ~380 s.
+    # 0 disables the cap -- the pre-change behaviour the measured A/B needs --
+    # the way 0 disables the bound for max_questions/max_invocation_seconds.
+    # One integer, not a boolean plus a knob: its zero is the switch and its
+    # positive value is the tuning. INTERIM: OPEN-195 removes the summary call
+    # and this key with it.
+    summary_max_tokens: int = 250
 
 
 @dataclass(frozen=True)
@@ -371,6 +380,7 @@ DEFAULTS: dict[str, Any] = {
         "prompt_log": True,
         "run_archive": True,
         "output_caps": True,
+        "summary_max_tokens": 250,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},
