@@ -618,6 +618,31 @@ def test_custom_memory_middleware_replaces_the_default(monkeypatch, tmp_path):
     assert memory[0] is ours
 
 
+def test_summarization_middleware_name_is_still_the_replaceable_one(tmp_path):
+    """The seam OPEN-191's summary cap replaces on (not a monkeypatch).
+
+    Rudra passes its own SummarizationMiddleware in `middleware=` so
+    `_apply_custom_middleware` substitutes it for deepagents' auto-added one by
+    matching `.name` (graph.py:883). That only works while the deepagents
+    wrapper still reports the name `"SummarizationMiddleware"`.
+
+    **If this fails, a deepagents upgrade renamed it** -- the summary would no
+    longer be replaced but JOINED, silently doubling the summary call in
+    production. Re-read summary_cap.py's SUMMARY_MIDDLEWARE_NAME against the new
+    name.
+    """
+    from deepagents.backends.filesystem import FilesystemBackend
+    from deepagents.middleware.summarization import (
+        _DeepAgentsSummarizationMiddleware,
+        create_summarization_middleware,
+    )
+
+    assert _DeepAgentsSummarizationMiddleware.serialized_name == "SummarizationMiddleware"
+    backend = FilesystemBackend(root_dir=str(tmp_path), virtual_mode=True)
+    built = create_summarization_middleware(ScriptedToolModel(), backend)
+    assert built.name == "SummarizationMiddleware"
+
+
 def test_upstream_still_tells_the_model_every_file_path_must_be_absolute():
     """The trigger that retires the "must be absolute" paragraph of
     `_PATH_RULES` (OPEN-81).

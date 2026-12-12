@@ -49,6 +49,7 @@ from rudra.loop.tools import (
     render_ledger,
 )
 from rudra.middleware import (
+    DEFAULT_SUMMARY_MAX_TOKENS,
     PLANNER_MEMORY_SOURCES,
     DelegationGuardMiddleware,
     FixWriteParamsMiddleware,
@@ -60,6 +61,7 @@ from rudra.middleware import (
     SpanDeadlineMiddleware,
     TaskAnchorMiddleware,
     build_memory_middleware,
+    capped_summarization_middleware,
 )
 from rudra.permissions import run_with_approvals
 from rudra.permissions.interrupts import narrow_interrupt_on
@@ -390,6 +392,9 @@ def build_planner_middleware(
     base_url: str | None = None,
     limiter: Any = None,
     prompt_log: bool = True,
+    summary_model: Any = None,
+    summary_provider: str | None = None,
+    summary_max_tokens: int = DEFAULT_SUMMARY_MAX_TOKENS,
 ) -> list:
     """The planner's middleware stack, with both D4 workarounds gated.
 
@@ -580,6 +585,21 @@ def build_planner_middleware(
         # middleware/memory_prompt.py for why the fix could not be a line in
         # AGENTS.md, which is what OPEN-66 tried.
         middleware.append(build_memory_middleware(backend))
+    # OPEN-191: replace deepagents' auto-added SummarizationMiddleware (built
+    # from this stage's `model`, uncapped) with a cap-bounded one. Passed in
+    # `middleware=`, it substitutes by name (graph.py:883). Only when a model
+    # is given: the compat-test callers pass none, and there is nothing to cap
+    # without the stage model. An unknown provider leaves it present but
+    # uncapped, never raising. INTERIM: OPEN-195 deletes this append.
+    if summary_model is not None:
+        middleware.append(
+            capped_summarization_middleware(
+                summary_model,
+                backend,
+                max_tokens=summary_max_tokens,
+                provider=summary_provider,
+            )
+        )
     if usage is not None:
         # `console` so a call slow enough to explain a wait says so as it
         # finishes (OPEN-113).
@@ -775,6 +795,10 @@ def create_planner_agent(
         base_url=effective_base_url(cfg.model_for("planner")),
         limiter=limiter,
         prompt_log=getattr(cfg.agent, "prompt_log", True),
+        # OPEN-191: the stage model, capped, replaces deepagents' own summarizer.
+        summary_model=model,
+        summary_provider=cfg.model_for("planner").provider,
+        summary_max_tokens=getattr(cfg.agent, "summary_max_tokens", DEFAULT_SUMMARY_MAX_TOKENS),
     )
     if gate is not None:
         # First in the list: a denied call must be stopped before any other

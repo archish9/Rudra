@@ -144,6 +144,19 @@ def test_the_gate_precedes_the_argument_rewriter(name, context):
 
 
 @pytest.mark.parametrize("name", sorted(REGISTRY))
+def test_every_subagent_stack_carries_exactly_one_summarizer(name, context):
+    # OPEN-191: Rudra appends its capped SummarizationMiddleware so it REPLACES
+    # deepagents' own by name (graph.py:883) rather than joining it. The
+    # returned list must carry exactly one -- two would summarise twice, zero
+    # would mean the append was dropped. (The fake cfg names no provider, so
+    # this one is present-but-uncapped; the cap value is pinned separately.)
+    from rudra.middleware import SUMMARY_MIDDLEWARE_NAME
+
+    middleware = _middleware_for(REGISTRY[name], context, _model_for(REGISTRY[name], context.cfg))
+    assert [m.name for m in middleware].count(SUMMARY_MIDDLEWARE_NAME) == 1
+
+
+@pytest.mark.parametrize("name", sorted(REGISTRY))
 def test_every_subagent_carries_the_execute_guard(name, context):
     # OPEN-25. Unconditional rather than restricted to specs granting
     # `execute`: the middleware is a no-op without one, and a spec that gains

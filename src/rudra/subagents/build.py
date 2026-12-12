@@ -36,6 +36,7 @@ from rudra.filesystem.tree import TREE_MAX_ENTRIES
 from rudra.llm import build_model
 from rudra.llm.providers import effective_base_url
 from rudra.middleware import (
+    DEFAULT_SUMMARY_MAX_TOKENS,
     ContentPathMiddleware,
     DelegationGuardMiddleware,
     ExecuteGuardMiddleware,
@@ -47,6 +48,7 @@ from rudra.middleware import (
     SpanDeadlineMiddleware,
     TestExtensionMiddleware,
     ToolRouteMiddleware,
+    capped_summarization_middleware,
 )
 from rudra.middleware.fix_write_params import task_names_tmp
 from rudra.permissions.interrupts import narrow_interrupt_on
@@ -649,6 +651,29 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
         # middleware needing a real BaseChatModel: the upstream factory
         # type-checks it (summarization.py:1663).
         middleware.append(create_summarization_tool_middleware(model, context.backend))
+
+    # OPEN-191: replace deepagents' auto-added SummarizationMiddleware (built
+    # from this same `model`, uncapped) with one whose summary output is
+    # bounded. Passing it in `middleware=` substitutes by name (graph.py:883),
+    # so this is a replacement, not a second summarizer. Read the cap and the
+    # provider defensively, for UsageMiddleware's reason above: a context built
+    # outside a full run may carry a stand-in cfg. An unknown provider leaves it
+    # uncapped (present but not bounded), never raising. INTERIM: OPEN-195
+    # deletes this append.
+    _summary_agent_cfg = getattr(getattr(context, "cfg", None), "agent", None)
+    _summary_role_cfg = getattr(getattr(context, "cfg", None), "model_for", lambda _r: None)(
+        spec.role
+    )
+    middleware.append(
+        capped_summarization_middleware(
+            model,
+            context.backend,
+            max_tokens=getattr(
+                _summary_agent_cfg, "summary_max_tokens", DEFAULT_SUMMARY_MAX_TOKENS
+            ),
+            provider=getattr(_summary_role_cfg, "provider", None),
+        )
+    )
 
     if context.gate is not None:
         # First: a denied call must be stopped before anything rewrites its

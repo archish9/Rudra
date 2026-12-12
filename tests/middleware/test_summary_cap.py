@@ -143,3 +143,90 @@ def test_the_trigger_and_keep_defaults_are_unchanged(tmp_path: Path) -> None:
     # trigger/keep live on the langchain helper the deepagents wrapper holds.
     assert capped._lc_helper.trigger == plain._lc_helper.trigger
     assert capped._lc_helper.keep == plain._lc_helper.keep
+
+
+# --- Task 3: registered on both real create_deep_agent stacks --------------
+
+
+def _summarizers(middleware: list) -> list:
+    return [m for m in middleware if getattr(m, "name", None) == SUMMARY_MIDDLEWARE_NAME]
+
+
+def test_the_subagent_summarizer_is_the_capped_one(tmp_path: Path) -> None:
+    # A real vaayu coder stack: the appended summarizer carries the 250 cap on
+    # the wire, overriding the coder's own 2000.
+    from rudra.subagents.build import _middleware_for
+    from rudra.subagents.registry import REGISTRY
+    from tests.test_subagents_build import FakeContext, FakeGate, FakeMiddleware
+
+    cfg = _vaayu_cfg("coder")
+    model = build_model("coder", cfg)
+    context = FakeContext(
+        project_path=tmp_path,
+        backend=_backend(tmp_path),
+        gate=FakeGate(middleware=FakeMiddleware(), interrupt_on={}),
+        console=None,
+        cfg=cfg,
+    )
+    middleware = _middleware_for(REGISTRY["coder"], context, model)
+    summarizers = _summarizers(middleware)
+    assert len(summarizers) == 1
+    assert _wire_max_tokens(summarizers[0].model) == 250
+
+
+def test_the_planner_middleware_carries_exactly_one_capped_summarizer(tmp_path: Path) -> None:
+    from rudra.agent.planner_agent import build_planner_middleware
+
+    model = build_model("planner", _vaayu_cfg("planner"))
+    middleware = build_planner_middleware(
+        task="t",
+        backend=_backend(tmp_path),
+        summary_model=model,
+        summary_provider="vaayu",
+        summary_max_tokens=250,
+    )
+    summarizers = _summarizers(middleware)
+    assert len(summarizers) == 1
+    assert _wire_max_tokens(summarizers[0].model) == 250
+
+
+def test_the_planner_middleware_omits_the_summarizer_without_a_model(tmp_path: Path) -> None:
+    # The compat-test shape (backend given, no summary model) must stay as it
+    # was: nothing to cap, nothing appended -- the summarizer is deepagents'.
+    from rudra.agent.planner_agent import build_planner_middleware
+
+    middleware = build_planner_middleware(task="t", backend=_backend(tmp_path))
+    assert _summarizers(middleware) == []
+
+
+def test_the_summarizer_replaces_deepagents_own_by_name(tmp_path: Path) -> None:
+    # The seam, end to end: pass our capped instance in create_deep_agent's
+    # middleware= and deepagents REPLACES its own by name (graph.py:883) rather
+    # than joining. Two would summarise the conversation twice.
+    import deepagents.graph as graph
+
+    from tests.test_deepagents_contract import ScriptedToolModel
+
+    captured: dict = {}
+    real_create_agent = graph.create_agent
+
+    def spy(*args, **kwargs):
+        captured["middleware"] = kwargs.get("middleware")
+        return real_create_agent(*args, **kwargs)
+
+    import pytest
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(graph, "create_agent", spy)
+    try:
+        backend = _backend(tmp_path)
+        ours = capped_summarization_middleware(
+            build_model("coder", _vaayu_cfg("coder")), backend, max_tokens=250, provider="vaayu"
+        )
+        graph.create_deep_agent(model=ScriptedToolModel(), backend=backend, middleware=[ours])
+    finally:
+        monkeypatch.undo()
+
+    summarizers = _summarizers(captured["middleware"])
+    assert len(summarizers) == 1
+    assert summarizers[0] is ours

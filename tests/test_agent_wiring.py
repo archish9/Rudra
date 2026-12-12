@@ -148,10 +148,18 @@ def test_planner_passes_its_built_stack_to_create_deep_agent(monkeypatch, tmp_pa
     # The builder is called with the same backend the agent got: since Step
     # 12a it emits a FilesystemMiddleware only when there is one, so an
     # expectation built without it would compare two different stacks and
-    # pass for the wrong reason.
-    expected = [type(m).__name__ for m in build_planner_middleware("t", backend=backend)]
+    # pass for the wrong reason. Since OPEN-191 it emits a capped summarizer
+    # only when given the stage model, which create_planner_agent passes -- so
+    # the expectation must pass it too, or it compares two different stacks.
+    from tests.test_subagents_build import FakeModel
+
+    expected = [
+        type(m).__name__
+        for m in build_planner_middleware("t", backend=backend, summary_model=FakeModel())
+    ]
     assert [type(m).__name__ for m in captured["middleware"]] == expected
     assert "FilesystemMiddleware" in expected
+    assert "_DeepAgentsSummarizationMiddleware" in expected
 
 
 def test_planner_puts_the_permission_gate_first(monkeypatch, tmp_path):
