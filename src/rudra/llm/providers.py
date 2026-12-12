@@ -172,6 +172,32 @@ class ProviderEntry:
         kwargs.update(self.extra_kwargs)
         return kwargs
 
+    def bind_output_cap(self, model: Any, max_tokens: int) -> Any:
+        """Return a copy of `model` whose output cap is overridden to
+        `max_tokens`, on the SAME wire field `build_kwargs` uses for this
+        provider (OPEN-191).
+
+        `extra_body[max_output_kwarg]` when `max_output_via_extra_body`
+        (OPEN-200: the self-hosted servers honour body `max_tokens` and ignore
+        the `max_completion_tokens` langchain would translate a top-level one
+        into), else the top-level `max_output_kwarg`.
+
+        `model_copy`, never `.bind()`: a bound Runnable is not a
+        `BaseChatModel`, and `create_summarization_middleware` type-checks for
+        one (`deepagents/middleware/summarization.py:1663`); `model_copy` is
+        also how `factory.py` already layers `session_id` and the role cap onto
+        a model, so the existing extra_body (session_id, the role cap this call
+        overrides) is merged, not clobbered. A provider with no output-cap wire
+        name (`max_output_kwarg is None`) is returned unchanged.
+        """
+        if self.max_output_kwarg is None:
+            return model
+        if self.max_output_via_extra_body:
+            extra_body = dict(getattr(model, "extra_body", None) or {})
+            extra_body[self.max_output_kwarg] = max_tokens
+            return model.model_copy(update={"extra_body": extra_body})
+        return model.model_copy(update={self.max_output_kwarg: max_tokens})
+
     def _resolve_max_output(self, settings: ModelConfig, role: str) -> int | None:
         """The output cap for this role, highest-precedence first (§11.5).
 

@@ -98,6 +98,58 @@ def test_openai_compatible_routes_its_cap_through_extra_body() -> None:
     assert "max_tokens" not in kwargs
 
 
+# --- OPEN-191: ProviderEntry.bind_output_cap overrides the cap in place -----
+
+
+class _FakeModel:
+    """Stand-in for a chat model. bind_output_cap only needs `extra_body` and a
+    `model_copy(update=...)` that returns a new instance (pydantic's contract)."""
+
+    def __init__(self, *, extra_body: dict | None = None, max_tokens: int | None = None) -> None:
+        self.extra_body = extra_body
+        self.max_tokens = max_tokens
+
+    def model_copy(self, *, update: dict) -> "_FakeModel":
+        new = _FakeModel(extra_body=self.extra_body, max_tokens=self.max_tokens)
+        for key, value in update.items():
+            setattr(new, key, value)
+        return new
+
+
+def test_bind_output_cap_puts_a_self_hosted_cap_in_extra_body() -> None:
+    # vaayu rides extra_body (OPEN-200), so the summary cap must too.
+    capped = PROVIDERS["vaayu"].bind_output_cap(_FakeModel(extra_body={"max_tokens": 2000}), 250)
+    assert capped.extra_body["max_tokens"] == 250
+
+
+def test_bind_output_cap_preserves_other_extra_body_keys() -> None:
+    model = _FakeModel(extra_body={"max_tokens": 2000, "session_id": "run-x"})
+    capped = PROVIDERS["vaayu"].bind_output_cap(model, 250)
+    assert capped.extra_body == {"max_tokens": 250, "session_id": "run-x"}
+
+
+def test_bind_output_cap_uses_the_top_level_field_for_a_hosted_provider() -> None:
+    # anthropic/openai/google keep the cap on the client field their SDK
+    # serialises correctly, never extra_body.
+    capped = PROVIDERS["anthropic"].bind_output_cap(_FakeModel(max_tokens=4096), 250)
+    assert capped.max_tokens == 250
+    assert capped.extra_body is None
+
+
+def test_bind_output_cap_does_not_mutate_the_original() -> None:
+    model = _FakeModel(extra_body={"max_tokens": 2000})
+    PROVIDERS["vaayu"].bind_output_cap(model, 250)
+    assert model.extra_body == {"max_tokens": 2000}
+
+
+def test_bind_output_cap_is_a_noop_without_a_wire_name() -> None:
+    from dataclasses import replace
+
+    no_wire = replace(PROVIDERS["vaayu"], max_output_kwarg=None)
+    model = _FakeModel(extra_body={"max_tokens": 2000})
+    assert no_wire.bind_output_cap(model, 250) is model
+
+
 @pytest.mark.parametrize("provider", ["openai_compatible", "openai", "anthropic", "google"])
 def test_ollama_only_kwargs_never_leak_to_other_providers(provider: str) -> None:
     """C1.4: num_predict and reasoning are Ollama-only and raise elsewhere."""
