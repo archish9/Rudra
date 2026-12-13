@@ -155,3 +155,12 @@ def test_the_sync_spelling_returns_an_empty_message_not_none_on_empty_stream() -
     result = stream_to_message(_model([]), "p")
     assert isinstance(result, AIMessage)
     assert result.content == ""
+
+
+# --- Task 2: the switch ---
+
+
+def test_stream_out_of_graph_defaults_to_true(tmp_path: Any) -> None:
+    from rudra.config import get_config
+
+    assert get_config(tmp_path).agent.stream_out_of_graph is True

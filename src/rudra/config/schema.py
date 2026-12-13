@@ -166,6 +166,15 @@ class AgentConfig:
     # positive value is the tuning. INTERIM: OPEN-195 removes the summary call
     # and this key with it.
     summary_max_tokens: int = 250
+    # Stream the two model calls Rudra makes OUTSIDE every agent graph -- the
+    # AGENTS.md summariser (run end) and the role probes -- explicitly
+    # (OPEN-192, §11.6). An in-graph `.invoke` streams because it inherits the
+    # graph's streaming callback handler (_should_stream's affirmative branch);
+    # these calls have no such handler, so without this they go out wire-silent
+    # for their whole duration and a long one looks exactly like a hang. On by
+    # default; off reverts to the blocking `.invoke` for a single measured A/B,
+    # the same one-flag-flip shape as output_caps / summary_max_tokens's zero.
+    stream_out_of_graph: bool = True
 
 
 @dataclass(frozen=True)
@@ -381,6 +390,7 @@ DEFAULTS: dict[str, Any] = {
         "run_archive": True,
         "output_caps": True,
         "summary_max_tokens": 250,
+        "stream_out_of_graph": True,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},

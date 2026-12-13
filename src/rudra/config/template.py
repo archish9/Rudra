@@ -116,6 +116,14 @@ run_archive = true
 # state block and retires this key.)
 # summary_max_tokens = 250
 
+# Stream the two model calls Rudra makes outside every agent graph -- the
+# AGENTS.md summariser (run end) and the role probes (`rudra models test` /
+# `doctor`) -- explicitly. In-graph calls already stream by inheriting the
+# graph's streaming handler; these do not, so without this a long one is
+# wire-silent for its whole duration and looks exactly like a hang. On by
+# default; set to false to revert to the blocking call for a single run.
+# stream_out_of_graph = true
+
 [permissions]
 # ask | auto | plan
 #

@@ -72,6 +72,7 @@ _AGENT_KEYS = frozenset(
         "run_archive",
         "output_caps",
         "summary_max_tokens",
+        "stream_out_of_graph",
     }
 )
 _PERMISSION_KEYS = frozenset({"mode", "allow", "deny", "floor_disable"})
@@ -675,6 +676,7 @@ def build_config(
             run_archive=bool(merged.get("agent", {}).get("run_archive", True)),
             output_caps=bool(merged.get("agent", {}).get("output_caps", True)),
             summary_max_tokens=int(merged.get("agent", {}).get("summary_max_tokens", 250)),
+            stream_out_of_graph=bool(merged.get("agent", {}).get("stream_out_of_graph", True)),
         ),
         permissions=PermissionsConfig(
             mode=permissions.get("mode", "ask"),
