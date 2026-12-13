@@ -1829,7 +1829,28 @@ async def summarise_architecture(context: LoopContext, ledger: Ledger) -> None:
         # summariser is the single model call missing from a run's trace,
         # which is exactly the kind of "everything except" that makes a
         # trace untrustworthy.
+        #
+        # OPEN-192: and, for the same reason, the one call that needs its
+        # STREAMING handed to it. `_should_stream`
+        # (langchain_core/language_models/chat_models.py:537-573) has a final
+        # affirmative branch that streams an `.invoke` when a streaming
+        # callback handler is attached to the ambient run manager -- which
+        # every in-graph call inherits from `agent.astream(...)`. This call is
+        # in no graph, so it inherits none, and a plain `.ainvoke` goes out
+        # wire-silent for its whole duration: non-streaming by construction,
+        # heartbeats cannot help it, and a long generation looks exactly like a
+        # hang (it is the run's LAST call, so "it hung at the end"). So when
+        # `[agent] stream_out_of_graph` is on we consume the model's own stream
+        # and fold it back into one message, bounding the call by the
+        # inter-chunk timeout (OPEN-183) instead of a single read window. Read
+        # defensively: a stand-in context has no `cfg.agent`, and the safe
+        # fallback is the long-tested blocking path those doubles implement.
         telemetry = getattr(getattr(context, "subagents", None), "telemetry", None)
+        stream_out_of_graph = bool(
+            getattr(
+                getattr(getattr(context, "cfg", None), "agent", None), "stream_out_of_graph", False
+            )
+        )
         prompt = [
             {
                 "role": "user",
@@ -1842,10 +1863,17 @@ async def summarise_architecture(context: LoopContext, ledger: Ledger) -> None:
 
         # `config=` only when there is something to put in it: an argument
         # that is always passed is an argument every caller's model must
-        # accept, and the models here are sometimes doubles.
+        # accept, and the models here are sometimes doubles. `astream_to_message`
+        # honours the same None-means-do-not-pass rule, so both branches share
+        # one `cb`.
         def call(request: Any) -> Any:
-            if telemetry is not None:
-                return model.ainvoke(request, config=telemetry.config(SUMMARISER_ROLE))
+            cb = telemetry.config(SUMMARISER_ROLE) if telemetry is not None else None
+            if stream_out_of_graph:
+                from rudra.llm.stream import astream_to_message
+
+                return astream_to_message(model, request, config=cb)
+            if cb is not None:
+                return model.ainvoke(request, config=cb)
             return model.ainvoke(request)
 
         # Outside any agent graph, so no ModelRetryMiddleware wraps this
