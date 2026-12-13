@@ -56,6 +56,12 @@ class StubBound:
             raise self._error
         return StubResponse([{"name": "echo", "args": {"text": "hello"}}])
 
+    def stream(self, prompt: str) -> Any:
+        # OPEN-192: the probe now streams (stream_to_message). A single-chunk
+        # stream folds to exactly the invoke response, so delegating keeps the
+        # sleep, the error and the tool_calls identical.
+        yield self.invoke(prompt)
+
 
 class StubModel:
     profile = {"max_input_tokens": 32768}
@@ -78,6 +84,10 @@ class StubModel:
         if self._reach_error is not None:
             raise self._reach_error
         return StubResponse([])
+
+    def stream(self, prompt: str) -> Any:
+        # OPEN-192: see StubBound.stream. One chunk folds to the invoke result.
+        yield self.invoke(prompt)
 
     def bind_tools(self, _tools: list[Any]) -> StubBound:
         return StubBound(self._tools_sleep, self._tools_error)
@@ -180,6 +190,9 @@ def test_no_tool_calls_emitted_is_a_real_round_trip_and_keeps_its_time(probe_wit
                 def invoke(_prompt: str) -> StubResponse:
                     time.sleep(SLEEP)
                     return StubResponse([])
+
+                def stream(self, prompt: str) -> Any:
+                    yield self.invoke(prompt)
 
             return Bound()
 

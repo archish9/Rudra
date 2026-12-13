@@ -139,9 +139,21 @@ def probe_role(role: str, cfg: Any = None) -> ProbeResult:
 
     retry = ModelRetryMiddleware(role)
 
+    # OPEN-192: a probe is made outside every agent graph, so `_should_stream`
+    # takes none of its affirmative branches and a plain `.invoke` goes out
+    # non-streaming -- wire-silent for its whole duration, the same defect the
+    # AGENTS.md summariser had. Route both calls through `stream_to_message`,
+    # which folds the chunks back into one message (its `tool_calls` survive
+    # the fold, which the tool probe below reads), keeping the retry wrapper
+    # exactly where it is: the lambda is the handler, the retry policy is
+    # unchanged.
+    from rudra.llm.stream import stream_to_message
+
     started = time.perf_counter()
     try:
-        retry.wrap_model_call("Reply with the single word: ok", model.invoke)
+        retry.wrap_model_call(
+            "Reply with the single word: ok", lambda req: stream_to_message(model, req)
+        )
     except Exception as error:  # noqa: BLE001
         return ProbeResult(
             role=role,
@@ -162,8 +174,9 @@ def probe_role(role: str, cfg: Any = None) -> ProbeResult:
     tools_seconds: float | None = None
     started = time.perf_counter()
     try:
+        bound = model.bind_tools([echo])
         response = retry.wrap_model_call(
-            "Call the echo tool with text hello.", model.bind_tools([echo]).invoke
+            "Call the echo tool with text hello.", lambda req: stream_to_message(bound, req)
         )
         tools = "ok" if response.tool_calls else "no tool_calls emitted"
         tools_seconds = time.perf_counter() - started

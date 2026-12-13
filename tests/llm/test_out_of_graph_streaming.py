@@ -451,3 +451,100 @@ async def test_the_retry_still_wraps_the_streaming_summariser(
     assert model.attempts == 2
     assert [(n["name"], n["role"]) for n in sink.notices] == [("retry", "summariser")]
     assert "recursive-descent" in _agents_notes(tmp_path)
+
+
+# --- Task 4: the probes stream too ---
+
+
+class _ProbeResp:
+    def __init__(self, tool_calls: list[dict[str, Any]]) -> None:
+        self.tool_calls = tool_calls
+        self.content = "ok"
+
+
+class _StreamProbeModel:
+    """A probe model double that streams. Records its OWN stream calls (the
+    reach call); the bound model from bind_tools streams the tool reply."""
+
+    profile = {"max_input_tokens": 32768}
+
+    def __init__(
+        self,
+        calls: list[str],
+        *,
+        reach_error: Exception | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.calls = calls
+        self._reach_error = reach_error
+        self._tool_calls = (
+            tool_calls if tool_calls is not None else [{"name": "echo", "args": {"text": "hello"}}]
+        )
+
+    def stream(self, _prompt: Any) -> Any:
+        self.calls.append("stream")
+        if self._reach_error is not None:
+            raise self._reach_error
+        yield _ProbeResp([])
+
+    def bind_tools(self, _tools: Any) -> Any:
+        tool_calls = self._tool_calls
+
+        class _Bound:
+            def stream(self, _prompt: Any) -> Any:
+                yield _ProbeResp(tool_calls)
+
+        return _Bound()
+
+
+def _probe_config(tmp_path: Any) -> Any:
+    from rudra.config import build_config
+
+    rudra = tmp_path / ".rudra"
+    rudra.mkdir(parents=True, exist_ok=True)
+    (rudra / "config.toml").write_text(
+        '[model.default]\nprovider = "ollama"\n'
+        'base_url = "http://localhost:11434"\nmodel = "qwen3:32b"\n',
+        encoding="utf-8",
+    )
+    return build_config(tmp_path)
+
+
+def _run_probe(monkeypatch: Any, tmp_path: Any, model: Any) -> Any:
+    from rudra.llm.probe import probe_role
+
+    def build(_role: str, _config: Any = None, *, session_id: Any = None) -> Any:
+        return model
+
+    monkeypatch.setattr("rudra.llm.probe.build_model", build)
+    return probe_role("planner", _probe_config(tmp_path))
+
+
+def test_the_reach_probe_streams(monkeypatch: Any, tmp_path: Any) -> None:
+    calls: list[str] = []
+    _run_probe(monkeypatch, tmp_path, _StreamProbeModel(calls))
+    assert calls == ["stream"]
+
+
+def test_the_tool_probe_still_sees_tool_calls_after_folding(
+    monkeypatch: Any, tmp_path: Any
+) -> None:
+    result = _run_probe(monkeypatch, tmp_path, _StreamProbeModel([]))
+    assert result.tools == "ok"
+
+
+def test_a_model_emitting_no_tool_calls_still_reports_the_right_message(
+    monkeypatch: Any, tmp_path: Any
+) -> None:
+    result = _run_probe(monkeypatch, tmp_path, _StreamProbeModel([], tool_calls=[]))
+    assert result.tools == "no tool_calls emitted"
+
+
+def test_the_probe_still_reports_a_failure_as_a_short_string(
+    monkeypatch: Any, tmp_path: Any
+) -> None:
+    result = _run_probe(
+        monkeypatch, tmp_path, _StreamProbeModel([], reach_error=RuntimeError("Connection refused"))
+    )
+    assert result.ok is False
+    assert "Connect" in result.reach
