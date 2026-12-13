@@ -423,6 +423,21 @@ A long gap on a single line is the model thinking, not Rudra hanging. The
 per-task timings in the final summary tell you afterwards where the time
 actually went.
 
+### The run looks hung at the very end
+
+After the last task is done, Rudra makes one more model call outside every
+agent graph: the AGENTS.md architecture summariser, which folds the run's
+session log into `.rudra/AGENTS.md`. Before v0.2.1 that call did not stream,
+so it was silent on the wire for its whole duration — on a long generation,
+indistinguishable from a hang right at the finish line. It now streams
+explicitly, so a slow-but-progressing summary is bounded by the inter-chunk
+timeout rather than one read window.
+
+To confirm which it was, look in `.rudra/run/logs/debug-<id>.jsonl` for a
+`"kind": "model_call"` record with `"role": "summariser"` — the run's last
+model call, now carrying its own timing and token counts. `[agent]
+stream_out_of_graph = false` reverts it to the old blocking call.
+
 ### My runs are slow
 
 Nearly all of it is the model, not Rudra. In one measured 33-minute run,

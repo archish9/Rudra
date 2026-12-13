@@ -94,7 +94,24 @@ src/rudra/
 │                           status, and `retry_wait` sleeps out `Retry-After`,
 │                           capped at 120s. The two calls made outside any graph
 │                           (the AGENTS.md summariser and `probe_role`) call the
-│                           middleware's wrap directly. The stream-level retry in
+│                           middleware's wrap directly. Those same two also
+│                           STREAM explicitly (OPEN-192): `_should_stream`
+│                           (langchain_core chat_models.py:537-573) has an
+│                           affirmative branch that streams an `.invoke` when a
+│                           streaming callback handler is on the ambient run
+│                           manager, which every IN-GRAPH call inherits from
+│                           `agent.astream(...)`; these inherit none, so a plain
+│                           `.ainvoke` is wire-silent for its whole duration and
+│                           a long one looks exactly like a hang. `llm/stream.py`
+│                           (astream_to_message / stream_to_message) folds the
+│                           model's own stream back into one message -- fold with
+│                           `+`, so usage_metadata/finish_reason/tool_calls
+│                           survive -- and both sites route the SAME helper so a
+│                           measurement cannot tell them apart. `[agent]
+│                           stream_out_of_graph` (default true) is the switch; the
+│                           summariser reads it defensively (a stand-in context
+│                           with no cfg.agent falls back to the blocking call).
+│                           The stream-level retry in
 │                           permissions/approval.py is not a third layer.
 │                           Both OpenAI-prefixed entries pass `stream_usage=True`
 │                           and `stream_chunk_timeout = the role's timeout`, so a
