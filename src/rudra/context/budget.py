@@ -141,6 +141,52 @@ MIN_RECALL_TOKENS = 300
 SAFE_WINDOW_FRACTION = 0.75
 
 
+def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> int | None:
+    """The context window for one role, given what the server advertises (OPEN-193).
+
+    The one derivation, and the one place the advertised ceiling turns into a
+    number. Pure, like everything in this module: it reads a config and a number
+    and touches no environment and no network.
+
+    Args:
+        cfg: Anything exposing `model_for(role)` -- Rudra's Config does, and
+            falls back to the `default` role for an unknown one (this function
+            inherits that rather than re-implementing it).
+        role: A BUILTIN_ROLES member, or any string.
+        advertised: the server's advertised ceiling for this role's endpoint,
+            `None` when nothing was advertised (or the endpoint was unreachable).
+
+    Returns:
+        A token count, or `None`. Precedence, highest first:
+
+        1. the user's own `context_tokens`, **clamped** to
+           `int(advertised * SAFE_WINDOW_FRACTION)` when it exceeds that and
+           `advertised` is a positive number;
+        2. `int(advertised * SAFE_WINDOW_FRACTION)` when the user set nothing;
+        3. `None` -- nothing advertised and nothing declared, i.e. exactly
+           today's behaviour (deepagents keeps its fixed 170k trigger).
+
+    `advertised=None` collapses this to "return the user's own `context_tokens`,
+    whatever it is" -- which is byte-identical to the pre-OPEN-193 read. That is
+    deliberate: it lets every caller route unconditionally through this function
+    and makes the `window_from_server` switch a real A/B (callers pass the
+    ceiling only when the switch is on, `None` otherwise).
+
+    SAFE_WINDOW_FRACTION is INTERIM (§12.1): the final clamp target is a safe
+    window the server advertises directly (Vaayu's `safe_prefix_chain`, §22);
+    0.75 is the stand-in until Rudra reads that field.
+    """
+    declared = cfg.model_for(role).context_tokens
+    # A non-positive ceiling is "nothing advertised": a server answering 0 must
+    # not clamp a window to nothing, and must not override a user's own value.
+    if advertised is None or advertised <= 0:
+        return declared
+    safe = int(advertised * SAFE_WINDOW_FRACTION)
+    if declared is None:
+        return safe
+    return min(declared, safe)
+
+
 def _default_base_for(settings: Any) -> str | None:
     """The explicit endpoint a role declares, if any. The pure fallback resolver.
 
