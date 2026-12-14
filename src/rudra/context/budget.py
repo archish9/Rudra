@@ -187,6 +187,38 @@ def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> 
     return min(declared, safe)
 
 
+def resolve_advertised(
+    cfg: Any,
+    role: str,
+    advertised_windows: dict[str, int | None] | None,
+    *,
+    base_for: Callable[[Any], str | None] | None = None,
+) -> int | None:
+    """The advertised ceiling for one role's endpoint, gated by the switch (OPEN-193).
+
+    The one place the per-endpoint hints read once at run start
+    (OPEN-188's `endpoint_hints`) plus `[agent] window_from_server` collapse into
+    the single scalar threaded to `build_model`, `evict_limit` and `recall_limit`.
+    Pure: `base_for` is injected the way `window_warning` takes it, so this module
+    imports no provider resolver and stays Rudra-free.
+
+    Returns `None` -- today's behaviour everywhere -- when the switch is off, when
+    nothing was advertised for this role's endpoint, or when no window map was
+    threaded in (a stand-in context, or a run before the hints existed). `None`
+    routed onward leaves every consumer byte-identical to the raw-key path, which
+    is what makes the switch a real A/B.
+    """
+    if not getattr(getattr(cfg, "agent", None), "window_from_server", False):
+        return None
+    if not advertised_windows:
+        return None
+    resolve = base_for or _default_base_for
+    base = resolve(cfg.model_for(role))
+    if base is None:
+        return None
+    return advertised_windows.get(base)
+
+
 def _default_base_for(settings: Any) -> str | None:
     """The explicit endpoint a role declares, if any. The pure fallback resolver.
 

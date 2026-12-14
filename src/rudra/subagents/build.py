@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from deepagents import create_deep_agent
 from deepagents.middleware.filesystem import FilesystemMiddleware
 
-from rudra.context.budget import evict_kwargs, execute_kwargs
+from rudra.context.budget import evict_kwargs, execute_kwargs, resolve_advertised
 from rudra.facts import facts_block
 
 # The PROJECT FILES block's cap. Defined beside the listing since OPEN-116,
@@ -197,14 +197,41 @@ async def _resolve_skill_hint(context: Any, engine: Any, task_text: str) -> tupl
     return tuple(picked)
 
 
-def _model_for(spec: RudraSubagent, cfg: Any = None, *, session_id: str | None = None) -> Any:
+def _advertised_window_for(spec: RudraSubagent, context: Any) -> int | None:
+    """This subagent's advertised ceiling, switch-gated (OPEN-193).
+
+    The scalar fed to build_model AND (via evict_kwargs/recall_limit) the
+    eviction and recall budgets, so one number drives all three. None -- today's
+    behaviour -- unless [agent] window_from_server is on AND this role's endpoint
+    advertised a ceiling. effective_base_url resolves the endpoint a role on a
+    provider default reaches, the same spelling build.py uses for the limiter.
+    """
+    return resolve_advertised(
+        context.cfg,
+        spec.role,
+        getattr(context, "advertised_windows", None),
+        base_for=effective_base_url,
+    )
+
+
+def _model_for(
+    spec: RudraSubagent,
+    cfg: Any = None,
+    *,
+    session_id: str | None = None,
+    advertised_window: int | None = None,
+) -> Any:
     """The chat model for this subagent's role.
 
     build_model falls back to `default` for an unknown role
     (llm/factory.py:71), so a spec naming a role the user has not
     configured still runs rather than failing the build.
+
+    `advertised_window` is this role's endpoint ceiling (OPEN-193), already
+    switch-gated by the caller; build_model honours it only under
+    window_from_server and ignores None (today's raw-key path).
     """
-    return build_model(spec.role, cfg, session_id=session_id)
+    return build_model(spec.role, cfg, session_id=session_id, advertised_window=advertised_window)
 
 
 def _tools_for(spec: RudraSubagent, context: Any) -> list:
@@ -827,7 +854,12 @@ def build_agent(
     """
     from langgraph.checkpoint.memory import InMemorySaver
 
-    model = _model_for(spec, context.cfg, session_id=session_id)
+    model = _model_for(
+        spec,
+        context.cfg,
+        session_id=session_id,
+        advertised_window=_advertised_window_for(spec, context),
+    )
     tools = _tools_for(spec, context)
     return create_deep_agent(
         model=model,
@@ -864,7 +896,9 @@ def to_subagent_spec(spec: RudraSubagent, context: Any, *, render_prompt: bool =
     every registered subagent whether or not it is ever delegated to
     (subagents.py:451), so its tools are what keep that compiled agent gated.
     """
-    _spec_model = _model_for(spec, context.cfg)
+    _spec_model = _model_for(
+        spec, context.cfg, advertised_window=_advertised_window_for(spec, context)
+    )
     _spec_tools = _tools_for(spec, context)
     return {
         "name": spec.name,

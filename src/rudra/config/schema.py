@@ -175,6 +175,18 @@ class AgentConfig:
     # default; off reverts to the blocking `.invoke` for a single measured A/B,
     # the same one-flag-flip shape as output_caps / summary_max_tokens's zero.
     stream_out_of_graph: bool = True
+    # Derive each role's context window from the ceiling its server advertises,
+    # instead of the raw [model.<role>] context_tokens key (OPEN-193, §11.6). When
+    # on, an undeclared window falls back to a clamped fraction of the advertised
+    # ceiling (context/budget.py::effective_context_tokens), and a user value that
+    # exceeds that fraction is clamped down -- so compaction fires below the
+    # server's real limit instead of a user sailing past it into an HTTP 400.
+    # **Off by default, and the one default in the programme that ships OFF:** the
+    # safety of a long COLD first request is an external (Vaayu-side) judgement,
+    # not Rudra's, so shipping it on would be shipping past the gate. The switch
+    # is also what makes it a real A/B -- off, build_model reads the raw key
+    # byte-identically. One flag, same shape as output_caps / stream_out_of_graph.
+    window_from_server: bool = False
 
 
 @dataclass(frozen=True)
@@ -391,6 +403,7 @@ DEFAULTS: dict[str, Any] = {
         "output_caps": True,
         "summary_max_tokens": 250,
         "stream_out_of_graph": True,
+        "window_from_server": False,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},

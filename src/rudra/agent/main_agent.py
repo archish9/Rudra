@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from rudra.config import get_config
-from rudra.context.budget import window_warning
+from rudra.context.budget import resolve_advertised, window_warning
 from rudra.decide.engine import DecisionEngine
 from rudra.decide.gate import require_laya
 from rudra.decide.gates import clarify_label_row
@@ -992,6 +992,12 @@ async def create_main_agent(
     # one event loop.
     endpoint_hints = resolve_endpoint_hints(cfg)
     limiter = EndpointLimiter({base: h.concurrency for base, h in endpoint_hints.items()})
+    # {base_url: advertised ceiling | None}, read from the SAME single OPEN-188
+    # hints as the limiter and threaded like it (OPEN-193). build.py and the
+    # planner derive each role's window from its own endpoint, gated by
+    # [agent] window_from_server -- build_model must not probe, so the number
+    # is passed down, never fetched there.
+    advertised_windows = {base: h.max_seq_len for base, h in endpoint_hints.items()}
     # Built once and held, so the archive's copy (OPEN-198) cannot disagree
     # with the start-time one, the same invariant models/env keep.
     archive_batching = meta_batching_block(endpoint_hints)
@@ -1234,6 +1240,7 @@ async def create_main_agent(
             trace=trace,
             telemetry=telemetry,
             limiter=limiter,
+            advertised_windows=advertised_windows,
         )
 
         # The three factories the optimistic parallel driver needs (Task 9b).
@@ -1377,6 +1384,12 @@ async def create_main_agent(
                 # one spelling, from planner_agent.stage_thread_id.
                 session_id=stage_thread_id(session_id, stage),
                 limiter=limiter,
+                # The planner's own endpoint ceiling, switch-gated (OPEN-193).
+                # Resolved here where endpoint_hints lives; the planner builds
+                # its model with get_config() and must not probe.
+                advertised_window=resolve_advertised(
+                    cfg, "planner", advertised_windows, base_for=effective_base_url
+                ),
             )
 
         async def planner_callback(

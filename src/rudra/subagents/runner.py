@@ -431,6 +431,13 @@ class SubagentContext:
     # Used only to pre-select MCP tool + skill prompt hints for the writing
     # subagents (OPEN-179); None or unavailable -> no hint, today's prompt.
     decide: Any = None
+    # The ceiling each endpoint advertised, read once at run start (OPEN-188's
+    # endpoint_hints -> {base_url: max_seq_len | None}). Shared by reference like
+    # the limiter: one run, one read. Threaded so build.py can derive each
+    # subagent's window from its own endpoint (OPEN-193), gated by
+    # [agent] window_from_server. None/empty on a stand-in context or an ungated
+    # run -> resolve_advertised returns None -> today's raw-key behaviour.
+    advertised_windows: dict[str, int | None] | None = None
 
 
 @dataclass(frozen=True)

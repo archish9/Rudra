@@ -14,12 +14,19 @@ answers `0` cannot clamp a window to nothing.
 
 from __future__ import annotations
 
+import socket
 from dataclasses import replace
 
-from rudra.context.budget import SAFE_WINDOW_FRACTION, effective_context_tokens
+from rudra.context.budget import (
+    SAFE_WINDOW_FRACTION,
+    effective_context_tokens,
+    resolve_advertised,
+)
+from rudra.llm import build_model
 from tests.test_llm_factory import make_config
 
 URL = "http://localhost:8000/v1"
+OTHER = "http://localhost:9000/v1"
 
 
 def _cfg(default_ctx=None, **role_overrides):
@@ -82,3 +89,109 @@ def test_roles_are_resolved_independently():
     assert effective_context_tokens(cfg, "coder", advertised=32768) == 24576
     # an unconfigured role falls back to `default` (None) -> derived
     assert effective_context_tokens(cfg, "reviewer", advertised=32768) == 24576
+
+
+# --- Task 2: the switch, and threading the advertised number into build_model ---
+
+
+def _with_switch(cfg, on):
+    return replace(cfg, agent=replace(cfg.agent, window_from_server=on))
+
+
+def test_window_from_server_defaults_to_false():
+    assert make_config().agent.window_from_server is False
+
+
+def test_the_switch_off_uses_the_raw_key_exactly_as_today():
+    # advertised 32768, context_tokens 32768, switch OFF -> profile says 32768
+    cfg = _with_switch(make_config(context_tokens=32768), False)
+    model = build_model("coder", cfg, advertised_window=32768)
+    assert model.profile["max_input_tokens"] == 32768
+
+
+def test_the_switch_on_clamps_a_user_value_over_the_safe_window():
+    cfg = _with_switch(make_config(context_tokens=32768), True)
+    model = build_model("coder", cfg, advertised_window=32768)
+    assert model.profile["max_input_tokens"] == 24576
+
+
+def test_the_switch_on_derives_an_undeclared_window():
+    cfg = _with_switch(make_config(context_tokens=None), True)
+    model = build_model("coder", cfg, advertised_window=32768)
+    assert model.profile["max_input_tokens"] == 24576
+
+
+def test_the_switch_on_without_an_advertised_number_is_todays_behaviour():
+    # switch on but the server advertised nothing -> cannot derive -> raw key (None)
+    cfg = _with_switch(make_config(context_tokens=None), True)
+    model = build_model("coder", cfg, advertised_window=None)
+    assert model.profile is None
+
+
+def test_build_model_still_makes_no_network_call(monkeypatch):
+    # build_model's contract is "no network call" -- threading the advertised
+    # window must not tempt it to probe. Prove it by making any socket explode.
+    def no_net(*args, **kwargs):
+        raise AssertionError("build_model must make no network call")
+
+    monkeypatch.setattr(socket.socket, "connect", no_net)
+    monkeypatch.setattr(socket, "getaddrinfo", no_net)
+    cfg = _with_switch(make_config(context_tokens=32768), True)
+    model = build_model("coder", cfg, advertised_window=32768)
+    assert model.profile["max_input_tokens"] == 24576
+
+
+# --- Task 2: resolving a role's advertised ceiling (switch-gated, per endpoint) ---
+#
+# `resolve_advertised` is the one place the per-endpoint hints + the switch turn
+# into the scalar threaded to build_model / evict_limit / recall_limit. Pure,
+# with `base_for` injected the way window_warning takes it.
+
+
+def _byurl(settings):
+    return settings.base_url
+
+
+def test_resolve_advertised_is_none_when_the_switch_is_off():
+    cfg = _with_switch(_cfg(default_ctx=None), False)
+    assert resolve_advertised(cfg, "coder", {URL: 32768}, base_for=_byurl) is None
+
+
+def test_resolve_advertised_reads_the_roles_endpoint_ceiling_when_on():
+    cfg = _with_switch(_cfg(default_ctx=None), True)
+    assert resolve_advertised(cfg, "coder", {URL: 32768}, base_for=_byurl) == 32768
+
+
+def test_resolve_advertised_is_none_when_no_window_was_advertised():
+    cfg = _with_switch(_cfg(default_ctx=None), True)
+    assert resolve_advertised(cfg, "coder", {}, base_for=_byurl) is None
+    assert resolve_advertised(cfg, "coder", None, base_for=_byurl) is None
+    assert resolve_advertised(cfg, "coder", {URL: None}, base_for=_byurl) is None
+
+
+def test_resolve_advertised_picks_the_ceiling_of_the_endpoint_the_role_reaches():
+    cfg = _with_switch(_cfg(default_ctx=None, planner={"base_url": OTHER}), True)
+    windows = {URL: 32768, OTHER: 8192}
+    assert resolve_advertised(cfg, "coder", windows, base_for=_byurl) == 32768
+    assert resolve_advertised(cfg, "planner", windows, base_for=_byurl) == 8192
+
+
+def test_a_subagent_contexts_advertised_windows_thread_through_switch_gated():
+    # The context plumbing: build.py reads context.advertised_windows + the
+    # switch and resolves the subagent's endpoint ceiling.
+    from types import SimpleNamespace
+
+    from rudra.subagents.build import _advertised_window_for
+    from rudra.subagents.registry import REGISTRY
+
+    spec = REGISTRY["coder"]
+    base_cfg = make_config(provider="vaayu", base_url=URL, model="m", context_tokens=None)
+
+    ctx_on = SimpleNamespace(cfg=_with_switch(base_cfg, True), advertised_windows={URL: 32768})
+    assert _advertised_window_for(spec, ctx_on) == 32768
+
+    ctx_off = SimpleNamespace(cfg=_with_switch(base_cfg, False), advertised_windows={URL: 32768})
+    assert _advertised_window_for(spec, ctx_off) is None
+
+    ctx_no_windows = SimpleNamespace(cfg=_with_switch(base_cfg, True), advertised_windows=None)
+    assert _advertised_window_for(spec, ctx_no_windows) is None

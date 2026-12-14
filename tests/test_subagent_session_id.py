@@ -9,13 +9,18 @@ from rudra.subagents.registry import REGISTRY
 def test_model_for_forwards_session_id(monkeypatch):
     seen = {}
 
-    def fake_build_model(role, cfg=None, *, session_id=None):
+    def fake_build_model(role, cfg=None, *, session_id=None, advertised_window=None):
         seen["session_id"] = session_id
+        seen["advertised_window"] = advertised_window
         return object()
 
     monkeypatch.setattr(build_mod, "build_model", fake_build_model)
-    build_mod._model_for(REGISTRY["coder"], None, session_id="run-7-coder-ab12")
+    build_mod._model_for(
+        REGISTRY["coder"], None, session_id="run-7-coder-ab12", advertised_window=24576
+    )
     assert seen["session_id"] == "run-7-coder-ab12"
+    # OPEN-193: _model_for forwards the switch-gated ceiling to build_model too.
+    assert seen["advertised_window"] == 24576
 
 
 def test_build_agent_accepts_session_id():

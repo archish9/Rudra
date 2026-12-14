@@ -714,6 +714,7 @@ def create_planner_agent(
     trace: Any = None,
     session_id: str | None = None,
     limiter: Any = None,
+    advertised_window: int | None = None,
 ):
     """Create one stage of the planner (S10b.1).
 
@@ -740,12 +741,18 @@ def create_planner_agent(
 
     `session_id` is the stage's thread id (`f"{run}-{stage}"`), handed to the
     model so each stage keys its own prefix-cache pool.
+
+    `advertised_window` is the planner endpoint's advertised ceiling, already
+    switch-gated by the caller (OPEN-193); build_model honours it only under
+    [agent] window_from_server and ignores None (today's raw-key path). Resolved
+    in main_agent, where the one OPEN-188 hints read lives, because build_model
+    makes no network call.
     """
     from rudra.facts import FactStore
     from rudra.loop.ledger import Ledger
     from rudra.state.paths import rudra_paths
 
-    model = build_model("planner", session_id=session_id)
+    model = build_model("planner", session_id=session_id, advertised_window=advertised_window)
     cfg = get_config()
     ledger = ledger if ledger is not None else Ledger()
     facts = facts if facts is not None else FactStore()

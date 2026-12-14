@@ -21,6 +21,7 @@ from langchain.chat_models import init_chat_model
 
 from rudra.compat.version_guard import require_deepagents_attr
 from rudra.config import get_config
+from rudra.context.budget import effective_context_tokens
 from rudra.llm.errors import MissingApiKeyError, ModelCapabilityError, UnknownProviderError
 from rudra.llm.providers import PROVIDERS
 
@@ -80,7 +81,11 @@ def _resolve_api_key(role: str, settings: ModelConfig) -> str:
 
 
 def build_model(
-    role: str, cfg: Config | None = None, *, session_id: str | None = None
+    role: str,
+    cfg: Config | None = None,
+    *,
+    session_id: str | None = None,
+    advertised_window: int | None = None,
 ) -> BaseChatModel:
     """Construct the chat model for `role`.
 
@@ -93,6 +98,12 @@ def build_model(
             pass an explicit Config instead of monkeypatching os.environ.
         session_id: Per-stream id sent as `extra_body={"session_id": ...}` to
             providers with `accepts_session_id`; silently ignored by others.
+        advertised_window: the ceiling this role's endpoint advertised, read
+            ONCE at run start (OPEN-188's `endpoint_hints`) and threaded down --
+            `build_model` must not probe it, which is why it is a parameter.
+            Honoured only when `[agent] window_from_server` is on (OPEN-193);
+            `None`, or the switch off, leaves the raw `context_tokens` path
+            byte-identical.
 
     Returns:
         A resolved BaseChatModel.
@@ -129,12 +140,20 @@ def build_model(
     # 170k trigger to ("fraction", 0.85) only when this key is an int. Merge
     # rather than replace — hosted providers ship a populated profile whose
     # tool_calling key the check below reads.
-    if settings.context_tokens is not None:
+    #
+    # OPEN-193: the window is now a function of what the server advertises. The
+    # advertised ceiling is routed only when [agent] window_from_server is on;
+    # off, `advertised` is None and effective_context_tokens returns exactly
+    # settings.context_tokens -- so the raw-key path is byte-identical and the
+    # switch is a real A/B.
+    advertised = advertised_window if config.agent.window_from_server else None
+    effective = effective_context_tokens(config, role, advertised=advertised)
+    if effective is not None:
         model = model.model_copy(
             update={
                 "profile": {
                     **(model.profile or {}),
-                    "max_input_tokens": settings.context_tokens,
+                    "max_input_tokens": effective,
                 }
             }
         )
