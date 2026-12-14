@@ -81,9 +81,12 @@ def test_a_role_pointed_at_a_different_endpoint_is_judged_against_that_one():
 
 
 def test_with_the_switch_off_the_warning_says_it_may_400_and_to_lower_it():
-    # OPEN-188 behaviour: no clamp, so the long request really can 400, and the
-    # remedy is the user's to apply.
-    msg = window_warning(_cfg(default_ctx=32768), advertised={URL: 24576})
+    # OPEN-188 behaviour: with window_from_server OFF nothing clamps, so the long
+    # request really can 400, and the remedy is the user's to apply. The switch
+    # defaults ON (OPEN-193 Task 4), so this test turns it off explicitly.
+    cfg = _cfg(default_ctx=32768)
+    cfg = replace(cfg, agent=replace(cfg.agent, window_from_server=False))
+    msg = window_warning(cfg, advertised={URL: 24576})
     assert msg is not None
     assert "HTTP 400" in msg
     assert "lower context_tokens" in msg

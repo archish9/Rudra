@@ -124,14 +124,16 @@ run_archive = true
 # default; set to false to revert to the blocking call for a single run.
 # stream_out_of_graph = true
 
-# Derive each role's context window from the ceiling its server advertises,
-# rather than the raw context_tokens key above. When on, an undeclared window
-# falls back to a safe fraction of the advertised ceiling, and a value that
-# exceeds that fraction is clamped down (and the clamp is announced) -- so
-# compaction fires below the server's real limit instead of a long request
-# taking an HTTP 400. Off by default: whether your server can safely serve a
-# long COLD first request is its call, not Rudra's.
-# window_from_server = false
+# Derive each role's context window from the SAFE window its server advertises,
+# rather than the raw context_tokens key above. When on, the clamp target is the
+# server's own advertised safe window if it publishes one, else a safe fraction
+# of its max; an undeclared window takes that target, and a value above it is
+# clamped down (and the clamp is announced) -- so compaction fires below the
+# server's real limit instead of a long request taking an HTTP 400. On by
+# default: a server that advertises nothing derives nothing, which is identical
+# to reading the raw key, so this is safe to leave on. Set to false to always
+# read the raw context_tokens key regardless of what the server advertises.
+# window_from_server = true
 
 [permissions]
 # ask | auto | plan

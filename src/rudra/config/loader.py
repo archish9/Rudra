@@ -678,7 +678,7 @@ def build_config(
             output_caps=bool(merged.get("agent", {}).get("output_caps", True)),
             summary_max_tokens=int(merged.get("agent", {}).get("summary_max_tokens", 250)),
             stream_out_of_graph=bool(merged.get("agent", {}).get("stream_out_of_graph", True)),
-            window_from_server=bool(merged.get("agent", {}).get("window_from_server", False)),
+            window_from_server=bool(merged.get("agent", {}).get("window_from_server", True)),
         ),
         permissions=PermissionsConfig(
             mode=permissions.get("mode", "ask"),

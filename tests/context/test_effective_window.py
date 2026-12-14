@@ -136,8 +136,11 @@ def _with_switch(cfg, on):
     return replace(cfg, agent=replace(cfg.agent, window_from_server=on))
 
 
-def test_window_from_server_defaults_to_false():
-    assert make_config().agent.window_from_server is False
+def test_window_from_server_defaults_to_true():
+    # OPEN-193 Task 4 Step 3: the window is read from the server's advertised safe
+    # window by default. Deriving nothing (no server, no advertised window) is
+    # byte-identical to the old behaviour, so the default-on switch is safe.
+    assert make_config().agent.window_from_server is True
 
 
 def test_the_switch_off_uses_the_raw_key_exactly_as_today():

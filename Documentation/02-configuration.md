@@ -128,23 +128,38 @@ model = "qwen3:72b"      # inherits provider and base_url from default
 Role names are still not a closed list — an unknown one falls back to
 `[model.default]` rather than erroring.
 
-### The advertised context ceiling
+### The advertised context window
 
 A Vaayu or OpenAI-wire server advertises its own context window on
-`GET /v1/models` (`max_seq_len`), which Rudra reads once at startup from the same
-probe it already makes — no extra request. At run start Rudra compares each
-role's `context_tokens` against **75% of** that advertised ceiling, and prints a
-one-line warning for any role over the line, naming the roles, your value and the
-safe number. It is a **warning, not a refusal**: set a larger window if you have a
-reason, exactly as the committed-key notice warns without blocking.
+`GET /v1/models`, which Rudra reads once at startup from the same probe it already
+makes — no extra request. It reads two numbers: the hard ceiling (`max_seq_len`)
+and, when the server publishes one, its own computed **safe window**
+(`safe_prefix_chain.tokens`) — the size it considers safe to serve right now.
 
-The number comes from the server, not from Rudra. The `75%` is an **interim**
-factor (it is the largest window whose pooled cache still fits the server's
-budget) and will be replaced by a safe window the server advertises directly. The
-advertised ceiling, and which response field it was read from, are recorded in
-`.rudra/run/logs/meta.json` under `batching.<url>.max_seq_len` and
-`ceiling_source`. A `null` `ceiling_source` on a server that answered means Rudra
-read the response but recognised no ceiling field in it.
+By default (`[agent] window_from_server = true`) Rudra derives each role's window
+from that safe window instead of the raw `context_tokens` key: an undeclared
+window takes the safe window, and a `context_tokens` larger than it is **clamped
+down** to it, so compaction fires below the server's real limit instead of a long
+request sailing past it into an HTTP 400. The clamp target is the server's own
+advertised safe window when it publishes one; for a server that advertises only a
+`max_seq_len` the target is **75% of** it (an interim factor — the largest window
+whose pooled cache still fits a typical server's budget). A server that advertises
+nothing at all derives nothing, so the raw `context_tokens` key is used
+unchanged — the default-on switch is byte-identical to the old behaviour for every
+non-advertising endpoint.
+
+When a role's `context_tokens` exceeds its endpoint's safe window, Rudra prints a
+one-line warning at run start naming the roles, your value and the safe number,
+and says the window is being clamped. It is a **warning, not a refusal**. Set
+`window_from_server = false` to always read the raw `context_tokens` key regardless
+of what the server advertises (no clamp — a long request can then 400, and the
+remedy is to lower `context_tokens` yourself).
+
+The numbers come from the server, not from Rudra. The advertised ceiling, the safe
+window, and which response fields they were read from are recorded in
+`.rudra/run/logs/meta.json` under `batching.<url>.max_seq_len` / `ceiling_source`
+and `safe_window` / `safe_window_source`. A `null` source on a server that
+answered means Rudra read the response but recognised no such field in it.
 
 `rudra models test` probes **distinct endpoints**, not roles. Five roles
 pointing at one model is one row, listing all five; the split above is two.
@@ -420,6 +435,7 @@ this.
 | `run_archive` | Copy each run's evidence out of the project when it ends. Default `true` — see below |
 | `output_caps` | Send Rudra's per-role output caps on the `vaayu` / `openai_compatible` providers. Default `true` — see below |
 | `summary_max_tokens` | Cap the compaction summary's output length. Default 250; `0` disables the cap — see below |
+| `window_from_server` | Derive each role's context window from the server's advertised safe window, clamping `context_tokens` down to it. Default `true` — see [the advertised context window](#the-advertised-context-window) |
 
 `run_archive` exists because everything Rudra records about a run —
 `usage.json`, the ledger, the transcript and `debug-<id>.jsonl` — is written

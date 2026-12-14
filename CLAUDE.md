@@ -636,7 +636,7 @@ anything.
 | `.gitignore` | durable | `ensure_layout` | git | Scopes **only** `.rudra/` |
 | `run/ledger.json` | volatile | `add_tasks`/`drop_task` (agent) + `engine.py` (status) | `run_loop`, `summarise` | Tasks are **work**, not filenames. Written atomically after every status change; never resumed. `halts` records every subagent guard that fired, separate from `note` because `note` is read by a MODEL later and every branch that finishes a task rewrites it. `run_errors` is the same field for the opposite event — an invocation that never STARTED (a build failure, a retry budget that ran out) or that started, ended cleanly, and did not do its job. A failed invocation that made tool calls reads `stopped mid-run after N tool call(s)`; `could not run` for one that made none. `SubagentResult.tools` is None (nothing measured it) vs `{}` (ran, called nothing) |
 | `run/checkpoints.db` | volatile | `AsyncSqliteSaver` | nothing | fresh uuid4 thread_id each run — never resumed |
-| `run/logs/meta.json` | volatile | `state/archive.py::write_run_meta`, at run START | humans, archive | What ran, on what, in which mode: Rudra's version, python, platform, deepagents' version, permission mode, terminal attached, the four bounds, each role's provider/model/base_url. Also a `batching` block per endpoint carrying `concurrency` and the advertised context ceiling (`max_seq_len` + `ceiling_source`, OPEN-188) — **numbers and a source path, never `api_key` or `api_key_env`.** Written at START so the run that needs explaining has not ended. The archive writes the same dict plus `archived_at` and `files` |
+| `run/logs/meta.json` | volatile | `state/archive.py::write_run_meta`, at run START | humans, archive | What ran, on what, in which mode: Rudra's version, python, platform, deepagents' version, permission mode, terminal attached, the four bounds, each role's provider/model/base_url. Also a `batching` block per endpoint carrying `concurrency`, the advertised context ceiling (`max_seq_len` + `ceiling_source`, OPEN-188) and the advertised safe window (`safe_window` + `safe_window_source`, OPEN-193) — **numbers and a source path, never `api_key` or `api_key_env`.** Written at START so the run that needs explaining has not ended. The archive writes the same dict plus `archived_at` and `files` |
 | `run/logs/permissions.jsonl` | volatile | `permissions.AuditLog` | humans; `rudra audit` | One line per gated decision, every mode |
 | `run/logs/verify.log` | volatile | `verify_project` | humans | Every stage's full output from the last gate run |
 | `run/logs/tests.log` | volatile | `testing/runner.py:155` | humans, the `run_tests` tool | The last test run's full output, which the tool's own result only tails. Copied out by `archive.py` |
@@ -719,7 +719,7 @@ making it real (three of four inherited mechanisms were present and inert before
 
 | Mechanism | Origin | State |
 |---|---|---|
-| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role. Its **summary output** is capped at `[agent] summary_max_tokens` (default 250, 0 disables) by `middleware/summary_cap.py`, which replaces the inherited summarizer by name (OPEN-191, interim — OPEN-195 deletes it) |
+| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role. By default (`[agent] window_from_server`, OPEN-193) the window is the server's advertised **safe** window (`safe_prefix_chain`, else 0.75 × `max_seq_len`) via `context/budget.py::safe_window_for` + `effective_context_tokens`, which clamps a too-large `context_tokens` down; a server advertising nothing derives nothing and the raw key is used. Its **summary output** is capped at `[agent] summary_max_tokens` (default 250, 0 disables) by `middleware/summary_cap.py`, which replaces the inherited summarizer by name (OPEN-191, interim — OPEN-195 deletes it) |
 | Tool-result eviction to `/artifacts/` | inherited | Real since a derived threshold is passed |
 | `compact_conversation` | inherited | Registered for the coder and tester only. Control plane — outside `CONTROL_PLANE_TOOLS` the gate denies it |
 | Artifacts kept out of the user's repo | **designed** | `artifacts_root="/artifacts"` |
@@ -731,7 +731,8 @@ making it real (three of four inherited mechanisms were present and inert before
 | The run's true wall clock | **designed** | `RunUsage.started_wall`/`started_mono` + `suspended_seconds`. Over `SUSPENDED_NOTICE_SECONDS` the panel says so and a `suspended` NOTICE is emitted. **If a number will be compared against a human's experience, it needs a wall clock, not a monotonic one** |
 | The run trace | **designed** | `src/rudra/trace/`. Before this the subagents printed nothing |
 
-**One number, two consumers.** `[model.<role>] context_tokens` feeds both the
+**One number, two consumers.** `[model.<role>] context_tokens` (or, by default,
+the server's advertised safe window clamping it — OPEN-193) feeds both the
 summarization trigger and the eviction threshold.
 
 **The standing gap: nothing measures system prompt growth *as a whole*.** Skills,
@@ -1024,7 +1025,7 @@ project is gone:
 | Did the gate pass, and on whose interpreter? | `verify.log` | the `command:` line of each stage. A Python venv's test command reads `<venv>/bin/python -m pytest` |
 | Was anything denied? | `permissions.jsonl` | one line per gated decision. A denied `arg` is the exact string an `allow` rule is matched against — for a Python project an absolute path |
 | Which Rudra, Python, mode? | `meta.json` | written at run start |
-| What window did the server offer, and did Rudra read it? | `meta.json` | `batching.<url>.max_seq_len` and `ceiling_source`. A `null` `ceiling_source` on a server that answered means Rudra looked and found nothing — **suspect the key path (`CEILING_KEY_PATHS`) before suspecting the server.** |
+| What window did the server offer, and did Rudra read it? | `meta.json` | `batching.<url>.max_seq_len`/`ceiling_source` and `safe_window`/`safe_window_source` (OPEN-193: the safe window is the clamp target by default). A `null` source on a server that answered means Rudra looked and found nothing — **suspect the key path (`CEILING_KEY_PATHS` / `SAFE_WINDOW_KEY_PATHS`) before suspecting the server.** |
 | What did the provider actually say? | `debug-<id>.jsonl` | `"kind": "model_call"` with `"ok": false` → `error_detail` and `traceback`, redacted |
 | Did the run die during SETUP? | `debug-<id>.jsonl` | the log is opened before the skills cache, backend, gate, `.mcp.json`, sqlite and checkpointer. A debug log holding only a traceback died in one of those |
 | Is Langfuse configured? | `debug-<id>.jsonl` | `"logger": "rudra.telemetry*"`; `Langfuse tracing → <url>` on the console says it started |
