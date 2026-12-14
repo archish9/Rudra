@@ -742,7 +742,7 @@ def create_planner_agent(
     `session_id` is the stage's thread id (`f"{run}-{stage}"`), handed to the
     model so each stage keys its own prefix-cache pool.
 
-    `advertised_window` is the planner endpoint's advertised ceiling, already
+    `advertised_window` is the planner endpoint's advertised safe window, already
     switch-gated by the caller (OPEN-193); build_model honours it only under
     [agent] window_from_server and ignores None (today's raw-key path). Resolved
     in main_agent, where the one OPEN-188 hints read lives, because build_model

@@ -98,12 +98,12 @@ def build_model(
             pass an explicit Config instead of monkeypatching os.environ.
         session_id: Per-stream id sent as `extra_body={"session_id": ...}` to
             providers with `accepts_session_id`; silently ignored by others.
-        advertised_window: the ceiling this role's endpoint advertised, read
-            ONCE at run start (OPEN-188's `endpoint_hints`) and threaded down --
-            `build_model` must not probe it, which is why it is a parameter.
-            Honoured only when `[agent] window_from_server` is on (OPEN-193);
-            `None`, or the switch off, leaves the raw `context_tokens` path
-            byte-identical.
+        advertised_window: the SAFE WINDOW this role's endpoint advertised
+            (safe_window_for's output), resolved ONCE at run start (OPEN-188's
+            `endpoint_hints`) and threaded down -- `build_model` must not probe
+            it, which is why it is a parameter. Honoured only when `[agent]
+            window_from_server` is on (OPEN-193); `None`, or the switch off,
+            leaves the raw `context_tokens` path byte-identical.
 
     Returns:
         A resolved BaseChatModel.
@@ -142,7 +142,7 @@ def build_model(
     # tool_calling key the check below reads.
     #
     # OPEN-193: the window is now a function of what the server advertises. The
-    # advertised ceiling is routed only when [agent] window_from_server is on;
+    # advertised safe window is routed only when [agent] window_from_server is on;
     # off, `advertised` is None and effective_context_tokens returns exactly
     # settings.context_tokens -- so the raw-key path is byte-identical and the
     # switch is a real A/B.

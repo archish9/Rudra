@@ -198,13 +198,13 @@ async def _resolve_skill_hint(context: Any, engine: Any, task_text: str) -> tupl
 
 
 def _advertised_window_for(spec: RudraSubagent, context: Any) -> int | None:
-    """This subagent's advertised ceiling, switch-gated (OPEN-193).
+    """This subagent's advertised safe window, switch-gated (OPEN-193).
 
     The scalar fed to build_model AND (via evict_kwargs/recall_limit) the
     eviction and recall budgets, so one number drives all three. None -- today's
     behaviour -- unless [agent] window_from_server is on AND this role's endpoint
-    advertised a ceiling. effective_base_url resolves the endpoint a role on a
-    provider default reaches, the same spelling build.py uses for the limiter.
+    advertised a safe window. effective_base_url resolves the endpoint a role on
+    a provider default reaches, the same spelling build.py uses for the limiter.
     """
     return resolve_advertised(
         context.cfg,
@@ -227,7 +227,7 @@ def _model_for(
     (llm/factory.py:71), so a spec naming a role the user has not
     configured still runs rather than failing the build.
 
-    `advertised_window` is this role's endpoint ceiling (OPEN-193), already
+    `advertised_window` is this role's endpoint safe window (OPEN-193), already
     switch-gated by the caller; build_model honours it only under
     window_from_server and ignores None (today's raw-key path).
     """
