@@ -77,6 +77,28 @@ def test_a_role_pointed_at_a_different_endpoint_is_judged_against_that_one():
     assert "6,144" in msg
 
 
+def test_with_the_switch_off_the_warning_says_it_may_400_and_to_lower_it():
+    # OPEN-188 behaviour: no clamp, so the long request really can 400, and the
+    # remedy is the user's to apply.
+    msg = window_warning(_cfg(default_ctx=32768), advertised={URL: 32768})
+    assert msg is not None
+    assert "HTTP 400" in msg
+    assert "lower context_tokens" in msg
+
+
+def test_with_the_switch_on_the_warning_says_the_window_was_clamped():
+    # OPEN-193: window_from_server on means Rudra CLAMPS, so the old consequence
+    # (compaction may never trigger / HTTP 400) is false and must not be shown --
+    # a clamped user is told their number moved, not that they are in danger.
+    cfg = _cfg(default_ctx=32768)
+    cfg = replace(cfg, agent=replace(cfg.agent, window_from_server=True))
+    msg = window_warning(cfg, advertised={URL: 32768})
+    assert msg is not None
+    assert "24,576" in msg
+    assert "clamp" in msg.lower()
+    assert "HTTP 400" not in msg
+
+
 def test_the_warning_contains_no_api_key():
     cfg = _cfg(default_ctx=32768)
     cfg = replace(cfg, models={"default": replace(cfg.model_for("default"), api_key="sk-secret")})

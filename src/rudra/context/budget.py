@@ -290,11 +290,24 @@ def window_warning(
             f"{roles} (context_tokens {values}) exceed the safe window {safe:,} "
             f"-- 75% of {base}'s advertised {ceiling:,}"
         )
-    return (
-        "; ".join(clauses)
-        + ". Compaction may never trigger and a long request can take an HTTP 400 "
-        "-- lower context_tokens, or raise the server's ceiling."
-    )
+    # The consequence depends on whether Rudra will act on the overage. OPEN-193:
+    # with window_from_server on, Rudra CLAMPS the window to the safe value, so the
+    # old OPEN-188 consequence (compaction may never fire / HTTP 400) is now false
+    # -- a clamped user must be told their number MOVED, not that they are in
+    # danger (plan Task 1). With the switch off, nothing clamps and the warning
+    # stays exactly as OPEN-188 wrote it.
+    if getattr(getattr(cfg, "agent", None), "window_from_server", False):
+        consequence = (
+            ". Rudra is clamping the window to that safe value for this run "
+            "-- set context_tokens at or below it to silence this, or raise the "
+            "server's ceiling."
+        )
+    else:
+        consequence = (
+            ". Compaction may never trigger and a long request can take an HTTP 400 "
+            "-- lower context_tokens, or raise the server's ceiling."
+        )
+    return "; ".join(clauses) + consequence
 
 
 def recall_limit(cfg: Any, role: str, *, advertised: int | None = None) -> int:
