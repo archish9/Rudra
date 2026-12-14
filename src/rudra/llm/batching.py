@@ -43,6 +43,17 @@ CEILING_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
     ("max_seq_len",),
 )
 
+# The server's OWN computed safe window (OPEN-193, §22). Vaayu publishes
+# `safe_prefix_chain.tokens` on both /v1/models (under data[0]) and /health
+# (top level) -- the number it considers safe to serve RIGHT NOW given live pool
+# capacity, distinct from the hard `max_seq_len`. Preferred over a fraction of
+# max_seq_len as the clamp target; absent on other servers, which fall back.
+# Searched defensively for the same reason CEILING_KEY_PATHS is.
+SAFE_WINDOW_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
+    ("data", 0, "safe_prefix_chain", "tokens"),
+    ("safe_prefix_chain", "tokens"),
+)
+
 
 @dataclass(frozen=True)
 class EndpointHints:
@@ -56,6 +67,10 @@ class EndpointHints:
     concurrency: int = SERIAL
     max_seq_len: int | None = None
     ceiling_source: str | None = None
+    # The server's own advertised SAFE window (OPEN-193), when it publishes one.
+    # The preferred clamp target; None when the endpoint advertises only a max.
+    safe_window: int | None = None
+    safe_window_source: str | None = None
     answered: bool = False
 
 
@@ -72,6 +87,8 @@ def meta_batching_block(hints: dict[str, EndpointHints]) -> dict[str, dict[str, 
             "concurrency": hint.concurrency,
             "max_seq_len": hint.max_seq_len,
             "ceiling_source": hint.ceiling_source,
+            "safe_window": hint.safe_window,
+            "safe_window_source": hint.safe_window_source,
         }
         for base, hint in hints.items()
     }
@@ -122,13 +139,18 @@ def _is_ceiling(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _read_ceiling(body: Any) -> tuple[int | None, str | None]:
-    """The first advertised ceiling and the path that answered, or (None, None)."""
-    for path in CEILING_KEY_PATHS:
+def _read_by_paths(body: Any, paths: tuple[tuple[Any, ...], ...]) -> tuple[int | None, str | None]:
+    """The first positive-int value reachable by `paths`, and the path that answered."""
+    for path in paths:
         value = _walk(body, path)
         if _is_ceiling(value):
             return int(value), ".".join(str(element) for element in path)
     return None, None
+
+
+def _read_ceiling(body: Any) -> tuple[int | None, str | None]:
+    """The first advertised ceiling and the path that answered, or (None, None)."""
+    return _read_by_paths(body, CEILING_KEY_PATHS)
 
 
 def read_endpoint_hints(
@@ -154,10 +176,13 @@ def read_endpoint_hints(
     except Exception:  # noqa: BLE001 -- a startup probe never ends a run
         return EndpointHints()
     max_seq_len, ceiling_source = _read_ceiling(body)
+    safe_window, safe_window_source = _read_by_paths(body, SAFE_WINDOW_KEY_PATHS)
     return EndpointHints(
         concurrency=_read_concurrency(body),
         max_seq_len=max_seq_len,
         ceiling_source=ceiling_source,
+        safe_window=safe_window,
+        safe_window_source=safe_window_source,
         answered=True,
     )
 

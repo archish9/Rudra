@@ -12,6 +12,7 @@ import httpx
 
 from rudra.llm.batching import (
     CEILING_KEY_PATHS,
+    SAFE_WINDOW_KEY_PATHS,
     EndpointHints,
     ceiling_silence_notices,
     meta_batching_block,
@@ -96,6 +97,49 @@ def test_a_dead_endpoint_still_yields_serial_and_no_ceiling():
     assert hints == EndpointHints(
         concurrency=1, max_seq_len=None, ceiling_source=None, answered=False
     )
+    assert hints.safe_window is None
+
+
+# --- OPEN-193: the server's own advertised SAFE window (safe_prefix_chain) ---
+
+
+def test_the_advertised_safe_window_is_read_from_safe_prefix_chain():
+    body = {
+        "data": [
+            {
+                "id": "m",
+                "max_seq_len": 32768,
+                "safe_prefix_chain": {"tokens": 28355, "binding_constraint": "prefix_pool"},
+            }
+        ]
+    }
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.max_seq_len == 32768
+    assert hints.safe_window == 28355
+    assert hints.safe_window_source == "data.0.safe_prefix_chain.tokens"
+
+
+def test_a_body_with_a_ceiling_but_no_safe_window_yields_none_safe_window():
+    body = {"data": [{"max_seq_len": 32768}]}
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.max_seq_len == 32768
+    assert hints.safe_window is None
+    assert hints.safe_window_source is None
+
+
+def test_a_nonsense_safe_window_is_ignored_not_propagated():
+    for bad in ("lots", 0, -1, None, 1.5, True):
+        body = {"data": [{"max_seq_len": 32768, "safe_prefix_chain": {"tokens": bad}}]}
+        hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+        assert hints.safe_window is None, f"{bad!r} should not count as a safe window"
+        assert hints.safe_window_source is None
+
+
+def test_safe_window_key_paths_are_the_documented_candidates():
+    assert SAFE_WINDOW_KEY_PATHS == (
+        ("data", 0, "safe_prefix_chain", "tokens"),
+        ("safe_prefix_chain", "tokens"),
+    )
 
 
 def test_one_http_request_is_made_not_two():
@@ -128,13 +172,20 @@ def test_ceiling_key_paths_are_the_documented_candidates():
 def test_meta_batching_block_carries_the_advertised_ceiling():
     hints = {
         URL: EndpointHints(
-            concurrency=1, max_seq_len=32768, ceiling_source="data.0.max_seq_len", answered=True
+            concurrency=1,
+            max_seq_len=32768,
+            ceiling_source="data.0.max_seq_len",
+            safe_window=28355,
+            safe_window_source="data.0.safe_prefix_chain.tokens",
+            answered=True,
         )
     }
     assert meta_batching_block(hints)[URL] == {
         "concurrency": 1,
         "max_seq_len": 32768,
         "ceiling_source": "data.0.max_seq_len",
+        "safe_window": 28355,
+        "safe_window_source": "data.0.safe_prefix_chain.tokens",
     }
 
 
@@ -146,6 +197,8 @@ def test_meta_batching_block_records_an_absent_ceiling_as_null():
         "concurrency": 3,
         "max_seq_len": None,
         "ceiling_source": None,
+        "safe_window": None,
+        "safe_window_source": None,
     }
 
 
