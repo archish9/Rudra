@@ -788,7 +788,7 @@ def create_planner_agent(
         compat_task_anchor=cfg.compat.task_anchor,
         compat_sandbox_paths=cfg.compat.sandbox_paths,
         backend=filesystem_backend,
-        evict_tokens=evict_limit(cfg, "planner"),
+        evict_tokens=evict_limit(cfg, "planner", advertised=advertised_window),
         usage=usage,
         trace=trace,
         project_path=project_path,
@@ -827,7 +827,7 @@ def create_planner_agent(
         can_ask=interactive and stage == "clarify" and cfg.agent.max_questions > 0,
         max_questions=cfg.agent.max_questions,
         memory=memory,
-        recall_tokens=recall_limit(cfg, "planner"),
+        recall_tokens=recall_limit(cfg, "planner", advertised=advertised_window),
         usage=usage,
         can_read=can_read,
     )

@@ -373,7 +373,10 @@ def _prompt_for(
         # run got the same 8 entries nearest the *word* "coder" while
         # usage.record_recall billed them as recall spend (CR-C3).
         query = task.strip() or spec.name
-        block = recall_block(store.search(query, limit=8), recall_limit(context.cfg, spec.role))
+        block = recall_block(
+            store.search(query, limit=8),
+            recall_limit(context.cfg, spec.role, advertised=_advertised_window_for(spec, context)),
+        )
         if block:
             parts.append(block)
             # What it cost, so RECALL_FRACTION can be revised with evidence
@@ -635,7 +638,9 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
             # failing-pytest transcript. Splatted, not passed as a value:
             # an explicit None disables eviction outright rather than
             # restoring the default (see evict_kwargs).
-            **evict_kwargs(context.cfg, spec.role),
+            **evict_kwargs(
+                context.cfg, spec.role, advertised=_advertised_window_for(spec, context)
+            ),
             # CR-F2: otherwise a command hangs for upstream's 3600s default
             # while `[tools] test_timeout` says 600.
             **execute_kwargs(context.cfg),

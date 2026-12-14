@@ -55,7 +55,7 @@ def execute_kwargs(cfg: Any) -> dict[str, int]:
     return {} if timeout is None else {"max_execute_timeout": int(timeout)}
 
 
-def evict_limit(cfg: Any, role: str) -> int | None:
+def evict_limit(cfg: Any, role: str, *, advertised: int | None = None) -> int | None:
     """Tokens after which a tool result is offloaded, for one role.
 
     Args:
@@ -64,6 +64,13 @@ def evict_limit(cfg: Any, role: str) -> int | None:
             role for an unknown one, which this function inherits rather
             than re-implements.
         role: A BUILTIN_ROLES member, or any string.
+        advertised: this role's endpoint ceiling, switch-gated by the caller
+            (OPEN-193). When given, the window is the DERIVED one -- the same
+            number the compaction trigger reads -- so the eviction threshold and
+            the trigger cannot drift (this function's whole reason to exist).
+            `None` -- the switch off, or no run -- is byte-identical to the raw
+            `context_tokens` read, because `effective_context_tokens(..., None)`
+            returns exactly that.
 
     Returns:
         A token count, or None when the role has declared no context
@@ -71,13 +78,13 @@ def evict_limit(cfg: Any, role: str) -> int | None:
         for a model whose size we do not know evicts results it needed
         (spec S12.9).
     """
-    declared = cfg.model_for(role).context_tokens
+    declared = effective_context_tokens(cfg, role, advertised=advertised)
     if declared is None:
         return None
     return max(int(declared * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS)
 
 
-def evict_kwargs(cfg: Any, role: str) -> dict[str, int]:
+def evict_kwargs(cfg: Any, role: str, *, advertised: int | None = None) -> dict[str, int]:
     """`FilesystemMiddleware` keyword arguments for this role's budget.
 
     A dict rather than a plain value because **omitting the argument and
@@ -97,8 +104,12 @@ def evict_kwargs(cfg: Any, role: str) -> dict[str, int]:
     window, so that eviction path could never fire. That is exactly the
     drift "one number, two consumers" exists to prevent, on the knob it
     forgot (CR-F1).
+
+    `advertised` is forwarded to `evict_limit` unchanged (OPEN-193): the dict
+    the FilesystemMiddleware receives follows the derived window when the switch
+    is on, and is byte-identical to today when nothing is advertised.
     """
-    limit = evict_limit(cfg, role)
+    limit = evict_limit(cfg, role, advertised=advertised)
     if limit is None:
         return {}
     return {
@@ -286,7 +297,7 @@ def window_warning(
     )
 
 
-def recall_limit(cfg: Any, role: str) -> int:
+def recall_limit(cfg: Any, role: str, *, advertised: int | None = None) -> int:
     """Tokens the injected recall block may occupy, for one role.
 
     Args:
@@ -295,6 +306,11 @@ def recall_limit(cfg: Any, role: str) -> int:
             role for an unknown one, which this function inherits rather
             than re-implements.
         role: A BUILTIN_ROLES member, or any string.
+        advertised: this role's endpoint ceiling, switch-gated by the caller
+            (OPEN-193). When given, the block is sized off the DERIVED window --
+            the same number the trigger and eviction read -- so doubling the
+            window roughly doubles the recall block, deliberately (plan Task 3).
+            `None` -- the switch off, or no run -- is the raw-key read exactly.
 
     Returns:
         A token count, always. An undeclared window takes
@@ -325,7 +341,7 @@ def recall_limit(cfg: Any, role: str) -> int:
     15k receives. An undeclared model is handed the smallest supported
     model's budget, which is the conservative direction.
     """
-    declared = cfg.model_for(role).context_tokens
+    declared = effective_context_tokens(cfg, role, advertised=advertised)
     if declared is None:
         return MIN_RECALL_TOKENS
     return max(int(declared * RECALL_FRACTION), MIN_RECALL_TOKENS)

@@ -18,8 +18,15 @@ import socket
 from dataclasses import replace
 
 from rudra.context.budget import (
+    MIN_RECALL_TOKENS,
+    MIN_TOOL_RESULT_TOKENS,
+    RECALL_FRACTION,
     SAFE_WINDOW_FRACTION,
+    TOOL_RESULT_FRACTION,
     effective_context_tokens,
+    evict_kwargs,
+    evict_limit,
+    recall_limit,
     resolve_advertised,
 )
 from rudra.llm import build_model
@@ -195,3 +202,50 @@ def test_a_subagent_contexts_advertised_windows_thread_through_switch_gated():
 
     ctx_no_windows = SimpleNamespace(cfg=_with_switch(base_cfg, True), advertised_windows=None)
     assert _advertised_window_for(spec, ctx_no_windows) is None
+
+
+# --- Task 3: eviction and recall follow the DERIVED window (the decision) ---
+#
+# The decision, with the arithmetic: evict_limit and recall_limit read the
+# derived window, not the raw key, so the project's "one number, several
+# consumers" rule holds -- clamping the compaction trigger clamps the eviction
+# threshold and the recall block by the same ratio, and they cannot drift.
+
+
+def test_evict_limit_follows_the_derived_window_not_the_raw_key():
+    # user 32768, advertised 32768 -> derived 24576 -> eviction off 24576
+    expected = max(int(24576 * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS)
+    assert evict_limit(cfg_32768, "coder", advertised=32768) == expected
+
+
+def test_recall_limit_follows_the_derived_window_too():
+    assert recall_limit(cfg_32768, "coder", advertised=32768) == int(24576 * RECALL_FRACTION)
+
+
+def test_eviction_and_recall_are_unchanged_when_no_window_is_advertised():
+    # advertised=None is exactly the switch-off / today path: byte-identical to
+    # the raw-key computation (the default keyword keeps every current caller).
+    assert evict_limit(cfg_32768, "coder", advertised=None) == evict_limit(cfg_32768, "coder")
+    assert recall_limit(cfg_32768, "coder", advertised=None) == recall_limit(cfg_32768, "coder")
+    assert evict_limit(cfg_32768, "coder") == max(
+        int(32768 * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS
+    )
+    assert recall_limit(cfg_32768, "coder") == max(int(32768 * RECALL_FRACTION), MIN_RECALL_TOKENS)
+
+
+def test_eviction_and_summarization_cannot_drift_both_from_one_number():
+    # the invariant evict_limit's docstring claims: the eviction threshold and the
+    # compaction trigger both derive from the SAME effective window.
+    window = effective_context_tokens(cfg_32768, "coder", advertised=32768)
+    assert evict_limit(cfg_32768, "coder", advertised=32768) == max(
+        int(window * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS
+    )
+
+
+def test_evict_kwargs_threads_the_advertised_window_into_the_middleware_dict():
+    kw = evict_kwargs(cfg_32768, "coder", advertised=32768)
+    assert kw["tool_token_limit_before_evict"] == max(
+        int(24576 * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS
+    )
+    # and unchanged when nothing is advertised
+    assert evict_kwargs(cfg_32768, "coder", advertised=None) == evict_kwargs(cfg_32768, "coder")
