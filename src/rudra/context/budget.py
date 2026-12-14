@@ -152,28 +152,59 @@ MIN_RECALL_TOKENS = 300
 SAFE_WINDOW_FRACTION = 0.75
 
 
-def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> int | None:
-    """The context window for one role, given what the server advertises (OPEN-193).
+def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int | None:
+    """The clamp target for one endpoint: the safe window Rudra will hold to.
 
-    The one derivation, and the one place the advertised ceiling turns into a
-    number. Pure, like everything in this module: it reads a config and a number
-    and touches no environment and no network.
+    OPEN-193 Task 4: prefer the server's OWN computed safe window
+    (`safe_prefix_chain.tokens`, §22) when it publishes one -- the number it
+    considers safe to serve right now -- and fall back to a conservative fraction
+    of the hard `max_seq_len` only for a server that advertises no safe window.
+    `SAFE_WINDOW_FRACTION` is that fallback, not the primary path.
+
+    The one place the two advertised numbers collapse into the single clamp
+    target threaded onward. Pure: given two ints (or Nones) it returns a number
+    or None, touching no config, environment or network.
+
+    Returns `None` -- "nothing to clamp to" -- when neither number is a positive
+    int; a non-positive value of either is treated as absent. `None` routed onward
+    leaves every consumer byte-identical to the raw-key path.
+    """
+    if (
+        isinstance(safe_advertised, int)
+        and not isinstance(safe_advertised, bool)
+        and safe_advertised > 0
+    ):
+        return safe_advertised
+    if isinstance(max_seq_len, int) and not isinstance(max_seq_len, bool) and max_seq_len > 0:
+        return int(max_seq_len * SAFE_WINDOW_FRACTION)
+    return None
+
+
+def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> int | None:
+    """The context window for one role, given its endpoint's safe window (OPEN-193).
+
+    The one derivation, and the one place the safe window turns into the number a
+    role runs with. Pure, like everything in this module: it reads a config and a
+    number and touches no environment and no network.
 
     Args:
         cfg: Anything exposing `model_for(role)` -- Rudra's Config does, and
             falls back to the `default` role for an unknown one (this function
             inherits that rather than re-implementing it).
         role: A BUILTIN_ROLES member, or any string.
-        advertised: the server's advertised ceiling for this role's endpoint,
-            `None` when nothing was advertised (or the endpoint was unreachable).
+        advertised: the already-resolved SAFE WINDOW for this role's endpoint
+            (`safe_window_for`'s output -- the server's advertised safe window, or
+            a fraction of its max), `None` when nothing was advertised (or the
+            endpoint was unreachable). This is the clamp target directly: the
+            `SAFE_WINDOW_FRACTION` discount lives in `safe_window_for`, never here,
+            so it is never applied twice.
 
     Returns:
         A token count, or `None`. Precedence, highest first:
 
-        1. the user's own `context_tokens`, **clamped** to
-           `int(advertised * SAFE_WINDOW_FRACTION)` when it exceeds that and
-           `advertised` is a positive number;
-        2. `int(advertised * SAFE_WINDOW_FRACTION)` when the user set nothing;
+        1. the user's own `context_tokens`, **clamped** to `advertised` when it
+           exceeds that and `advertised` is a positive number;
+        2. `advertised` itself when the user set nothing;
         3. `None` -- nothing advertised and nothing declared, i.e. exactly
            today's behaviour (deepagents keeps its fixed 170k trigger).
 
@@ -181,21 +212,16 @@ def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> 
     whatever it is" -- which is byte-identical to the pre-OPEN-193 read. That is
     deliberate: it lets every caller route unconditionally through this function
     and makes the `window_from_server` switch a real A/B (callers pass the
-    ceiling only when the switch is on, `None` otherwise).
-
-    SAFE_WINDOW_FRACTION is INTERIM (§12.1): the final clamp target is a safe
-    window the server advertises directly (Vaayu's `safe_prefix_chain`, §22);
-    0.75 is the stand-in until Rudra reads that field.
+    safe window only when the switch is on, `None` otherwise).
     """
     declared = cfg.model_for(role).context_tokens
-    # A non-positive ceiling is "nothing advertised": a server answering 0 must
-    # not clamp a window to nothing, and must not override a user's own value.
+    # A non-positive safe window is "nothing advertised": a server answering 0
+    # must not clamp a window to nothing, and must not override a user's value.
     if advertised is None or advertised <= 0:
         return declared
-    safe = int(advertised * SAFE_WINDOW_FRACTION)
     if declared is None:
-        return safe
-    return min(declared, safe)
+        return advertised
+    return min(declared, advertised)
 
 
 def resolve_advertised(
@@ -205,11 +231,13 @@ def resolve_advertised(
     *,
     base_for: Callable[[Any], str | None] | None = None,
 ) -> int | None:
-    """The advertised ceiling for one role's endpoint, gated by the switch (OPEN-193).
+    """The safe window for one role's endpoint, gated by the switch (OPEN-193).
 
-    The one place the per-endpoint hints read once at run start
-    (OPEN-188's `endpoint_hints`) plus `[agent] window_from_server` collapse into
-    the single scalar threaded to `build_model`, `evict_limit` and `recall_limit`.
+    The one place the per-endpoint safe windows (`safe_window_for` over OPEN-188's
+    `endpoint_hints`, resolved at run start) plus `[agent] window_from_server`
+    collapse into the single scalar threaded to `build_model`, `evict_limit` and
+    `recall_limit`. Values in `advertised_windows` are already safe windows, so
+    this is a lookup, not another derivation.
     Pure: `base_for` is injected the way `window_warning` takes it, so this module
     imports no provider resolver and stays Rudra-free.
 
@@ -251,20 +279,21 @@ def window_warning(
 
     Args:
         cfg: anything exposing `models` (role names) and `model_for(role)`.
-        advertised: `{resolved base_url: advertised ceiling | None}`, the number
-            the one `/v1/models` probe read (OPEN-188).
+        advertised: `{resolved base_url: safe window | None}`, the already-resolved
+            clamp target per endpoint (`safe_window_for` over OPEN-188's probe) --
+            the SAME number the clamp uses, so warn and clamp cannot disagree.
         base_for: how to resolve a role's endpoint; defaults to its declared
             `base_url`. main_agent injects `effective_base_url` so a role on a
             provider default is judged too.
 
     Returns:
         `None` when nothing is over the line, when no role declares
-        `context_tokens`, or when no role's endpoint advertised a ceiling. A
+        `context_tokens`, or when no role's endpoint advertised a safe window. A
         warning, never a refusal (§15.5): a user with a reason may set a larger
         window, exactly as `committed_api_key_notice` warns and does not block.
 
-    Each role is judged against the ceiling of the endpoint IT reaches, so a role
-    at a smaller server is warned while a sibling at a larger one is not.
+    Each role is judged against the safe window of the endpoint IT reaches, so a
+    role at a smaller server is warned while a sibling at a larger one is not.
     """
     resolve = base_for or _default_base_for
     over: dict[str, list[tuple[str, int]]] = {}
@@ -273,23 +302,19 @@ def window_warning(
         if declared is None:
             continue
         base = resolve(cfg.model_for(role))
-        ceiling = advertised.get(base) if base is not None else None
-        if ceiling is None:
+        safe = advertised.get(base) if base is not None else None
+        if safe is None:
             continue
-        if declared > int(ceiling * SAFE_WINDOW_FRACTION):
+        if declared > safe:
             over.setdefault(base, []).append((role, declared))
     if not over:
         return None
     clauses: list[str] = []
     for base in sorted(over):
-        ceiling = advertised[base]
-        safe = int(ceiling * SAFE_WINDOW_FRACTION)  # type: ignore[arg-type]
+        safe = advertised[base]  # type: ignore[assignment]
         roles = ", ".join(sorted(role for role, _ in over[base]))
         values = ", ".join(f"{value:,}" for value in sorted({value for _, value in over[base]}))
-        clauses.append(
-            f"{roles} (context_tokens {values}) exceed the safe window {safe:,} "
-            f"-- 75% of {base}'s advertised {ceiling:,}"
-        )
+        clauses.append(f"{roles} (context_tokens {values}) exceed {base}'s safe window {safe:,}")
     # The consequence depends on whether Rudra will act on the overage. OPEN-193:
     # with window_from_server on, Rudra CLAMPS the window to the safe value, so the
     # old OPEN-188 consequence (compaction may never fire / HTTP 400) is now false

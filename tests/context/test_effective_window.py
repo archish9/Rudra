@@ -28,6 +28,7 @@ from rudra.context.budget import (
     evict_limit,
     recall_limit,
     resolve_advertised,
+    safe_window_for,
 )
 from rudra.llm import build_model
 from tests.test_llm_factory import make_config
@@ -50,16 +51,53 @@ cfg_16384 = _cfg(default_ctx=16384)
 cfg_32768 = _cfg(default_ctx=32768)
 
 
-def test_an_undeclared_window_is_derived_from_the_advertised_ceiling():
-    assert effective_context_tokens(cfg_none, "coder", advertised=32768) == 24576
+# --- safe_window_for: the clamp target -- prefer the server's advertised safe
+# window, else a conservative fraction of max_seq_len (OPEN-193 Task 4 Step 2). ---
+
+
+def test_safe_window_for_prefers_the_servers_advertised_safe_window():
+    # the server published safe_prefix_chain.tokens -> use it verbatim, not 0.75xmax
+    assert safe_window_for(32768, 28355) == 28355
+
+
+def test_safe_window_for_falls_back_to_the_fraction_of_max_when_no_safe_window():
+    assert safe_window_for(32768, None) == int(32768 * SAFE_WINDOW_FRACTION) == 24576
+
+
+def test_safe_window_for_is_none_when_the_server_advertised_nothing():
+    assert safe_window_for(None, None) is None
+
+
+def test_safe_window_for_ignores_a_non_positive_safe_window_and_falls_back():
+    assert safe_window_for(32768, 0) == 24576
+    assert safe_window_for(32768, -1) == 24576
+
+
+def test_safe_window_for_ignores_a_non_positive_max_when_there_is_no_safe_window():
+    assert safe_window_for(0, None) is None
+    assert safe_window_for(-1, None) is None
+
+
+def test_safe_window_for_uses_the_safe_window_even_without_a_max():
+    assert safe_window_for(None, 28355) == 28355
+
+
+# --- effective_context_tokens: clamp the user's value to the (already-resolved)
+# safe window; the fraction lives in safe_window_for, never applied twice. ---
+
+
+def test_an_undeclared_window_takes_the_safe_window():
+    assert effective_context_tokens(cfg_none, "coder", advertised=24576) == 24576
 
 
 def test_a_user_value_under_the_safe_window_is_kept_exactly():
-    assert effective_context_tokens(cfg_16384, "coder", advertised=32768) == 16384
+    assert effective_context_tokens(cfg_16384, "coder", advertised=24576) == 16384
 
 
 def test_a_user_value_over_the_safe_window_is_clamped_to_it():
-    assert effective_context_tokens(cfg_32768, "coder", advertised=32768) == 24576
+    assert effective_context_tokens(cfg_32768, "coder", advertised=24576) == 24576
+    # and to the server's own advertised safe window when that is the target
+    assert effective_context_tokens(cfg_32768, "coder", advertised=28355) == 28355
 
 
 def test_nothing_advertised_and_nothing_declared_stays_none():
@@ -74,28 +112,21 @@ def test_nothing_advertised_keeps_the_users_own_value_unclamped():
 def test_a_nonsense_advertised_value_is_ignored():
     for bad in (0, -1):
         assert effective_context_tokens(cfg_none, "coder", advertised=bad) is None
-        # ...and a non-positive ceiling must not clamp a user's own value either
+        # ...and a non-positive target must not clamp a user's own value either
         assert effective_context_tokens(cfg_32768, "coder", advertised=bad) == 32768
 
 
-def test_the_clamp_target_uses_the_safe_window_fraction():
-    # not a magic 24576: it is int(advertised * SAFE_WINDOW_FRACTION)
-    assert effective_context_tokens(cfg_none, "coder", advertised=32768) == int(
-        32768 * SAFE_WINDOW_FRACTION
-    )
-
-
 def test_roles_are_resolved_independently():
-    # two roles, different context_tokens, same endpoint: each resolves on its own
+    # two roles, different context_tokens, same safe window: each resolves on its own
     cfg = _cfg(
         default_ctx=None,
         planner={"context_tokens": 8192},
         coder={"context_tokens": 32768},
     )
-    assert effective_context_tokens(cfg, "planner", advertised=32768) == 8192
-    assert effective_context_tokens(cfg, "coder", advertised=32768) == 24576
-    # an unconfigured role falls back to `default` (None) -> derived
-    assert effective_context_tokens(cfg, "reviewer", advertised=32768) == 24576
+    assert effective_context_tokens(cfg, "planner", advertised=24576) == 8192
+    assert effective_context_tokens(cfg, "coder", advertised=24576) == 24576
+    # an unconfigured role falls back to `default` (None) -> takes the safe window
+    assert effective_context_tokens(cfg, "reviewer", advertised=24576) == 24576
 
 
 # --- Task 2: the switch, and threading the advertised number into build_model ---
@@ -110,21 +141,22 @@ def test_window_from_server_defaults_to_false():
 
 
 def test_the_switch_off_uses_the_raw_key_exactly_as_today():
-    # advertised 32768, context_tokens 32768, switch OFF -> profile says 32768
+    # safe window 24576, context_tokens 32768, switch OFF -> profile says 32768
     cfg = _with_switch(make_config(context_tokens=32768), False)
-    model = build_model("coder", cfg, advertised_window=32768)
+    model = build_model("coder", cfg, advertised_window=24576)
     assert model.profile["max_input_tokens"] == 32768
 
 
 def test_the_switch_on_clamps_a_user_value_over_the_safe_window():
+    # advertised_window is the already-resolved safe window (24576 here)
     cfg = _with_switch(make_config(context_tokens=32768), True)
-    model = build_model("coder", cfg, advertised_window=32768)
+    model = build_model("coder", cfg, advertised_window=24576)
     assert model.profile["max_input_tokens"] == 24576
 
 
 def test_the_switch_on_derives_an_undeclared_window():
     cfg = _with_switch(make_config(context_tokens=None), True)
-    model = build_model("coder", cfg, advertised_window=32768)
+    model = build_model("coder", cfg, advertised_window=24576)
     assert model.profile["max_input_tokens"] == 24576
 
 
@@ -144,7 +176,7 @@ def test_build_model_still_makes_no_network_call(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", no_net)
     monkeypatch.setattr(socket, "getaddrinfo", no_net)
     cfg = _with_switch(make_config(context_tokens=32768), True)
-    model = build_model("coder", cfg, advertised_window=32768)
+    model = build_model("coder", cfg, advertised_window=24576)
     assert model.profile["max_input_tokens"] == 24576
 
 
@@ -213,13 +245,13 @@ def test_a_subagent_contexts_advertised_windows_thread_through_switch_gated():
 
 
 def test_evict_limit_follows_the_derived_window_not_the_raw_key():
-    # user 32768, advertised 32768 -> derived 24576 -> eviction off 24576
+    # user 32768, safe window 24576 -> eviction off the clamped 24576
     expected = max(int(24576 * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS)
-    assert evict_limit(cfg_32768, "coder", advertised=32768) == expected
+    assert evict_limit(cfg_32768, "coder", advertised=24576) == expected
 
 
 def test_recall_limit_follows_the_derived_window_too():
-    assert recall_limit(cfg_32768, "coder", advertised=32768) == int(24576 * RECALL_FRACTION)
+    assert recall_limit(cfg_32768, "coder", advertised=24576) == int(24576 * RECALL_FRACTION)
 
 
 def test_eviction_and_recall_are_unchanged_when_no_window_is_advertised():
@@ -236,14 +268,14 @@ def test_eviction_and_recall_are_unchanged_when_no_window_is_advertised():
 def test_eviction_and_summarization_cannot_drift_both_from_one_number():
     # the invariant evict_limit's docstring claims: the eviction threshold and the
     # compaction trigger both derive from the SAME effective window.
-    window = effective_context_tokens(cfg_32768, "coder", advertised=32768)
-    assert evict_limit(cfg_32768, "coder", advertised=32768) == max(
+    window = effective_context_tokens(cfg_32768, "coder", advertised=24576)
+    assert evict_limit(cfg_32768, "coder", advertised=24576) == max(
         int(window * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS
     )
 
 
 def test_evict_kwargs_threads_the_advertised_window_into_the_middleware_dict():
-    kw = evict_kwargs(cfg_32768, "coder", advertised=32768)
+    kw = evict_kwargs(cfg_32768, "coder", advertised=24576)
     assert kw["tool_token_limit_before_evict"] == max(
         int(24576 * TOOL_RESULT_FRACTION), MIN_TOOL_RESULT_TOKENS
     )

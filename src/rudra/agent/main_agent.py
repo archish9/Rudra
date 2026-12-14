@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from rudra.config import get_config
-from rudra.context.budget import resolve_advertised, window_warning
+from rudra.context.budget import resolve_advertised, safe_window_for, window_warning
 from rudra.decide.engine import DecisionEngine
 from rudra.decide.gate import require_laya
 from rudra.decide.gates import clarify_label_row
@@ -992,12 +992,17 @@ async def create_main_agent(
     # one event loop.
     endpoint_hints = resolve_endpoint_hints(cfg)
     limiter = EndpointLimiter({base: h.concurrency for base, h in endpoint_hints.items()})
-    # {base_url: advertised ceiling | None}, read from the SAME single OPEN-188
-    # hints as the limiter and threaded like it (OPEN-193). build.py and the
-    # planner derive each role's window from its own endpoint, gated by
-    # [agent] window_from_server -- build_model must not probe, so the number
-    # is passed down, never fetched there.
-    advertised_windows = {base: h.max_seq_len for base, h in endpoint_hints.items()}
+    # {base_url: safe window | None}, resolved from the SAME single OPEN-188 hints
+    # as the limiter and threaded like it (OPEN-193). safe_window_for prefers the
+    # server's OWN advertised safe window (safe_prefix_chain) over a fraction of
+    # max_seq_len, so the number threaded down IS the clamp target. build.py and
+    # the planner clamp each role's window to its own endpoint's value, gated by
+    # [agent] window_from_server -- build_model must not probe, so the number is
+    # passed down, never fetched there. The window warning reads the SAME dict, so
+    # what Rudra warns about and what it clamps to cannot disagree.
+    advertised_windows = {
+        base: safe_window_for(h.max_seq_len, h.safe_window) for base, h in endpoint_hints.items()
+    }
     # Built once and held, so the archive's copy (OPEN-198) cannot disagree
     # with the start-time one, the same invariant models/env keep.
     archive_batching = meta_batching_block(endpoint_hints)
@@ -1204,12 +1209,13 @@ async def create_main_agent(
             # (OPEN-188, Review Focus item 3). Never fired for an unreachable one.
             for message in ceiling_silence_notices(endpoint_hints):
                 trace.notice(message, role="rudra", name="ceiling")
-            # The window warning: a role whose context_tokens exceeds 75% of its
-            # server's advertised ceiling will sail past the real limit (OPEN-188).
+            # The window warning: a role whose context_tokens exceeds its server's
+            # SAFE window will sail past the real limit (OPEN-188/193). It reads the
+            # SAME advertised_windows the clamp uses, so warn and clamp agree.
             # Printed AND recorded -- a console line alone is §8a failure shape 1.
             window_note = window_warning(
                 cfg,
-                advertised={base: h.max_seq_len for base, h in endpoint_hints.items()},
+                advertised=advertised_windows,
                 base_for=effective_base_url,
             )
             if window_note:
