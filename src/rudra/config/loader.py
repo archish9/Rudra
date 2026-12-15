@@ -220,6 +220,7 @@ def validate(
         "prompt_log",
         "run_archive",
         "output_caps",
+        "stable_prompt_head",
     ):
         value = agent.get(key)
         if value is not None and not isinstance(value, bool):
@@ -680,6 +681,7 @@ def build_config(
             summary_max_tokens=int(merged.get("agent", {}).get("summary_max_tokens", 250)),
             stream_out_of_graph=bool(merged.get("agent", {}).get("stream_out_of_graph", True)),
             window_from_server=bool(merged.get("agent", {}).get("window_from_server", True)),
+            stable_prompt_head=bool(merged.get("agent", {}).get("stable_prompt_head", False)),
         ),
         permissions=PermissionsConfig(
             mode=permissions.get("mode", "ask"),

@@ -15,7 +15,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from rudra.config import get_config
+import pytest
+
+from rudra.config import ConfigError
+from rudra.config.loader import build_config
 from rudra.context.usage import RunUsage
 from rudra.facts import FactStore
 from rudra.subagents.build import (
@@ -100,7 +103,28 @@ def test_usage_is_billed_once_not_twice(tmp_path):
 
 
 def test_stable_prompt_head_defaults_to_false(tmp_path):
-    assert get_config(tmp_path).agent.stable_prompt_head is False
+    # build_config, not get_config: the latter memoizes a process-wide Config,
+    # so a sibling test's cached value would mask this one.
+    assert build_config(tmp_path).agent.stable_prompt_head is False
+
+
+def test_stable_prompt_head_true_in_toml_propagates(tmp_path):
+    # The switch must actually reach AgentConfig -- Task 3 flips it per arm, so
+    # a value that is silently ignored would make the whole measurement vacuous.
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        "[agent]\nstable_prompt_head = true\n", encoding="utf-8"
+    )
+    assert build_config(tmp_path).agent.stable_prompt_head is True
+
+
+def test_stable_prompt_head_rejects_a_non_bool(tmp_path):
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        '[agent]\nstable_prompt_head = "yes"\n', encoding="utf-8"
+    )
+    with pytest.raises(ConfigError):
+        build_config(tmp_path)
 
 
 def test_the_switch_off_sends_todays_prompt_byte_for_byte(tmp_path):
