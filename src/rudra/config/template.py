@@ -138,11 +138,11 @@ run_archive = true
 # Move the mutable prompt blocks (facts, the project file listing, recalled
 # memories, the MCP catalog) out of each agent's system prompt and onto its
 # turn message, so the static head stays byte-identical across dispatches and a
-# server's prefix cache can reuse it. OFF by default -- unlike the switches
-# above -- because moving a block away from the content it governs is a risk
-# that only a measured run clears; off is byte-for-byte today's prompt. Set to
-# true to try it.
-# stable_prompt_head = false
+# server's prefix cache can reuse it. On by default: a live A/B kept it (the
+# coder's prompt head went from one-per-dispatch to one-per-run and its cached
+# input rose, with no change to code quality). Set to false to put the whole
+# prompt back in the system message (byte-for-byte the old behaviour).
+# stable_prompt_head = true
 
 [permissions]
 # ask | auto | plan

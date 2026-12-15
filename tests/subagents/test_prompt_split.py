@@ -102,9 +102,18 @@ def test_usage_is_billed_once_not_twice(tmp_path):
 # --- Task 2: the switch, and the turn blocks move onto the message ----------
 
 
-def test_stable_prompt_head_defaults_to_false(tmp_path):
+def test_stable_prompt_head_defaults_to_true(tmp_path):
+    # Default flipped to true after the live A/B kept it (OPEN-194 Task 3).
     # build_config, not get_config: the latter memoizes a process-wide Config,
     # so a sibling test's cached value would mask this one.
+    assert build_config(tmp_path).agent.stable_prompt_head is True
+
+
+def test_stable_prompt_head_false_in_toml_overrides_the_default(tmp_path):
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        "[agent]\nstable_prompt_head = false\n", encoding="utf-8"
+    )
     assert build_config(tmp_path).agent.stable_prompt_head is False
 
 

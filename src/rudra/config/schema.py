@@ -193,12 +193,14 @@ class AgentConfig:
     # Move the mutable prompt blocks (facts, the project listing, recall, the
     # MCP catalog, laya's hints) out of the cacheable system-prompt head and
     # onto the turn's own message, leaving a byte-identical static head the
-    # Vaayu prefix cache can borrow across dispatches (OPEN-194, §7/§11.3). OFF
-    # by default -- unlike the other switches here -- because moving a block
-    # away from the content it governs is a risk to the agents' behaviour that
-    # only a live measurement (plan Task 3) can clear; off is byte-for-byte
-    # today's prompt. The default flips to true only if that run keeps it.
-    stable_prompt_head: bool = False
+    # Vaayu prefix cache can borrow across dispatches (OPEN-194, §7/§11.3). ON
+    # by default since the live A/B kept it (2026-12-15): the coder's
+    # distinct_system_digests fell from one-per-dispatch to one-per-run, its
+    # cached-input ratio rose, and NO quality counter regressed (reads_deduped,
+    # writes_skipped, edits_reindented, tool_routes, greenfield all stayed 0).
+    # Set to false to send the pre-OPEN-194 prompt (the whole thing in the
+    # system message) -- byte-for-byte the old behaviour, and the A/B's off arm.
+    stable_prompt_head: bool = True
 
 
 @dataclass(frozen=True)
@@ -416,7 +418,7 @@ DEFAULTS: dict[str, Any] = {
         "summary_max_tokens": 250,
         "stream_out_of_graph": True,
         "window_from_server": True,
-        "stable_prompt_head": False,
+        "stable_prompt_head": True,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},
