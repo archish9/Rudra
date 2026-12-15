@@ -258,6 +258,10 @@ def test_each_stage_is_constructed_with_its_own_prompt(stage: str, tmp_path: Pat
         stage=stage,
         can_ask=stage == "clarify" and cfg.agent.max_questions > 0,
         max_questions=cfg.agent.max_questions,
+        # OPEN-194: create_planner_agent builds the head with this flag, so the
+        # expected head must use the same one (on by default) or the two differ
+        # only because the mutable blocks moved to the turn message.
+        stable_head=cfg.agent.stable_prompt_head,
     )
 
     with patch.object(planner_agent, "create_deep_agent") as spy:

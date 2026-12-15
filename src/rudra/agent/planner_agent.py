@@ -286,6 +286,76 @@ turned out to be unnecessary.
 """
 
 
+def _structure_block(project_path: Path, can_read: bool, usage: Any) -> str:
+    """The PROJECT STRUCTURE listing, in the form that matches `can_read`.
+
+    Shared by the full prompt and the turn blocks so the two cannot render it
+    differently. Billed where it is built, as `record_recall` is: this block
+    rode every planner call unpriced -- `roles.planner.tree_chars` was 0 in
+    every usage.json -- against CLAUDE.md §5a's rule that a fixed-prompt block
+    ships with the number that prices it.
+
+    The subagents' form (subagents/build.py): virtual, so the listing is
+    spelled the way `ls` answers (OPEN-81), and capped by the same constant.
+    """
+    listing = as_virtual_paths(project_tree(project_path, max_entries=TREE_MAX_ENTRIES))
+    if can_read:
+        structure = _STRUCTURE_READABLE.format(cap=TREE_MAX_ENTRIES, listing=listing)
+    else:
+        structure = _STRUCTURE_GREENFIELD.format(listing=listing)
+    if usage is not None:
+        usage.record_tree("planner", len(structure))
+    return structure
+
+
+def _recall_block_for(task: str, memory: Any, recall_tokens: int | None, usage: Any) -> str:
+    """Recalled memories for this request, or "" when there are none.
+
+    Shared by the full prompt and the turn blocks. Billed here, where the
+    search already happened: the caller used to re-render this block to measure
+    it, on the stated grounds that "the search is already cached by the store's
+    open collection" -- it is not: _open() caches the collection HANDLE, and
+    every search re-runs a ChromaDB/ONNX MiniLM embedding (CR-C8).
+    """
+    if memory is None:
+        return ""
+    from rudra.memory.render import recall_block
+
+    recalled = recall_block(memory.search(task, limit=8), recall_tokens)
+    if recalled and usage is not None:
+        usage.record_recall("planner", len(recalled))
+    return recalled
+
+
+def planner_turn_blocks(
+    task: str,
+    project_path: Path,
+    facts: Any = None,
+    *,
+    memory: Any = None,
+    recall_tokens: int | None = None,
+    usage: Any = None,
+    can_read: bool = True,
+) -> str:
+    """The planner's mutable blocks (structure, facts, recall), for the turn.
+
+    OPEN-194: with `[agent] stable_prompt_head` on these ride the current turn
+    message instead of the system head, leaving a static head the prefix cache
+    borrows across consults. The structure form follows `can_read` -- the SAME
+    greenfield boolean create_planner_agent hands the stage's tools -- so the
+    two cannot disagree. record_tree / record_recall are billed HERE and only
+    here in that mode, so a single assembly prices each block exactly once.
+    """
+    parts = [_structure_block(project_path, can_read, usage)]
+    block = facts_block(facts)
+    if block:
+        parts.append(block)
+    recalled = _recall_block_for(task, memory, recall_tokens, usage)
+    if recalled:
+        parts.append(recalled)
+    return "\n".join(parts)
+
+
 def build_planner_prompt(
     task: str,
     project_path: Path,
@@ -298,6 +368,7 @@ def build_planner_prompt(
     recall_tokens: int | None = None,
     usage: Any = None,
     can_read: bool = True,
+    stable_head: bool = False,
 ) -> str:
     """The system prompt for one planning stage (S10b.1).
 
@@ -315,45 +386,31 @@ def build_planner_prompt(
         msg = f"unknown planner stage {stage!r}; valid stages: {known}"
         raise ValueError(msg)
 
-    # The subagents' form (subagents/build.py): virtual, so the listing is
-    # spelled the way `ls` answers (OPEN-81), and capped by the same constant.
-    listing = as_virtual_paths(project_tree(project_path, max_entries=TREE_MAX_ENTRIES))
-    if can_read:
-        structure = _STRUCTURE_READABLE.format(cap=TREE_MAX_ENTRIES, listing=listing)
+    if stable_head:
+        # OPEN-194: the mutable blocks (structure, facts, recall) ride the turn
+        # message instead -- planner_turn_blocks -- so this head stays static
+        # across this stage's consults and a prefix cache can borrow it. The
+        # REQUEST and the stage body stay here: the bodies say "the facts above
+        # are settled" and are NOT reworded (a prompt cannot outrank a prompt),
+        # so the measurement arbitrates whether moving the facts out hurts.
+        prompt = _COMMON_HEADER
     else:
-        structure = _STRUCTURE_GREENFIELD.format(listing=listing)
-    if usage is not None:
-        # Billed where it is built, as `record_recall` is below. This block
-        # rode every planner call unpriced -- `roles.planner.tree_chars` was 0
-        # in every usage.json -- against CLAUDE.md §5a's rule that a
-        # fixed-prompt block ships with the number that prices it.
-        usage.record_tree("planner", len(structure))
+        # _structure_block / _recall_block_for are the SAME renderers
+        # planner_turn_blocks uses, and they bill where the block is built --
+        # so the full prompt and the split pay for each block exactly once.
+        structure = _structure_block(project_path, can_read, usage)
+        prompt = f"{_COMMON_HEADER}{structure}"
+        block = facts_block(facts)
+        if block:
+            prompt += f"\n{block}"
 
-    prompt = f"{_COMMON_HEADER}{structure}"
-    block = facts_block(facts)
-    if block:
-        prompt += f"\n{block}"
-
-    # C8.4 names "before planning" as a retrieval trigger by name, and the
-    # planner is where prior decisions are worth most: it decides what work
-    # exists. Beside the facts block, because the two answer the same kind
-    # of question -- what is already settled here.
-    if memory is not None:
-        from rudra.memory.render import recall_block
-
-        recalled = recall_block(memory.search(task, limit=8), recall_tokens)
+        # C8.4 names "before planning" as a retrieval trigger by name, and the
+        # planner is where prior decisions are worth most: it decides what work
+        # exists. Beside the facts block, because the two answer the same kind
+        # of question -- what is already settled here.
+        recalled = _recall_block_for(task, memory, recall_tokens, usage)
         if recalled:
             prompt += f"\n{recalled}"
-            # Billed here, where the search already happened. The caller
-            # used to re-render this block to measure it, on the stated
-            # grounds that "the search is already cached by the store's
-            # open collection" -- it is not: _open() caches the collection
-            # HANDLE, and every search re-runs a ChromaDB/ONNX MiniLM
-            # embedding. create_main_agent builds all three stages up
-            # front, so a run paid 6 embeddings instead of 3, synchronously
-            # (CR-C8).
-            if usage is not None:
-                usage.record_recall("planner", len(recalled))
 
     prompt += f"""
 ## REQUEST
@@ -715,6 +772,7 @@ def create_planner_agent(
     session_id: str | None = None,
     limiter: Any = None,
     advertised_window: int | None = None,
+    turn_blocks_out: list[str] | None = None,
 ):
     """Create one stage of the planner (S10b.1).
 
@@ -815,6 +873,14 @@ def create_planner_agent(
     # permissions= is deliberately absent. It raises NotImplementedError on
     # any execute-capable backend, which is every backend Rudra now builds.
     # See TODO.md U.7.
+    # OPEN-194: with the switch on the mutable blocks leave the head and ride
+    # the turn message (planner_turn_blocks), filling turn_blocks_out for the
+    # caller to prepend. can_read is the SAME boolean the tools were built with
+    # above, so the head, the tools and the turn blocks cannot disagree about
+    # greenfield. Billed once: build_planner_prompt(stable_head=True) renders
+    # no mutable block, so only planner_turn_blocks pays.
+    stable_head = cfg.agent.stable_prompt_head
+    recall_tokens = recall_limit(cfg, "planner", advertised=advertised_window)
     system_prompt = build_planner_prompt(
         task,
         project_path,
@@ -827,10 +893,25 @@ def create_planner_agent(
         can_ask=interactive and stage == "clarify" and cfg.agent.max_questions > 0,
         max_questions=cfg.agent.max_questions,
         memory=memory,
-        recall_tokens=recall_limit(cfg, "planner", advertised=advertised_window),
+        recall_tokens=recall_tokens,
         usage=usage,
         can_read=can_read,
+        stable_head=stable_head,
     )
+    if turn_blocks_out is not None:
+        turn_blocks_out.append(
+            planner_turn_blocks(
+                task,
+                project_path,
+                facts,
+                memory=memory,
+                recall_tokens=recall_tokens,
+                usage=usage,
+                can_read=can_read,
+            )
+            if stable_head
+            else ""
+        )
     return create_deep_agent(
         model=model,
         tools=custom_tools,
@@ -1416,6 +1497,7 @@ async def consult_planner(
     trace: Any = None,
     usage: Any = None,
     telemetry: Any = None,
+    turn_blocks: str = "",
 ) -> None:
     """Ask one planning stage to do its job. It mutates state via tools.
 
@@ -1451,6 +1533,13 @@ async def consult_planner(
         # asserted without a live agent (Review Focus item 5). The ledger
         # prefix (OPEN-65) is part of what it returns.
         message = _reconsult_message(reason, ledger=ledger, task=task, feedback=feedback)
+
+    # OPEN-194: with the switch on, the mutable blocks (structure, facts,
+    # recall) left the static head and ride this turn message instead, ahead
+    # of the stage message -- create_planner_agent rendered and billed them.
+    # Empty ("") when the switch is off, so the message is unchanged there.
+    if turn_blocks:
+        message = f"{turn_blocks}\n\n{message}"
 
     # The return value is deliberately still discarded, and OPEN-100 is why
     # that is now acceptable: a halted stage announces itself through

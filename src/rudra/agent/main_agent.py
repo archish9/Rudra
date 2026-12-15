@@ -1361,7 +1361,13 @@ async def create_main_agent(
         # The one real cost is `memory=`, which embeds a recall query per
         # build -- and that was already paid per stage, just earlier (CR-C8).
         def build_planner(stage: str):
-            return create_planner_agent(
+            # OPEN-194: create_planner_agent fills the box with the stage's
+            # mutable blocks (structure/facts/recall) when [agent]
+            # stable_prompt_head is on, or "" when off; the callback prepends
+            # them to the turn message so the system head can stay static and
+            # borrowable. One box per build, read once -- not shared state.
+            turn_blocks_out: list[str] = []
+            agent = create_planner_agent(
                 task=task,
                 project_path=project_path,
                 filesystem_backend=filesystem_backend,
@@ -1396,7 +1402,9 @@ async def create_main_agent(
                 advertised_window=resolve_advertised(
                     cfg, "planner", advertised_windows, base_for=effective_base_url
                 ),
+                turn_blocks_out=turn_blocks_out,
             )
+            return agent, (turn_blocks_out[0] if turn_blocks_out else "")
 
         async def planner_callback(
             run_ledger, request, *, stage, reason="initial", task=None, feedback=""
@@ -1407,8 +1415,9 @@ async def create_main_agent(
                 known = ", ".join(STAGES)
                 msg = f"unknown planner stage {stage!r}; valid stages: {known}"
                 raise ValueError(msg)
+            agent, turn_blocks = build_planner(stage)
             await consult_planner(
-                build_planner(stage),
+                agent,
                 run_ledger,
                 request,
                 stage=stage,
@@ -1426,6 +1435,9 @@ async def create_main_agent(
                 # One trace for the whole run, planner stages included
                 # (OPEN-110).
                 telemetry=telemetry,
+                # OPEN-194: the stage's mutable blocks, prepended to the turn
+                # message; "" leaves the message unchanged (switch off).
+                turn_blocks=turn_blocks,
             )
 
         return RudraAgent(

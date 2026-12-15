@@ -26,6 +26,11 @@ def _capture(monkeypatch, tmp_path: Path, stage: str, **kwargs) -> dict:
         return object()
 
     monkeypatch.setattr("rudra.agent.planner_agent.create_deep_agent", fake_create_deep_agent)
+    # OPEN-194: with the split on (the default) the mutable blocks ride the turn
+    # message, so capture them too and expose `full_prompt` -- what the model
+    # actually sees across the head and the turn -- for assertions about block
+    # CONTENT (facts, structure), which must pass wherever the split puts it.
+    box: list[str] = []
     create_planner_agent(
         task="build a web API",
         project_path=tmp_path,
@@ -33,8 +38,11 @@ def _capture(monkeypatch, tmp_path: Path, stage: str, **kwargs) -> dict:
         checkpointer=None,
         console=Console(quiet=True),
         stage=stage,
+        turn_blocks_out=box,
         **kwargs,
     )
+    captured["turn_blocks"] = box[0] if box else ""
+    captured["full_prompt"] = captured.get("system_prompt", "") + "\n\n" + captured["turn_blocks"]
     return captured
 
 
@@ -130,7 +138,7 @@ def test_a_fact_recorded_in_clarify_reaches_the_architect(monkeypatch, tmp_path:
 
     captured = _capture(monkeypatch, tmp_path, "architect", facts=store)
 
-    assert "Rust" in captured["system_prompt"]
+    assert "Rust" in captured["full_prompt"]
 
 
 # --- each stage's prompt states its own job and no other ---
@@ -402,7 +410,7 @@ def test_a_greenfield_stage_registers_no_file_tool(monkeypatch, tmp_path: Path, 
     captured = _capture(monkeypatch, _greenfield(tmp_path), stage)
 
     assert _file_tools(captured) == set()
-    assert "holds no files yet" in captured["system_prompt"]
+    assert "holds no files yet" in captured["full_prompt"]
 
 
 @pytest.mark.parametrize("extra", ["README.md", ".gitignore"])
@@ -417,7 +425,7 @@ def test_a_project_with_content_keeps_every_read_tool(
     captured = _capture(monkeypatch, tmp_path, stage)
 
     assert _file_tools(captured) == _READ_TOOLS
-    assert "holds no files yet" not in captured["system_prompt"]
+    assert "holds no files yet" not in captured["full_prompt"]
 
 
 @pytest.mark.parametrize("stage", STAGES)

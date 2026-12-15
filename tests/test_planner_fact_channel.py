@@ -57,12 +57,15 @@ def planner_prompts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
-def consulted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def consulted(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
     """Stub the consult itself -- a real one is a model call."""
-    stages: list[str] = []
+    # OPEN-194: the fact now rides the turn message (call["turn_blocks"]) with
+    # the split on, not only the system head -- capture both so the invariant
+    # holds wherever the split puts the fact.
+    stages: list[dict[str, str]] = []
 
     async def fake_consult_planner(_agent: Any, _ledger: Any, _request: str, **call: Any) -> None:
-        stages.append(call["stage"])
+        stages.append({"stage": call["stage"], "turn_blocks": call.get("turn_blocks", "")})
 
     monkeypatch.setattr("rudra.agent.planner_agent.consult_planner", fake_consult_planner)
     return stages
@@ -90,10 +93,10 @@ async def test_a_stage_consulted_after_a_fact_is_recorded_carries_it(
         before = len(planner_prompts)
         await agent._planner_callback(agent._ledger, "write a todo application", stage="architect")
 
-        assert consulted == ["architect"]
+        assert [c["stage"] for c in consulted] == ["architect"]
         built = planner_prompts[before:]
         assert built, "the architect stage was not built at consult time"
-        assert "app_type = web_flask" in built[-1]
+        assert "app_type = web_flask" in built[-1] + consulted[-1]["turn_blocks"]
     finally:
         await agent.close()
 
@@ -121,6 +124,6 @@ async def test_a_re_entered_breakdown_carries_facts_recorded_since_the_first_one
 
         built = planner_prompts[before:]
         assert built, "the re-entered breakdown stage reused a prompt built earlier"
-        assert "storage = sqlite" in built[-1]
+        assert "storage = sqlite" in built[-1] + consulted[-1]["turn_blocks"]
     finally:
         await agent.close()
