@@ -74,6 +74,7 @@ _AGENT_KEYS = frozenset(
         "summary_max_tokens",
         "stream_out_of_graph",
         "window_from_server",
+        "stable_prompt_head",
     }
 )
 _PERMISSION_KEYS = frozenset({"mode", "allow", "deny", "floor_disable"})

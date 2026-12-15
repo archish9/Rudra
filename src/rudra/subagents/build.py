@@ -445,6 +445,52 @@ def _prompt_for(
     return static
 
 
+def _stable_prompt_head(context: Any) -> bool:
+    """Whether the mutable blocks ride the turn instead of the system head.
+
+    getattr the whole way for the reason _stream_tokens_for does in runner.py:
+    the context is duck-typed `Any` and callers outside a full run build
+    minimal stand-ins with `cfg=None`. Default False -- today's behaviour.
+    """
+    agent_cfg = getattr(getattr(context, "cfg", None), "agent", None)
+    return bool(getattr(agent_cfg, "stable_prompt_head", False))
+
+
+def _system_prompt_for_dispatch(
+    spec: RudraSubagent, context: Any, task: str = "", hints: PromptHints | None = None
+) -> str:
+    """What `build_agent` puts in `system_prompt=` for one dispatch.
+
+    `stable_prompt_head` off (default): the whole assembled prompt, byte-for-byte
+    pre-OPEN-194. On: only the static, cacheable head -- the mutable blocks move
+    onto the turn message (`_turn_message_for`). Billing: when off, `_prompt_for`
+    bills here; when on, this bills nothing and `_turn_message_for` does -- so
+    the tree/recall are priced exactly once either way.
+    """
+    if _stable_prompt_head(context):
+        return _static_prompt_for(spec, context)
+    return _prompt_for(spec, context, task, hints=hints)
+
+
+def _turn_message_for(
+    spec: RudraSubagent, context: Any, task: str = "", hints: PromptHints | None = None
+) -> str:
+    """The user message `runner.py` sends for one dispatch.
+
+    `stable_prompt_head` off (default): the task verbatim. On: the turn blocks
+    (facts, the project listing, recall, the MCP catalog, laya hints) prepended
+    to the task, so the brief the agent must act on still ENDS the message. The
+    blocks ride the turn, not a persistent first human message, because the
+    summarizer can evict old turns -- but build_agent runs once per dispatch, so
+    this is re-rendered every dispatch and the listing stays current (OPEN-39).
+    Billing happens here only when the switch is on; see `_system_prompt_for_dispatch`.
+    """
+    if not _stable_prompt_head(context):
+        return task
+    turn = _turn_blocks_for(spec, context, task, hints)
+    return f"{turn}\n\n{task}" if turn else task
+
+
 def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "") -> list:
     """The middleware stack: gate first, then argument repair, then filesystem.
 
@@ -907,7 +953,7 @@ def build_agent(
     return create_deep_agent(
         model=model,
         tools=tools,
-        system_prompt=_prompt_for(spec, context, task, hints=hints),
+        system_prompt=_system_prompt_for_dispatch(spec, context, task, hints=hints),
         backend=context.backend,
         checkpointer=context.checkpointer or InMemorySaver(),
         middleware=_middleware_for(spec, context, model, task),
@@ -962,7 +1008,9 @@ __all__ = [
     "PromptHints",
     "_prompt_for",
     "_static_prompt_for",
+    "_system_prompt_for_dispatch",
     "_turn_blocks_for",
+    "_turn_message_for",
     "build_agent",
     "resolve_prompt_hints",
     "to_subagent_spec",

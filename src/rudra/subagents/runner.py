@@ -28,7 +28,7 @@ from rudra.context.deadline import span_deadline
 from rudra.context.usage import model_time_of, model_wait_note
 from rudra.middleware.repeat_guard import NO_PROGRESS_READS
 from rudra.permissions.approval import run_with_approvals
-from rudra.subagents.build import build_agent, resolve_prompt_hints
+from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
 from rudra.subagents.registry import REGISTRY
 from rudra.trace.stream import StreamState
 from rudra.trace.stream import is_rudra_dedupe as _is_rudra_dedupe
@@ -869,7 +869,12 @@ async def run_subagent(
         # invocation from this one's start, and this function reports a raised
         # exception rather than raising it.
         with span_deadline(limit) as deadline:
-            await drain({"messages": [{"role": "user", "content": prompt}]})
+            # The first message. With [agent] stable_prompt_head on, the mutable
+            # blocks ride the front of it and the system prompt is the static
+            # head (OPEN-194); off, this is `prompt` verbatim. The nudge below is
+            # a later turn and never carries the blocks.
+            first = _turn_message_for(spec, context, prompt, hints=hints)
+            await drain({"messages": [{"role": "user", "content": first}]})
             # ONE more turn, and only when the last thing said was a plan
             # rather than a report (OPEN-98). After the guards, so a halted
             # invocation is never handed another turn -- that would undo the

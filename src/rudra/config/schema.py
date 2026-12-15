@@ -190,6 +190,15 @@ class AgentConfig:
     # is also what makes it a real A/B -- off, build_model reads the raw key
     # byte-identically. One flag, same shape as output_caps / stream_out_of_graph.
     window_from_server: bool = True
+    # Move the mutable prompt blocks (facts, the project listing, recall, the
+    # MCP catalog, laya's hints) out of the cacheable system-prompt head and
+    # onto the turn's own message, leaving a byte-identical static head the
+    # Vaayu prefix cache can borrow across dispatches (OPEN-194, §7/§11.3). OFF
+    # by default -- unlike the other switches here -- because moving a block
+    # away from the content it governs is a risk to the agents' behaviour that
+    # only a live measurement (plan Task 3) can clear; off is byte-for-byte
+    # today's prompt. The default flips to true only if that run keeps it.
+    stable_prompt_head: bool = False
 
 
 @dataclass(frozen=True)
@@ -407,6 +416,7 @@ DEFAULTS: dict[str, Any] = {
         "summary_max_tokens": 250,
         "stream_out_of_graph": True,
         "window_from_server": True,
+        "stable_prompt_head": False,
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},

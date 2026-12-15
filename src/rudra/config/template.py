@@ -135,6 +135,15 @@ run_archive = true
 # read the raw context_tokens key regardless of what the server advertises.
 # window_from_server = true
 
+# Move the mutable prompt blocks (facts, the project file listing, recalled
+# memories, the MCP catalog) out of each agent's system prompt and onto its
+# turn message, so the static head stays byte-identical across dispatches and a
+# server's prefix cache can reuse it. OFF by default -- unlike the switches
+# above -- because moving a block away from the content it governs is a risk
+# that only a measured run clears; off is byte-for-byte today's prompt. Set to
+# true to try it.
+# stable_prompt_head = false
+
 [permissions]
 # ask | auto | plan
 #

@@ -15,9 +15,16 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from rudra.config import get_config
 from rudra.context.usage import RunUsage
 from rudra.facts import FactStore
-from rudra.subagents.build import _prompt_for, _static_prompt_for, _turn_blocks_for
+from rudra.subagents.build import (
+    _prompt_for,
+    _static_prompt_for,
+    _system_prompt_for_dispatch,
+    _turn_blocks_for,
+    _turn_message_for,
+)
 from rudra.subagents.registry import REGISTRY
 
 
@@ -30,17 +37,26 @@ def _facts(mapping: dict[str, str] | None) -> FactStore | None:
     return store
 
 
-def _ctx(tmp_path, *, facts=None, mcp=False, usage=None):
-    """A duck-typed context like the real run builds, minus what each test omits."""
+def _ctx(tmp_path, *, facts=None, mcp=False, usage=None, stable=None):
+    """A duck-typed context like the real run builds, minus what each test omits.
+
+    `stable` sets `cfg.agent.stable_prompt_head`; left None the context carries
+    no cfg, so the switch reads its default (False)."""
     for rel in ("b/two.py", "a/one.py", "c.txt", "a/z.py"):
         f = tmp_path / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("x = 1\n")
+    cfg = (
+        SimpleNamespace(agent=SimpleNamespace(stable_prompt_head=stable))
+        if stable is not None
+        else None
+    )
     return SimpleNamespace(
         project_path=tmp_path,
         facts=_facts(facts),
         mcp=SimpleNamespace(servers=["mempalace"]) if mcp else None,
         usage=usage,
+        cfg=cfg,
     )
 
 
@@ -77,4 +93,60 @@ def test_usage_is_billed_once_not_twice(tmp_path):
         _ctx(tmp_path, facts={"lang": "python"}, usage=usage),
         "task",
     )
+    assert usage.per_role["coder"].tree_injections == 1
+
+
+# --- Task 2: the switch, and the turn blocks move onto the message ----------
+
+
+def test_stable_prompt_head_defaults_to_false(tmp_path):
+    assert get_config(tmp_path).agent.stable_prompt_head is False
+
+
+def test_the_switch_off_sends_todays_prompt_byte_for_byte(tmp_path):
+    ctx = _ctx(tmp_path, facts={"lang": "python"}, mcp=True, stable=False)
+    spec = REGISTRY["coder"]
+    assert _system_prompt_for_dispatch(spec, ctx, "t") == _prompt_for(spec, ctx, "t")
+    assert _turn_message_for(spec, ctx, "t") == "t"
+
+
+def test_the_switch_on_sends_only_the_static_head_as_system(tmp_path):
+    ctx = _ctx(tmp_path, facts={"lang": "python"}, mcp=True, stable=True)
+    spec = REGISTRY["coder"]
+    assert _system_prompt_for_dispatch(spec, ctx, "t") == _static_prompt_for(spec, ctx)
+
+
+def test_the_switch_on_prepends_the_turn_blocks_to_the_task_message(tmp_path):
+    ctx = _ctx(tmp_path, facts={"lang": "python"}, mcp=True, stable=True)
+    spec = REGISTRY["coder"]
+    msg = _turn_message_for(spec, ctx, "do the task")
+    assert msg.startswith(_turn_blocks_for(spec, ctx, "do the task"))
+    assert msg.endswith("do the task")
+
+
+def test_the_tree_is_still_rebuilt_every_dispatch_not_cached(tmp_path):
+    # The listing's correctness requirement (OPEN-39): moving it onto the turn
+    # must not cache it -- a file written between two dispatches must show up.
+    spec = REGISTRY["coder"]
+    first = _turn_message_for(spec, _ctx(tmp_path, facts={"lang": "python"}, stable=True), "t")
+    (tmp_path / "new.py").write_text("z = 3\n")
+    second = _turn_message_for(spec, _ctx(tmp_path, facts={"lang": "python"}, stable=True), "t")
+    assert "new.py" not in first
+    assert "new.py" in second
+
+
+def test_the_task_text_is_still_last_in_the_message(tmp_path):
+    ctx = _ctx(tmp_path, facts={"lang": "python"}, mcp=True, stable=True)
+    msg = _turn_message_for(REGISTRY["coder"], ctx, "the brief")
+    assert msg.rstrip().endswith("the brief")
+
+
+def test_the_switch_on_still_bills_the_tree_once(tmp_path):
+    # A dispatch calls both seams once (static head + turn message). With the
+    # switch on only _turn_message_for bills, so the tree is priced exactly once.
+    usage = RunUsage()
+    ctx = _ctx(tmp_path, facts={"lang": "python"}, usage=usage, stable=True)
+    spec = REGISTRY["coder"]
+    _system_prompt_for_dispatch(spec, ctx, "t")
+    _turn_message_for(spec, ctx, "t")
     assert usage.per_role["coder"].tree_injections == 1
