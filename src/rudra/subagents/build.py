@@ -288,25 +288,20 @@ def _mcp_tools_for(spec: RudraSubagent, context: Any) -> list:
     return create_mcp_tools(client, allow=allow, deny=mcp_cfg.deny)
 
 
-def _prompt_for(
-    spec: RudraSubagent, context: Any, task: str = "", hints: PromptHints | None = None
-) -> str:
-    """The spec's prompt, plus whatever this project has established.
+def _static_prompt_for(spec: RudraSubagent, context: Any) -> str:
+    """The spec's static system prompt: the role body, project path rendered.
 
-    Rendered here rather than baked into the spec because build_agent runs
-    once per invocation (runner.py:124): a fact recorded during task 1
-    reaches task 2's coder with no plumbing. Shared with to_subagent_spec
-    for the reason _tools_for and _middleware_for are shared -- the
-    delegating path must not quietly differ from the direct one.
-
-    Before this existed, facts reached the planner's prompt alone
-    (planner_agent.py:42), so a project whose facts said Rust had a coder
-    that was never told.
+    This is the head the Vaayu prefix cache borrows across dispatches
+    (OPEN-194). It carries NOTHING that changes between invocations of one
+    role in one run -- every mutable block lives in `_turn_blocks_for` -- so it
+    is byte-identical for the run and borrowable by the next dispatch. The
+    project path is a per-run fact, fixed for the run, so rendering it does not
+    make the head mutable.
     """
     # OPEN-81. The path contract states where the project is, and the root
     # is a per-run fact while a spec is built at import -- so it carries a
     # placeholder and this renders it, for the same reason the facts block
-    # is built here rather than baked in.
+    # is built per invocation rather than baked in.
     #
     # `str.replace` rather than `.format`: formatting the whole prompt
     # would make every future brace in it -- a JSON example, a dict
@@ -317,7 +312,33 @@ def _prompt_for(
     prompt = spec.system_prompt
     if PROJECT_PATH_TOKEN in prompt:
         prompt = prompt.replace(PROJECT_PATH_TOKEN, str(context.project_path))
-    parts = [prompt]
+    return prompt
+
+
+def _turn_blocks_for(
+    spec: RudraSubagent, context: Any, task: str = "", hints: PromptHints | None = None
+) -> str:
+    """Whatever this project has established, joined in today's order.
+
+    The mutable blocks -- facts, the project listing, recalled memories, the
+    MCP catalog, laya's hints -- that change between dispatches and so must NOT
+    sit in the cacheable head (OPEN-194). Returns "" when there is nothing to
+    add, so `_prompt_for` can rejoin the two halves byte-for-byte.
+
+    Rendered here rather than baked into the spec because build_agent runs
+    once per invocation (runner.py:124): a fact recorded during task 1
+    reaches task 2's coder with no plumbing. Shared with to_subagent_spec
+    for the reason _tools_for and _middleware_for are shared -- the
+    delegating path must not quietly differ from the direct one.
+
+    Before this existed, facts reached the planner's prompt alone
+    (planner_agent.py:42), so a project whose facts said Rust had a coder
+    that was never told.
+
+    record_tree / record_recall are billed HERE and only here, so a single
+    assembly prices each block exactly once (the split must not double-bill).
+    """
+    parts: list[str] = []
     block = facts_block(getattr(context, "facts", None))
     if block:
         parts.append(block)
@@ -405,6 +426,23 @@ def _prompt_for(
         if skill_block:
             parts.append(skill_block)
     return "\n\n".join(parts)
+
+
+def _prompt_for(
+    spec: RudraSubagent, context: Any, task: str = "", hints: PromptHints | None = None
+) -> str:
+    """The spec's prompt, plus whatever this project has established.
+
+    The static head and the turn blocks rejoined in today's order -- so this
+    is byte-identical to the pre-OPEN-194 single-function assembly, and every
+    existing caller (and the byte-stability suite) keeps the whole prompt.
+    Billing happens once, inside `_turn_blocks_for`.
+    """
+    static = _static_prompt_for(spec, context)
+    turn = _turn_blocks_for(spec, context, task, hints)
+    if turn:
+        return static + "\n\n" + turn
+    return static
 
 
 def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "") -> list:
@@ -923,6 +961,8 @@ def to_subagent_spec(spec: RudraSubagent, context: Any, *, render_prompt: bool =
 __all__ = [
     "PromptHints",
     "_prompt_for",
+    "_static_prompt_for",
+    "_turn_blocks_for",
     "build_agent",
     "resolve_prompt_hints",
     "to_subagent_spec",
