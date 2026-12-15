@@ -170,6 +170,30 @@ def test_the_scaffolded_config_pins_the_values_a_comparison_needs_fixed(tmp_path
     assert "shell_in_auto      = true" in text
 
 
+def test_the_scaffolded_config_defaults_stable_prompt_head_to_false(tmp_path, monkeypatch):
+    monkeypatch.delenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", raising=False)
+    scaffold(tmp_path)
+    text = (tmp_path / ".rudra" / "config.toml").read_text()
+    assert "stable_prompt_head = false" in text
+
+
+def test_the_scaffolded_config_takes_stable_prompt_head_from_the_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "true")
+    scaffold(tmp_path)
+    text = (tmp_path / ".rudra" / "config.toml").read_text()
+    assert "stable_prompt_head = true" in text
+
+
+def test_the_scaffolded_stable_prompt_head_loads_and_takes_effect(tmp_path, monkeypatch):
+    # The A/B is only meaningful if the rendered TOML is valid and the flag
+    # actually reaches the loaded config -- not merely present as text.
+    from rudra.config.loader import build_config
+
+    monkeypatch.setenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "true")
+    scaffold(tmp_path)
+    assert build_config(tmp_path).agent.stable_prompt_head is True
+
+
 def test_a_run_that_produced_no_archive_is_reported_not_crashed(tmp_path):
     # no $XDG_STATE_HOME/rudra/runs/... -> a summary with archived: false
     out = build_report(tmp_path, None)

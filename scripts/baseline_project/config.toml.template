@@ -26,6 +26,11 @@ context_tokens = {context_tokens}
 # because the planner's cold first-prefill exceeds the 300 s default on Vaayu.
 timeout        = {timeout}
 
+[agent]
+# OPEN-194 A/B knob (RUDRA_BASELINE_STABLE_PROMPT_HEAD). Off is byte-for-byte
+# the pre-OPEN-194 prompt; on moves the mutable blocks onto the turn message.
+stable_prompt_head = {stable_prompt_head}
+
 [tools]
 shell              = true
 # --auto --allow-shell is the pinned invocation; shell_in_auto lets the gate

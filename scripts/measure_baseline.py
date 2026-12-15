@@ -204,6 +204,12 @@ def scaffold(project_dir: Path) -> Path:
         "api_key_env": os.environ.get("RUDRA_BASELINE_API_KEY_ENV", "RUDRA_BASELINE_API_KEY"),
         "context_tokens": int(os.environ.get("RUDRA_BASELINE_CONTEXT_TOKENS", "16384")),
         "timeout": int(os.environ.get("RUDRA_BASELINE_TIMEOUT", "900")),
+        # OPEN-194's A/B knob: render [agent] stable_prompt_head per arm. A TOML
+        # bool is lowercase, so normalise whatever the env says to true/false.
+        "stable_prompt_head": "true"
+        if os.environ.get("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "").strip().lower()
+        in ("1", "true", "yes", "on")
+        else "false",
     }
     template = (_SEED / "config.toml.template").read_text(encoding="utf-8")
     rendered = template.format(**values)
