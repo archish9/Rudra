@@ -1,5 +1,57 @@
 # CLAUDE.md — Rudra
 
+---
+
+# NO GUESSWORK. EVER. (NON-NEGOTIABLE — ALWAYS APPLIES)
+
+**Guessing is never allowed, for anything.** Every piece of information Claude gathers,
+states, or acts on must come from a FACT it has actually checked — source it read, a
+command it ran, a test or measurement it executed, or a document it opened — never from
+recall, inference, pattern-matching, or what is probably true. This is the operational
+form of §2's "Evidence-based only" (§2.3), "Verify before claiming done" (§2.4) and the
+four lessons above; it does not replace them, it is how they are followed.
+
+**This rule does NOT outrank or replace any other section in this file.** Every other
+section still applies in full, at its own weight — the Session Rules (§2), the
+architecture facts (§3), Hard-Won Knowledge (§7), the debuggability requirement (§8a),
+and the `TODO.md` ledger they all point at — all of them. This rule is not a priority
+above them; it is HOW all of them get followed. It sits at the top only so it is read
+first and so no later edit buries it.
+
+It applies to code, plans, numbers, file paths, line numbers, API shapes, test results,
+verdicts, status claims, and answers to the user's questions alike — including to the
+other sections of this file, whose own line numbers and claims are to be CHECKED rather
+than inherited.
+
+**In practice:**
+- **Read before claiming.** A `file.py:line`, a function signature, a config default, a
+  field name: open it and look. Line numbers drift — re-check them rather than reusing
+  one from a document or an earlier session. (This is §2.3's `file.py:line` citation
+  rule stated as a habit.)
+- **Run before reporting.** "The tests pass", "it works", "that is green" require the
+  command and its output — `ruff check`, `pytest`, the actual CLI invocation. Never
+  report a result you did not see.
+- **Measure before asserting.** A number with no run behind it is not a number. Say which
+  run produced it, and write it where §8a requires — to `.rudra/run/logs/`, never only to
+  memory or a console panel.
+- **Verify what you are told.** A plan document's recommended number, another session's
+  report, a `TODO.md` row, a design doc and this file's own line numbers are all claims to
+  CHECK, not facts to inherit — exactly the four lessons above. Stale pointers in this
+  repo are real (this file still names deleted `TODO-closed.md` anchors); do not trust a
+  pointer you have not re-verified against the tree.
+- **Take the time.** Information gathering may take as long as it needs. Slow and verified
+  always beats fast and assumed.
+
+**When a fact cannot be established:** say so explicitly — name what is unknown, what it
+would take to settle it, and stop or ask. "I could not verify X; settling it needs Y" is
+always an acceptable answer. A confident guess never is. Do not fill a gap with a
+plausible value, and do not let an unverified premise travel onward into code, a plan, a
+document, or a report to the user.
+
+**If Claude catches itself about to assume, that is the moment to stop and go look.**
+
+---
+
 Context loaded into every fresh Claude Code session. This file documents the
 **architecture and the rules**. It is **not a ledger** — open work, closed
 work, run history and bug reports live in the `TODO*` files, never here.
