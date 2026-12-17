@@ -1,0 +1,260 @@
+{
+  "label": "pilot-v2-A-m13",
+  "arm": "A",
+  "rc": 0,
+  "harness_wall_s": 4250.5,
+  "run_wall_s": 4249.339,
+  "compactions_total_TOOL_DRIVEN_ONLY": 0,
+  "sawtooth_fired": true,
+  "sawtooth": {
+    "coder": {
+      "peak": 26542,
+      "min_after_peak": 5460,
+      "drop": 21082,
+      "fired": true,
+      "note": ""
+    },
+    "tester": {
+      "peak": 27711,
+      "min_after_peak": null,
+      "drop": 0,
+      "fired": false,
+      "note": ""
+    },
+    "planner": {
+      "peak": 3789,
+      "drop": 0,
+      "fired": false
+    },
+    "reviewer": {
+      "peak": 3847,
+      "min_after_peak": null,
+      "drop": 0,
+      "fired": false,
+      "note": ""
+    }
+  },
+  "input_sequences": {
+    "coder": [
+      5154,
+      25538,
+      5865,
+      5637,
+      26542,
+      5460
+    ],
+    "tester": [
+      6407,
+      27587,
+      27711
+    ],
+    "planner": [
+      3789
+    ],
+    "reviewer": [
+      1937,
+      1990,
+      3847
+    ]
+  },
+  "calls_detail": {
+    "coder": [
+      {
+        "input_tokens": 5154,
+        "output_tokens": 343,
+        "seconds": 245.18,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 25538,
+        "output_tokens": 681,
+        "seconds": 551.41,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 5865,
+        "output_tokens": 47,
+        "seconds": 79.72,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 5637,
+        "output_tokens": 372,
+        "seconds": 226.65,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 26542,
+        "output_tokens": 269,
+        "seconds": 325.37,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 5460,
+        "output_tokens": 97,
+        "seconds": 102.37,
+        "truncated": false,
+        "ok": true
+      }
+    ],
+    "tester": [
+      {
+        "input_tokens": 6407,
+        "output_tokens": 363,
+        "seconds": 257.52,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 27587,
+        "output_tokens": 63,
+        "seconds": 224.18,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 27711,
+        "output_tokens": 898,
+        "seconds": 681.03,
+        "truncated": false,
+        "ok": true
+      }
+    ],
+    "planner": [
+      {
+        "input_tokens": 3789,
+        "output_tokens": 42,
+        "seconds": 63.2,
+        "truncated": false,
+        "ok": true
+      }
+    ],
+    "reviewer": [
+      {
+        "input_tokens": 1937,
+        "output_tokens": 23,
+        "seconds": 41.0,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 1990,
+        "output_tokens": 82,
+        "seconds": 52.47,
+        "truncated": false,
+        "ok": true
+      },
+      {
+        "input_tokens": 3847,
+        "output_tokens": 60,
+        "seconds": 59.82,
+        "truncated": false,
+        "ok": true
+      }
+    ]
+  },
+  "agents_md_summariser_calls": 1,
+  "agents_md_summariser_seconds": 145.18,
+  "compaction_summary_calls": {
+    "coder": [
+      {
+        "input_tokens": 962,
+        "output_tokens": 250,
+        "seconds": 148.33,
+        "truncated": true,
+        "ok": true
+      },
+      {
+        "input_tokens": 21942,
+        "output_tokens": 250,
+        "seconds": 285.15,
+        "truncated": true,
+        "ok": true
+      },
+      {
+        "input_tokens": 1449,
+        "output_tokens": 250,
+        "seconds": 153.52,
+        "truncated": true,
+        "ok": true
+      },
+      {
+        "input_tokens": 22973,
+        "output_tokens": 250,
+        "seconds": 291.3,
+        "truncated": true,
+        "ok": true
+      }
+    ],
+    "tester": [
+      {
+        "input_tokens": 983,
+        "output_tokens": 250,
+        "seconds": 150.66,
+        "truncated": true,
+        "ok": true
+      },
+      {
+        "input_tokens": 971,
+        "output_tokens": 250,
+        "seconds": 157.23,
+        "truncated": true,
+        "ok": true
+      }
+    ]
+  },
+  "compaction_summary_seconds": {
+    "coder": 878.3,
+    "tester": 307.89
+  },
+  "roles": {
+    "coder": {
+      "calls": 6,
+      "seconds": 1530.708,
+      "input_tokens": 74196,
+      "output_tokens": 1809,
+      "retries": 0,
+      "exhaustions": 0
+    },
+    "tester": {
+      "calls": 3,
+      "seconds": 1162.729,
+      "input_tokens": 61705,
+      "output_tokens": 1324,
+      "retries": 0,
+      "exhaustions": 0
+    },
+    "planner": {
+      "calls": 1,
+      "seconds": 63.202,
+      "input_tokens": 3789,
+      "output_tokens": 42,
+      "retries": 0,
+      "exhaustions": 0
+    },
+    "reviewer": {
+      "calls": 3,
+      "seconds": 153.289,
+      "input_tokens": 7774,
+      "output_tokens": 165,
+      "retries": 0,
+      "exhaustions": 0
+    }
+  },
+  "tasks": [
+    [
+      "t1",
+      "done",
+      [
+        "docs/REGISTRY.md",
+        "test_REGISTRY.py"
+      ]
+    ]
+  ],
+  "stderr_tail": ""
+}
