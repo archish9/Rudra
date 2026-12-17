@@ -88,7 +88,17 @@ records the `max_seq_len` / `ceiling_source` that run saw.
 
 ## How to read the summary
 
-The reading order is `CLAUDE.md` §8a's own — follow it in this order:
+**Read `flags` before any of it (OPEN-205).** `flags.stable_prompt_head` and
+`flags.window_from_server` are the arms the RUN recorded in its own `meta.json`;
+`stable_prompt_head_requested` beside them is what the harness asked for. The
+first decides whether the mutable blocks sat in the cacheable system head or on
+the turn message, so **no cache ratio and no digest count below means anything
+without it**; the second decides the window every "of the window" number is
+measured against. `null` means an archive older than OPEN-205 — which is *not*
+the same claim as `false`. **The two disagreeing means the flag never reached
+the product**, which is the class of defect OPEN-207 was.
+
+Then the reading order is `CLAUDE.md` §8a's own — follow it in this order:
 
 1. **`run.suspended_seconds` first.** It is the only true wall clock in the
    project; every other number is blind to suspension (laptop asleep, process
@@ -112,6 +122,17 @@ The reading order is `CLAUDE.md` §8a's own — follow it in this order:
 7. **`files_touched_empty_on_done`** — *the single highest-signal line.* Any
    value > 0 means a coder invocation was dispatched, paid for, and wrote
    nothing. Read the plan, not the loop.
+
+## Which arm ran
+
+    RUDRA_BASELINE_STABLE_PROMPT_HEAD=false python scripts/measure_baseline.py ...
+
+**Unset is the PRODUCT default** (`stable_prompt_head = true`), read off the
+`AgentConfig` field itself rather than copied as a literal — a copied literal is
+exactly what drifted: until OPEN-205 an unset variable rendered `false`, so a
+baseline that forgot the variable silently measured the non-default product.
+An unrecognised spelling **raises before the first model call** rather than
+becoming an arm.
 
 ## What voids a baseline
 

@@ -171,11 +171,17 @@ def test_the_scaffolded_config_pins_the_values_a_comparison_needs_fixed(tmp_path
     assert "shell_in_auto      = true" in text
 
 
-def test_the_scaffolded_config_defaults_stable_prompt_head_to_false(tmp_path, monkeypatch):
+def test_the_scaffolded_config_defaults_the_arm_to_the_product_default(tmp_path, monkeypatch):
+    """OPEN-205: an unset env var used to render `false` while Rudra ships the
+    flag ON (`config/schema.py:203`), so a baseline run that forgot the variable
+    silently measured the NON-DEFAULT product and nothing in its output said
+    which arm had run."""
+    from rudra.config.loader import build_config
+
     monkeypatch.delenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", raising=False)
     scaffold(tmp_path)
-    text = (tmp_path / ".rudra" / "config.toml").read_text()
-    assert "stable_prompt_head = false" in text
+    assert "stable_prompt_head = true" in (tmp_path / ".rudra" / "config.toml").read_text()
+    assert build_config(tmp_path).agent.stable_prompt_head is True
 
 
 def test_the_scaffolded_config_takes_stable_prompt_head_from_the_env(tmp_path, monkeypatch):
@@ -183,6 +189,27 @@ def test_the_scaffolded_config_takes_stable_prompt_head_from_the_env(tmp_path, m
     scaffold(tmp_path)
     text = (tmp_path / ".rudra" / "config.toml").read_text()
     assert "stable_prompt_head = true" in text
+
+
+def test_the_off_arm_is_asked_for_explicitly(tmp_path, monkeypatch):
+    """The off arm is still reachable -- it is byte-for-byte the pre-OPEN-194
+    prompt -- it just has to be asked for now."""
+    from rudra.config.loader import build_config
+
+    monkeypatch.setenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "false")
+    scaffold(tmp_path)
+    assert "stable_prompt_head = false" in (tmp_path / ".rudra" / "config.toml").read_text()
+    assert build_config(tmp_path).agent.stable_prompt_head is False
+
+
+def test_an_unrecognised_arm_spelling_is_refused_before_the_run_not_guessed(tmp_path, monkeypatch):
+    """A typo'd arm must not silently become an arm. This runs BEFORE the model
+    calls, so refusing costs nothing and guessing costs the whole measurement."""
+    import pytest
+
+    monkeypatch.setenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "ture")
+    with pytest.raises(ValueError, match="RUDRA_BASELINE_STABLE_PROMPT_HEAD"):
+        scaffold(tmp_path)
 
 
 def test_the_scaffolded_stable_prompt_head_loads_and_takes_effect(tmp_path, monkeypatch):
@@ -424,3 +451,49 @@ def test_the_evidence_directory_is_somewhere_git_status_would_show(tmp_path):
     )
 
     assert proc.returncode == 1, f"{probe} is gitignored -- the whole leak, again"
+
+
+# --- OPEN-205: the arm a measurement ran under is IN the measurement --------
+
+
+def test_the_summary_carries_the_prompt_shape_the_run_recorded():
+    """OPEN-205: the A/B's independent variable lived only in a filename, in a
+    gitignored directory. It is read from the run's OWN `meta.json` rather than
+    from the harness's intent, so the summary says what actually ran."""
+    meta = {"env": {"stable_prompt_head": False, "window_from_server": True}}
+    out = summarise(_usage({}), {}, meta, [])
+
+    assert out["flags"] == {"stable_prompt_head": False, "window_from_server": True}
+
+
+def test_a_pre_open_205_archive_reports_the_flags_as_unknown_not_as_off():
+    """An archive taken before this item records neither flag. `None` is the
+    honest answer: a recorded False and an absent key are different claims
+    (§8a's cache_reads rule, one block over)."""
+    out = summarise(_usage({}), {}, {"env": {}}, [])
+
+    assert out["flags"] == {"stable_prompt_head": None, "window_from_server": None}
+
+
+def test_the_summary_records_the_arm_the_harness_asked_for_too(tmp_path, monkeypatch):
+    """Two sources on purpose: what the harness RENDERED and what the run
+    RECORDED. A disagreement means the flag never reached the product -- which
+    is exactly the class of defect OPEN-207 was."""
+    from scripts.measure_baseline import stable_prompt_head_arm
+
+    monkeypatch.delenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", raising=False)
+    assert stable_prompt_head_arm() is True
+    monkeypatch.setenv("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "0")
+    assert stable_prompt_head_arm() is False
+
+
+def test_the_harness_default_arm_IS_the_product_default_not_a_copy_of_it():
+    """The defect was a harness number that disagreed with the product's. A
+    copied literal can drift again; this reads the dataclass field itself."""
+    import dataclasses
+
+    from rudra.config import AgentConfig
+    from scripts.measure_baseline import stable_prompt_head_arm
+
+    shipped = {f.name: f.default for f in dataclasses.fields(AgentConfig)}["stable_prompt_head"]
+    assert stable_prompt_head_arm() is shipped

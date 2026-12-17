@@ -199,6 +199,48 @@ def test_env_facts_records_the_summary_cap_in_force() -> None:
     assert env_facts(cfg)["summary_max_tokens"] == 300
 
 
+def test_env_facts_records_the_prompt_shape_in_force() -> None:
+    """OPEN-205 / §8a: `stable_prompt_head` (default True) decides whether the
+    mutable blocks sit in the cacheable head or on the turn message, so every
+    cache ratio and every `system_digest` count in a log folder is only readable
+    against the arm that was in force -- the same argument `summary_max_tokens`
+    and `max_invocation_seconds` are recorded for. OPEN-194's own A/B kept its
+    independent variable in a FILENAME, in a gitignored directory.
+
+    `window_from_server` (OPEN-193, same default-on) decides the window every
+    "of the window" number is measured against, and is here on the same
+    argument."""
+    from rudra.config import AgentConfig
+    from rudra.state.archive import env_facts
+
+    cfg = type(
+        "C",
+        (),
+        {
+            "agent": AgentConfig(verbose=False, stable_prompt_head=False, window_from_server=False),
+            "permissions": None,
+            "tools": None,
+        },
+    )()
+    env = env_facts(cfg)
+
+    assert env["stable_prompt_head"] is False
+    assert env["window_from_server"] is False
+
+
+def test_env_facts_records_the_prompt_shape_defaults_as_shipped() -> None:
+    """Both flags ship ON; a recorded False and an absent key are different
+    claims, so the default arm must read as True rather than as nothing."""
+    from rudra.config import AgentConfig
+    from rudra.state.archive import env_facts
+
+    cfg = type("C", (), {"agent": AgentConfig(verbose=False), "permissions": None, "tools": None})()
+    env = env_facts(cfg)
+
+    assert env["stable_prompt_head"] is True
+    assert env["window_from_server"] is True
+
+
 def test_the_archive_carries_the_batching_block(home: Path, tmp_path: Path) -> None:
     """OPEN-198: the advertised ceiling (OPEN-188) must outlive the project.
 

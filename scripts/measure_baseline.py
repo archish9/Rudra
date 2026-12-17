@@ -48,6 +48,43 @@ _EVIDENCE = _HERE / "evidence"
 _MODEL_SAFE_FIELDS = ("provider", "model", "base_url")
 
 
+_ARM_ENV = "RUDRA_BASELINE_STABLE_PROMPT_HEAD"
+_ARM_TRUE = ("1", "true", "yes", "on")
+_ARM_FALSE = ("0", "false", "no", "off")
+
+
+def stable_prompt_head_arm() -> bool:
+    """Which OPEN-194 arm this baseline runs. Defaults to the PRODUCT default.
+
+    OPEN-205: an unset `RUDRA_BASELINE_STABLE_PROMPT_HEAD` used to render
+    `false` while Rudra ships the flag ON (`config/schema.py`), so a baseline
+    that forgot the variable silently measured the non-default product and
+    nothing in its output said which arm had run. The default is READ off the
+    dataclass field rather than copied as a literal, because a copied literal is
+    what drifted.
+
+    An unrecognised spelling RAISES rather than becoming an arm: this runs
+    before the first model call, so refusing costs nothing and guessing costs
+    the whole measurement.
+    """
+    import dataclasses
+
+    from rudra.config import AgentConfig
+
+    raw = os.environ.get(_ARM_ENV, "").strip().lower()
+    if not raw:
+        shipped = {f.name: f.default for f in dataclasses.fields(AgentConfig)}
+        return bool(shipped["stable_prompt_head"])
+    if raw in _ARM_TRUE:
+        return True
+    if raw in _ARM_FALSE:
+        return False
+    raise ValueError(
+        f"{_ARM_ENV}={raw!r} is not an arm: say one of "
+        f"{', '.join(_ARM_TRUE + _ARM_FALSE)}, or unset it for the product default"
+    )
+
+
 def _int(value: object, default: int = 0) -> int:
     try:
         return int(value)  # type: ignore[arg-type]
@@ -121,6 +158,22 @@ def _batching(meta: dict) -> dict:
     return out
 
 
+def _flags(meta: dict) -> dict:
+    """The prompt-shape and window arms the RUN recorded (OPEN-205).
+
+    Read off `meta.json`'s `env` block -- what actually ran -- not off the
+    harness's own intent. Absent is `None` and not `False`: an archive taken
+    before OPEN-205 records neither flag, and "off" and "unknown" are different
+    claims (the `cache_reads` rule, one block over).
+    """
+    env = meta.get("env")
+    env = env if isinstance(env, dict) else {}
+    return {
+        "stable_prompt_head": env.get("stable_prompt_head"),
+        "window_from_server": env.get("window_from_server"),
+    }
+
+
 def _status(task: dict) -> str:
     """The task's status, lowered. TaskStatus is a StrEnum serialised lowercase
     (loop/ledger.py:34-37 -- "done"/"blocked"), but the brief's fixtures wrote
@@ -186,6 +239,9 @@ def summarise(usage: dict, ledger: dict, meta: dict, prompts: list[dict]) -> dic
         },
         "roles": roles,
         "batching": _batching(meta),
+        # The arm this run was measured under, without which no cache ratio and
+        # no digest count in the row above means anything (OPEN-205).
+        "flags": _flags(meta),
         "models": _models(meta),
         "ledger": _ledger_summary(ledger),
         "files_touched_empty_on_done": _files_touched_empty_on_done(ledger),
@@ -214,11 +270,8 @@ def scaffold(project_dir: Path) -> Path:
         "context_tokens": int(os.environ.get("RUDRA_BASELINE_CONTEXT_TOKENS", "16384")),
         "timeout": int(os.environ.get("RUDRA_BASELINE_TIMEOUT", "900")),
         # OPEN-194's A/B knob: render [agent] stable_prompt_head per arm. A TOML
-        # bool is lowercase, so normalise whatever the env says to true/false.
-        "stable_prompt_head": "true"
-        if os.environ.get("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "").strip().lower()
-        in ("1", "true", "yes", "on")
-        else "false",
+        # bool is lowercase, so the arm is spelled true/false here.
+        "stable_prompt_head": "true" if stable_prompt_head_arm() else "false",
     }
     template = (_SEED / "config.toml.template").read_text(encoding="utf-8")
     rendered = template.format(**values)
@@ -525,6 +578,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     root.mkdir(parents=True, exist_ok=True)
 
+    # Read ONCE, before the first run: an arm that changed mid-measurement is
+    # not a measurement, and an unrecognised spelling must stop here rather than
+    # after the first model call.
+    requested_arm = stable_prompt_head_arm()
+
     reports: list[dict] = []
     for index in range(args.repeat):
         project_dir = root / f"{args.label}-run{index}"
@@ -545,6 +603,10 @@ def main(argv: list[str] | None = None) -> int:
             extra={
                 "label": args.label,
                 "repeat_index": index,
+                # What the HARNESS asked for, beside `flags`, which is what the
+                # RUN recorded. Two sources on purpose: a disagreement means the
+                # flag never reached the product (OPEN-207's class of defect).
+                "stable_prompt_head_requested": requested_arm,
                 "return_code": return_code,
                 "project_dir": str(project_dir),
                 "console_log": str(console_log),
@@ -557,6 +619,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = {
         "label": args.label,
         "timestamp": timestamp,
+        "stable_prompt_head_requested": requested_arm,
         "repeat": args.repeat,
         "request": request,
         "runs": reports,
