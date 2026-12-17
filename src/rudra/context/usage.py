@@ -210,6 +210,19 @@ class RoleUsage:
     # the unrouted echo came back 17 times and killed 3 of 4 coder
     # invocations, 487.5 s of the coder's 1565.8 s.
     tool_routes_answered: int = 0
+    # Automatic compactions refused for shedding nothing worth a model call
+    # (OPEN-203, TailAwareSummarizationMiddleware). Every role that compacts.
+    #
+    # Counted for plans_refused's reason, and it is the only number that can
+    # show this guard at all: a refusal makes no model call, so it leaves no
+    # mark on `calls`, `seconds`, `input_tokens` or `compactions` -- the run
+    # simply looks smaller and faster. Read it beside the `summary-cutoff`
+    # NOTICE, which carries the tokens the refused cutoff would have shed and
+    # the tail it would have left. In run `77e3d0440c40` four unrefused
+    # compactions cost ~610 s of a 4,249 s run, shed ~4 % of the conversation
+    # each, and one of them replaced the tester's verbatim task request with a
+    # 250-token summary of it.
+    summaries_refused: int = 0
     # Writes refused for being a file whose only content announces that the
     # work is finished -- `COMPLETION`, `DONE`, `task_complete.txt` at the
     # project root (OPEN-104, FixWriteParamsMiddleware). Writer roles only.
@@ -614,6 +627,18 @@ class RunUsage:
         """
         self._slot(role).tool_routes_answered += 1
 
+    def record_summary_refused(self, role: str) -> None:
+        """One automatic compaction refused for shedding nothing (OPEN-203).
+
+        The mirror of `record_compaction`, and the pair is the point: that one
+        counts a compaction the MODEL asked for, this one counts a compaction
+        Rudra declined to pay for. Neither is visible in `calls` or `seconds`
+        -- a refusal makes no call at all -- so a run where the guard fired
+        and one where compaction was simply never triggered read the same
+        without this number.
+        """
+        self._slot(role).summaries_refused += 1
+
     def record_greenfield_read_answered(self, role: str) -> None:
         """One file read on a toolless greenfield stage, answered with the route.
 
@@ -745,6 +770,7 @@ class RunUsage:
                 "planner_halts": tally.planner_halts,
                 "planner_writes_refused": tally.planner_writes_refused,
                 "tool_routes_answered": tally.tool_routes_answered,
+                "summaries_refused": tally.summaries_refused,
                 "completion_files_refused": tally.completion_files_refused,
                 "scratch_writes_refused": tally.scratch_writes_refused,
                 "installs_refused": tally.installs_refused,

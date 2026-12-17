@@ -791,6 +791,11 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
             # OPEN-201: the summary call is logged under the agent whose
             # context it compacts, so a coder compaction reads `role: coder`.
             role=spec.role,
+            # OPEN-203: and a compaction DECLINED is recorded under the same
+            # role. A refusal makes no model call, so without these two it
+            # leaves no mark anywhere.
+            usage=getattr(context, "usage", None),
+            trace=getattr(context, "trace", None),
         )
     )
 

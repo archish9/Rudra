@@ -81,6 +81,16 @@ You don't configure or trigger any of this.
 
 **It summarises when the conversation gets long.** At 85% of the window, older messages are condensed and the full text is kept in `.rudra/run/artifacts/` where the agent can go back and read it.
 
+**And it skips a summary that would not help.** Summarising can only shed whole
+turns, and it will not split a tool call from its result — so when one turn
+fired a dozen tool calls at once and their results are most of the
+conversation, the only cut available sheds almost nothing and leaves the
+conversation just as long. Rudra declines those: no summary is generated, the
+turn goes to the model as it stands, and `usage.json` records it under
+`roles.<role>.summaries_refused` with a `summary-cutoff` note in the debug log
+saying what it would have shed. Summaries that genuinely shrink the
+conversation still run as normal.
+
 **It sets aside oversized tool results.** Past the 10% threshold, the agent gets a head-and-tail preview and a file path rather than the whole thing.
 
 **The coder and tester can tidy up mid-task.** Both can call `compact_conversation` when they judge their own context is getting long — useful in a fix loop that has been round several times. It shows in your run summary as a *compaction*. The planner and reviewer don't get it: they're too short-lived to need it.
@@ -275,7 +285,7 @@ keeping. `.rudra/.gitignore` already excludes the palace and keeps the export.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Agent "forgets" its task mid-run | `context_tokens` unset, so summarisation never fires | Set it for the role |
+| Agent "forgets" its task mid-run | Either direction, and `usage.json` tells you which: `context_tokens` unset, so summarisation never fires and the window overflows — or summarisation firing on a conversation it cannot usefully shrink | Set `context_tokens` for the role. If it is already set and `roles.<role>.summaries_refused` is above 0, Rudra is already declining those compactions |
 | Ollama truncates silently | Ollama's own default is 4096 tokens | Set `context_tokens`; Rudra passes it through |
 | `doctor` warns about context window | No role declares one | Add `context_tokens` to `[model.default]` — role inheritance carries it to the rest |
 | Token counts say `not reported` | Your endpoint doesn't return usage data | Nothing to fix; it's the provider |

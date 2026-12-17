@@ -659,6 +659,10 @@ def build_planner_middleware(
                 # every planner stage's calls are one role in usage.json and in
                 # the debug log, compactions included.
                 role="planner",
+                # OPEN-203: a compaction declined is recorded under that same
+                # role, and makes no model call to be seen any other way.
+                usage=usage,
+                trace=trace,
             )
         )
     if usage is not None:
