@@ -1,0 +1,19 @@
+[seed] 13 modules, ~4993 chars each (~1248 tok), full-read ~16227 tok of retained reads. Band: 13926 < X < 20736
+[pilot-v2-A-m13] arm=A rc=1 run_wall=5021.572 harness_wall=5022.8s sawtooth_fired=True compactions(tool-driven only)=0
+    coder      peak=27295 drop=21997 fired=True
+    tester     peak=27452 drop=20089 fired=True
+    planner    peak=7660 drop=0 fired=False
+    reviewer   peak=2523 drop=0 fired=False
+    coder      inputs=[5154, 25531, 5712, 5926, 27295, 5925, 6172, 5924, 7607, 7731, 7874, 8020, 5298, 6310, 6434, 6575, 6701, 7611]
+    tester     inputs=[6407, 27452, 7363]
+    planner    inputs=[4627, 5697, 5910, 6890, 7660]
+    reviewer   inputs=[1937, 2523]
+    [OPEN-203] summaries_refused by role: {'coder': 2, 'tester': 1, 'planner': 0, 'reviewer': 0}
+    tasks=[('t1', 'blocked', ['docs/REGISTRY.md', 'tests/test_registry.py']), ('t2', 'done', [])]
+    stderr_tail='\nFetching 5 files:   0%|          | 0/5 [00:00<?, ?it/s]\nFetching 5 files: 100%|██████████| 5/5 [00:00<00:00, 2447.66it/s]\n/Users/archish/Documents/ai-ml/Rudra/.venv/lib/python3.13/site-packages/laya_mlx/agent.py:243: RuntimeWarning: laya: this checkpoint ships temperatures outside [0.5, 5] which would distort confidence; clamping choice:11+=0.10058280825614929 -> 0.5. Treat confidence from the affected buckets as uncalibrated.\n  ) = read_temperatures(self.cfg)\n'
+
+[single-arm verdict] arm A sawtooth_fired=True (compacts)
+[OPEN-201] compaction summary seconds by role: {'coder': 584.62, 'tester': 292.44}
+           role=coder seconds=283.77 in=21931 out=250 truncated=True ok=True
+           role=coder seconds=300.85 in=23738 out=250 truncated=True ok=True
+           role=tester seconds=292.44 in=22644 out=250 truncated=True ok=True

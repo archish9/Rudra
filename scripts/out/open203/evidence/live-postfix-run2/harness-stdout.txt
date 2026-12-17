@@ -1,0 +1,16 @@
+[seed] 13 modules, ~4993 chars each (~1248 tok), full-read ~16227 tok of retained reads. Band: 13926 < X < 20736
+[pilot-v2-A-m13] arm=A rc=0 run_wall=3387.624 harness_wall=3388.8s sawtooth_fired=True compactions(tool-driven only)=0
+    coder      peak=25538 drop=19781 fired=True
+    tester     peak=27494 drop=0 fired=False
+    planner    peak=3764 drop=0 fired=False
+    reviewer   peak=2685 drop=0 fired=False
+    coder      inputs=[5154, 25538, 5757]
+    tester     inputs=[6407, 0, 27494]
+    planner    inputs=[3764]
+    reviewer   inputs=[1931, 2685]
+    [OPEN-203] summaries_refused by role: {'coder': 1, 'tester': 1, 'planner': 0, 'reviewer': 0}
+    tasks=[('t1', 'done', ['docs/REGISTRY.md'])]
+
+[single-arm verdict] arm A sawtooth_fired=True (compacts)
+[OPEN-201] compaction summary seconds by role: {'coder': 283.27}
+           role=coder seconds=283.27 in=21938 out=250 truncated=True ok=True
