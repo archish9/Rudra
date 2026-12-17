@@ -341,7 +341,14 @@ def one_run(seed_dir: Path, arm: str, label: str) -> dict:
             r: {"calls": roles[r].get("calls"), "seconds": roles[r].get("seconds"),
                 "input_tokens": roles[r].get("input_tokens"),
                 "output_tokens": roles[r].get("output_tokens"),
-                "retries": roles[r].get("retries"), "exhaustions": roles[r].get("exhaustions")}
+                "retries": roles[r].get("retries"), "exhaustions": roles[r].get("exhaustions"),
+                # OPEN-203: compactions Rudra declined because their safe cutoff
+                # would have shed nothing. A refusal makes NO model call, so it
+                # leaves no mark on calls/seconds/input_tokens above -- without
+                # this key a run where the guard fired and a run that simply
+                # never triggered read identically. None on a pre-OPEN-203
+                # Rudra, which is "unguarded", NOT "nothing to refuse".
+                "summaries_refused": roles[r].get("summaries_refused")}
             for r in roles
         },
         "tasks": tasks,
@@ -360,6 +367,10 @@ def _print(s: dict) -> None:
         print(f"    {role:10} peak={st.get('peak')} drop={st.get('drop')} fired={st.get('fired')}")
     for role, seq in s["input_sequences"].items():
         print(f"    {role:10} inputs={seq}")
+    # OPEN-203's verdict line: the small ~150 s summaries must be GONE and the
+    # refusals that replaced them must be visible, per role.
+    refused = {r: st.get("summaries_refused") for r, st in s["roles"].items()}
+    print(f"    [OPEN-203] summaries_refused by role: {refused}")
     print(f"    tasks={s['tasks']}")
     if s["stderr_tail"]:
         print(f"    stderr_tail={s['stderr_tail']!r}")
