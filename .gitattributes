@@ -23,7 +23,6 @@ src/rudra/skills/bundles/** text eol=lf
 # Shell scripts must keep LF even on Windows: a CRLF shebang line makes the
 # interpreter path unfindable (`/bin/sh\r: no such file or directory`).
 *.sh text eol=lf
-.githooks/* text eol=lf
 
 # Windows batch files are the converse -- cmd.exe wants CRLF.
 *.bat text eol=crlf
