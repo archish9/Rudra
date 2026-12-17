@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -52,6 +53,9 @@ class FakeCfg:
     compat: FakeCompat
     tools: FakeTools
     models: dict
+    # Absent by default, so `_stable_prompt_head`'s getattr fallback keeps every
+    # existing test on the switch-OFF arm; OPEN-206's pin sets it explicitly.
+    agent: Any = None
 
     def model_for(self, role: str):
         """Mirrors Config.model_for (config/loader.py:293), fallback and all."""
@@ -606,15 +610,57 @@ def test_a_fact_recorded_after_construction_reaches_the_next_build(context):
 
 @pytest.mark.parametrize("name", sorted(REGISTRY))
 def test_both_paths_agree_on_the_prompt(name, context):
-    """The delegating path must not drift from the direct one.
+    """Both paths render the same blocks from the same code.
 
     Same rule _tools_for and _middleware_for already follow: a subagent
     reached through `task` and one invoked directly are one thing.
+
+    **Scope, now that it has one (OPEN-206):** `FakeCfg.agent` is None here, so
+    `_stable_prompt_head` takes its getattr fallback and this covers the
+    switch-OFF arm only. The ON arm diverges deliberately and is pinned by
+    test_the_delegating_path_keeps_the_blocks_when_the_split_is_on below.
     """
     from rudra.subagents.build import _prompt_for, to_subagent_spec
 
     context.facts = _stocked_store()
     spec = REGISTRY[name]
+    assert to_subagent_spec(spec, context)["system_prompt"] == _prompt_for(spec, context)
+
+
+@pytest.mark.parametrize("name", sorted(REGISTRY))
+def test_the_delegating_path_keeps_the_blocks_when_the_split_is_on(name, context):
+    """OPEN-206: with `stable_prompt_head` on the two paths DELIBERATELY differ.
+
+    The test above runs only the switch-OFF arm -- `FakeCfg` has no `agent`
+    field, so `_stable_prompt_head` takes its getattr fallback -- which left the
+    shipped default (on since `4502788`) unpinned while a docstring asserted the
+    paths could not diverge. They do, and they must:
+
+    `to_subagent_spec` has no turn message to move the blocks onto. deepagents
+    sets the delegated agent's only message to the PARENT MODEL's `description`
+    argument (`deepagents/middleware/subagents.py:539`), which Rudra never
+    composes -- so honouring the switch here would delete the mutable blocks
+    rather than relocate them. The delegating path therefore keeps the whole
+    assembled prompt in its head, and pays a non-cacheable head for it.
+
+    Latent today (every spec is `can_delegate=False`, so `_nested_subagents`
+    passes `render_prompt=False`), which is exactly why it needs a test rather
+    than a comment.
+    """
+    from rudra.subagents.build import (
+        _prompt_for,
+        _static_prompt_for,
+        _system_prompt_for_dispatch,
+        to_subagent_spec,
+    )
+
+    context.facts = _stocked_store()
+    context.cfg = replace(context.cfg, agent=SimpleNamespace(stable_prompt_head=True))
+    spec = REGISTRY[name]
+
+    # The direct path moves them out of the head...
+    assert _system_prompt_for_dispatch(spec, context) == _static_prompt_for(spec, context)
+    # ...and the delegating path keeps them, because it has nowhere else.
     assert to_subagent_spec(spec, context)["system_prompt"] == _prompt_for(spec, context)
 
 

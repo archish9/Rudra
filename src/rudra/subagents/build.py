@@ -328,8 +328,21 @@ def _turn_blocks_for(
     Rendered here rather than baked into the spec because build_agent runs
     once per invocation (runner.py:124): a fact recorded during task 1
     reaches task 2's coder with no plumbing. Shared with to_subagent_spec
-    for the reason _tools_for and _middleware_for are shared -- the
-    delegating path must not quietly differ from the direct one.
+    for the reason _tools_for and _middleware_for are shared -- both paths
+    render the same blocks from the same code.
+
+    **Where the two paths DO differ, since OPEN-194 (OPEN-206).** This used to
+    say the delegating path "must not quietly differ from the direct one"; with
+    `stable_prompt_head` on it does, and must. The direct path moves these
+    blocks onto its turn message (`_turn_message_for`, runner.py:876), but
+    `to_subagent_spec` has no turn message to move them onto: deepagents sets
+    the delegated agent's only message to the PARENT MODEL's `description`
+    argument (`deepagents/middleware/subagents.py:539`), which Rudra never
+    composes. Honouring the switch there would DELETE the blocks, not relocate
+    them, so the delegating path keeps the whole assembled prompt in its head
+    and pays a non-cacheable head for it. Pinned by
+    test_the_delegating_path_keeps_the_blocks_when_the_split_is_on -- the claim
+    that replaced the false one is a test, not a comment (CLAUDE.md lesson 4).
 
     Before this existed, facts reached the planner's prompt alone
     (planner_agent.py:42), so a project whose facts said Rust had a coder

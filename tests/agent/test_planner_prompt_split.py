@@ -160,3 +160,41 @@ async def test_consult_planner_prepends_the_turn_blocks(tmp_path, monkeypatch):
     )
     assert sent["message"].startswith("## PROJECT STRUCTURE")
     assert sent["message"].rstrip().endswith("build a web API")
+
+
+# --- OPEN-207: the switch must never DROP a block ---------------------------
+
+
+def test_no_box_under_the_switch_keeps_the_blocks_in_the_head(
+    tmp_path, monkeypatch, coded_defaults
+):
+    """A caller that omits `turn_blocks_out` must still get the mutable blocks.
+
+    OPEN-207: `stable_head` relocates the blocks onto the turn message, and the
+    only thing that renders them there is the `turn_blocks_out` box. With the
+    switch on (the default) and no box, `build_planner_prompt(stable_head=True)`
+    emitted no structure/facts/recall and nothing else rendered them either --
+    so the stage ran with no PROJECT STRUCTURE, no facts and no recall at all,
+    silently. Relocating a block is the feature; losing one is the bug.
+    """
+    captured: dict = {}
+
+    def fake_create_deep_agent(**call):
+        captured.update(call)
+        return object()
+
+    monkeypatch.setattr("rudra.agent.planner_agent.create_deep_agent", fake_create_deep_agent)
+    (tmp_path / "app.py").write_text("x = 1\n")
+    create_planner_agent(
+        task="build a web API",
+        project_path=tmp_path,
+        filesystem_backend=object(),
+        checkpointer=None,
+        console=Console(quiet=True),
+        stage="architect",
+        facts=_facts({"lang": "python"}),
+        # turn_blocks_out deliberately omitted -- the degenerate case.
+    )
+    assert "## PROJECT STRUCTURE" in captured["system_prompt"]
+    assert "## PROJECT FACTS" in captured["system_prompt"]
+    assert "lang = python" in captured["system_prompt"]
