@@ -89,7 +89,7 @@ while the user stays in control.
 - **Language:** Python 3.12+
 - **Agent framework:** [LangChain `deepagents`](https://github.com/langchain-ai/deepagents) — **`0.7.4`, installed and pinned exactly** (`pyproject.toml:30`), because `compat/deepagents_path.py` monkeypatches internals and `middleware/task_anchor.py` imports a private module. `TODO-old.md` §F records the 0.4.12 → 0.7.4 delta
 - **CLI:** Typer + Rich + prompt_toolkit
-- **Package:** `rudra`, entry point `rudra.cli:app` (`pyproject.toml:62`)
+- **Package:** `rudra`, entry point `rudra.cli:app` (`pyproject.toml:97`)
 - **License:** Apache-2.0 declared in `pyproject.toml:10`; full text at `LICENSE`. `NOTICE` is generated from the bundle registry; `CONTRIBUTING.md` and `SECURITY.md` are present
 - **Repo:** remote is `git@github.com:archish9/Rudra.git`, and `[project.urls]` matches it. `RudraAnvil` is the former name and survives only in dated `docs/superpowers/` records
 - **Ships as:** open-source GitHub project
@@ -258,7 +258,7 @@ src/rudra/
 │                           Silicon) or `pip install 'laya[onnx]'` (elsewhere).
 │                           **A RUN-ENTRY GATE requires it**: when `[decide]
 │                           enabled` is true (default) and laya is not importable
-│                           for this OS, `RudraAgent.run()` (main_agent.py:339)
+│                           for this OS, `RudraAgent.run()` (main_agent.py:443)
 │                           STOPS the run before planning and points the user to
 │                           `Documentation/16-laya.md` — the gate is additive and
 │                           separate from the engine's own graceful degradation,
@@ -811,8 +811,8 @@ parses, so they drop in as a skills source with no format conversion.
 | Rule | Enforcement |
 |---|---|
 | No module outside `rudra/llm/` may import a provider package | `tests/test_no_direct_provider_imports.py` parses every module with `ast` |
-| Ask for a model by role, never by provider | `build_model(role)` (`llm/factory.py:64`) — no network call; every configuration error raises before inference |
-| One adapter covers the OpenAI-compatible world | `provider = "openai_compatible"` with a `base_url` reaches vLLM, OpenRouter, LM Studio, Groq and Together through one code path (`llm/providers.py:87`) |
+| Ask for a model by role, never by provider | `build_model(role)` (`llm/factory.py:83`) — no network call; every configuration error raises before inference |
+| One adapter covers the OpenAI-compatible world | `provider = "openai_compatible"` with a `base_url` reaches vLLM, OpenRouter, LM Studio, Groq and Together through one code path (`llm/providers.py:260`) |
 
 The `OLLAMA_*` variables survive only as a deprecation shim that warns and maps
 to `RUDRA_*`.
@@ -977,7 +977,7 @@ Loaded via `langchain-mcp-adapters` → tools handed to `create_deep_agent(tools
 
 **API keys may be written in TOML, and are never displayed.** `ModelConfig`
 carries a literal `api_key`, checked by `_resolve_api_key` before `api_key_env`
-(`llm/factory.py:50`). A key may be **stored** and is never **shown**: `api_key`
+(`llm/factory.py:61`). A key may be **stored** and is never **shown**: `api_key`
 is declared `field(repr=False)`, so it cannot reach a repr, log line or traceback;
 `cli.py::_safe_value` masks it in `config list`.
 
@@ -1192,7 +1192,7 @@ or the halt that ended the run.
   | Holds creds? | **Yes** — the dev backend's keys | No. `config.toml` does this job |
   | Do we touch it? | **No.** Leave `.env` exactly as it is | This is what you test against |
 
-  `.env` is Rudra's **development** config, read by `config/loader.py:459` as
+  `.env` is Rudra's **development** config, read by `config/loader.py:616` as
   layer 4. It is **not** how a user configures a project. **Never copy this repo's
   `.env` into a test project** — configure the test project the way a user would
   (model settings in its own `.rudra/config.toml`, `api_key_env` naming a variable
