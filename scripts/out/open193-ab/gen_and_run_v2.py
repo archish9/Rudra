@@ -332,6 +332,11 @@ def one_run(seed_dir: Path, arm: str, label: str) -> dict:
         "calls_detail": dbg.get("calls", {}),
         "agents_md_summariser_calls": dbg.get("agents_md_summariser_calls"),
         "agents_md_summariser_seconds": dbg.get("agents_md_summariser_seconds"),
+        # OPEN-201: the compaction summary's OWN model call, read rather than
+        # inferred from the coder's inter-call gap. Empty on a Rudra older than
+        # that item -- which is "uninstrumented", NOT "cost nothing".
+        "compaction_summary_calls": dbg.get("compaction_summary_calls"),
+        "compaction_summary_seconds": dbg.get("compaction_summary_seconds"),
         "roles": {
             r: {"calls": roles[r].get("calls"), "seconds": roles[r].get("seconds"),
                 "input_tokens": roles[r].get("input_tokens"),
@@ -396,6 +401,14 @@ def main() -> int:
             s = results[0]
             print(f"\n[single-arm verdict] arm {s['arm']} sawtooth_fired={s['sawtooth_fired']} "
                   f"({'compacts' if s['arm']=='A' else 'should NOT compact'})")
+            # OPEN-201 acceptance: the compaction's own model call, by role.
+            print(f"[OPEN-201] compaction summary seconds by role: "
+                  f"{s.get('compaction_summary_seconds')}")
+            for role, rows in (s.get("compaction_summary_calls") or {}).items():
+                for c in rows:
+                    print(f"           role={role} seconds={c.get('seconds')} "
+                          f"in={c.get('input_tokens')} out={c.get('output_tokens')} "
+                          f"truncated={c.get('truncated')} ok={c.get('ok')}")
         return 0 if all(r["rc"] == 0 for r in results) else 1
 
     # ab mode
