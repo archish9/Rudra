@@ -887,7 +887,15 @@ def create_planner_agent(
     # above, so the head, the tools and the turn blocks cannot disagree about
     # greenfield. Billed once: build_planner_prompt(stable_head=True) renders
     # no mutable block, so only planner_turn_blocks pays.
-    stable_head = cfg.agent.stable_prompt_head
+    #
+    # OPEN-207: AND the caller must have somewhere to put them. `turn_blocks_out`
+    # is the only thing that renders the turn blocks, so with the switch on and
+    # no box the blocks were relocated to nowhere -- a stage with no PROJECT
+    # STRUCTURE, no facts and no recall, silently and uncounted. Relocating a
+    # block is the feature; losing one is a bug, so a boxless caller falls back
+    # to the full prompt: the head stops being cacheable, which is the cost this
+    # item trades away, and every block still reaches the model.
+    stable_head = cfg.agent.stable_prompt_head and turn_blocks_out is not None
     recall_tokens = recall_limit(cfg, "planner", advertised=advertised_window)
     system_prompt = build_planner_prompt(
         task,

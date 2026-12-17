@@ -272,6 +272,11 @@ def test_each_stage_is_constructed_with_its_own_prompt(stage: str, tmp_path: Pat
             checkpointer=None,
             console=_console(),
             stage=stage,
+            # OPEN-207: the box is what makes the split real, so the production
+            # caller's shape (main_agent.py:1369) is what this asserts against.
+            # Boxless, create_planner_agent falls back to the full prompt rather
+            # than dropping the blocks, and the expectation above would not hold.
+            turn_blocks_out=[],
         )
 
     assert spy.call_args.kwargs["system_prompt"] == expected
