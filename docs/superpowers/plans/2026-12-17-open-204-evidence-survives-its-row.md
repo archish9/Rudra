@@ -9,7 +9,7 @@ the conversation that produced it.*
 - Read `CLAUDE.md` at the repo root **in full**, and obey the NO GUESSWORK rule:
   every `file:line` and every number **in this brief** is a CLAIM to re-verify,
   not a fact to inherit. They were verified on 2026-12-17 against `main` at
-  `58bd249`. Re-check them — this item exists *because* numbers stopped being
+  `6746ca0`. Re-check them — this item exists *because* numbers stopped being
   checkable.
 - Read `TODO.md`: the `## Fix next` block (it opens with a three-row table naming
   OPEN-204 / OPEN-205 / OPEN-208), the **OPEN-204** and **OPEN-205** rows, and
@@ -23,9 +23,12 @@ the conversation that produced it.*
   **Plain `uv sync` strips it; use `uv sync --inexact` or `scripts/dev-sync.sh`.**
 - Work on `main` in the **MAIN working tree — NOT a git worktree** (owner
   constraint). Branch before committing code.
-- `main` is currently **2 commits ahead of `origin/main`** (`1f7e005`, `58bd249`)
-  and unpushed. **Do not push unless asked. No pull request, no CI** — the repo
-  accepts neither.
+- `main` was level with `origin/main` at `6746ca0` when this was written — but
+  **re-read it rather than trusting that line.** The remote moved four times
+  during the session that wrote this brief, by pushes the session did not make,
+  so the ahead/behind count here is the least durable claim in the document.
+  **Do not push unless asked. No pull request, no CI** — the repo accepts
+  neither.
 
 ## Why this item exists
 
@@ -177,8 +180,8 @@ on its own row.**
   `test_the_two_halves_agree_about_which_python_is_rudras` without the venv on
   PATH.
 
-  Baseline to beat: **4389 passed / 2 skipped / 0 failed** on `main` at
-  `58bd249`. Must not regress.
+  Baseline to beat: **4389 passed / 2 skipped / 0 failed**, measured on `main`
+  at `58bd249` and unchanged at `6746ca0` (docs-only). Must not regress.
 - **No live run is required and none should be started.** Both rows are offline:
   the archive mechanism is provable against `tmp_path` (the existing archive tests
   already do this via `archive_home`'s `explicit` argument, `archive.py:104-110`),
