@@ -119,6 +119,7 @@ def log_model_call(
     output_tokens: int | None = None,
     cached_tokens: int | None = None,
     truncated: bool = False,
+    summary: bool = False,
     ok: bool = True,
     error: str = "",
     exc: BaseException | None = None,
@@ -144,6 +145,14 @@ def log_model_call(
     traceback it already knows how to attach. Measured before the change:
     run `f845b496a2aa`'s complete record held 149 `model_call` lines and
     **zero** lines carrying a traceback.
+
+    OPEN-201: `summary` marks the one model call the GRAPH does not make --
+    the compaction summariser's, which `middleware/summary_cap.py` records
+    through the summary model's own callbacks. It is tagged with the agent's
+    own role (a coder compaction reads `role: coder`), so the flag is what
+    tells a compaction apart from that coder's own turns. Present on every
+    record, like `truncated` and `cached_tokens`, so a reader's grep for the
+    compactions is never empty on a run that never compacted.
 
     The detail is REDACTED, for `trace/console_log.py`'s stated reason: a
     provider's own exception can carry a URL with credentials in it, and
@@ -174,6 +183,10 @@ def log_model_call(
                     # stop) so a reader's grep for the truncated calls is never
                     # empty on a role that was never cut off.
                     "truncated": truncated,
+                    # OPEN-201: present on every record (False on an ordinary
+                    # in-graph call) so the compaction summaries can be summed
+                    # apart from -- and within -- the role that paid for them.
+                    "summary": summary,
                     "ok": ok,
                     "error": error,
                     "error_detail": _detail(exc),

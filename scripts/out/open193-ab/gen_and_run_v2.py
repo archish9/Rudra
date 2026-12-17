@@ -175,13 +175,23 @@ def _debug_input_sequences(logs_dir: Path) -> dict:
     seqs: dict[str, list[int]] = {}
     # Per-role ordered per-call detail, so the compaction-containing coder call
     # (and its wall seconds) survives the ephemeral scratchpad in the preserved
-    # summary.json. role=="summariser" here is the OUT-OF-GRAPH AGENTS.md
-    # summariser only; the IN-GRAPH conversation summariser is tagged with the
-    # agent's own role (CLAUDE.md 5a), so a compaction shows up as an extra
-    # coder model_call -- visible in this list, not as a "summariser" record.
+    # summary.json.
+    #
+    # THREE kinds of model_call live in this file, and conflating any two was
+    # the OPEN-193-AB caveat:
+    #   * role == "summariser"      -- the OUT-OF-GRAPH AGENTS.md summariser.
+    #   * summary is True           -- the IN-GRAPH compaction summariser,
+    #     tagged with the AGENT'S OWN role (OPEN-201). Until that item it was
+    #     logged NOWHERE, which is why the ~136 s of summary decode had to be
+    #     inferred from the coder's inter-call gap. It is read out separately
+    #     here because its prefill is the conversation being compacted, so
+    #     leaving it in `sequences` would put a ~25k spike in the sawtooth and
+    #     corrupt the very signal this function exists to detect.
+    #   * everything else           -- the agent's own turns.
     calls: dict[str, list[dict]] = {}
     summariser_calls = 0
     summariser_seconds = 0.0
+    compaction: dict[str, list[dict]] = {}
     for dbg in sorted(logs_dir.glob("debug-*.jsonl")):
         for line in dbg.read_text().splitlines():
             try:
@@ -196,14 +206,31 @@ def _debug_input_sequences(logs_dir: Path) -> dict:
                 summariser_calls += 1
                 summariser_seconds += float(r.get("seconds") or 0.0)
                 continue
+            if r.get("summary") is True:
+                compaction.setdefault(role, []).append(
+                    {"input_tokens": r.get("input_tokens"),
+                     "output_tokens": r.get("output_tokens"),
+                     "seconds": r.get("seconds"), "truncated": r.get("truncated"),
+                     "ok": r.get("ok")}
+                )
+                continue
             seqs.setdefault(role, []).append(it)
             calls.setdefault(role, []).append(
                 {"input_tokens": r.get("input_tokens"), "output_tokens": r.get("output_tokens"),
                  "seconds": r.get("seconds"), "truncated": r.get("truncated"), "ok": r.get("ok")}
             )
+    compaction_seconds = {
+        role: round(sum(float(c.get("seconds") or 0.0) for c in rows), 2)
+        for role, rows in compaction.items()
+    }
     out: dict = {"sequences": seqs, "calls": calls,
                  "agents_md_summariser_calls": summariser_calls,
                  "agents_md_summariser_seconds": round(summariser_seconds, 2),
+                 # OPEN-201: the measured compaction cost, read rather than
+                 # inferred. A run on a Rudra older than OPEN-201 leaves these
+                 # empty -- which is the uninstrumented state, not a zero cost.
+                 "compaction_summary_calls": compaction,
+                 "compaction_summary_seconds": compaction_seconds,
                  "sawtooth": {}}
     for role, seq in seqs.items():
         if len(seq) < 2:

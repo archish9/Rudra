@@ -655,6 +655,10 @@ def build_planner_middleware(
                 backend,
                 max_tokens=summary_max_tokens,
                 provider=summary_provider,
+                # OPEN-201: the same literal the UsageMiddleware below uses --
+                # every planner stage's calls are one role in usage.json and in
+                # the debug log, compactions included.
+                role="planner",
             )
         )
     if usage is not None:

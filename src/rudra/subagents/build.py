@@ -788,6 +788,9 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
                 _summary_agent_cfg, "summary_max_tokens", DEFAULT_SUMMARY_MAX_TOKENS
             ),
             provider=getattr(_summary_role_cfg, "provider", None),
+            # OPEN-201: the summary call is logged under the agent whose
+            # context it compacts, so a coder compaction reads `role: coder`.
+            role=spec.role,
         )
     )
 

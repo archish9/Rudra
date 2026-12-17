@@ -473,7 +473,21 @@ src/rudra/
 │                             and create_summarization_middleware type-checks for
 │                             one. Appended at the two create_deep_agent sites
 │                             (_middleware_for, build_planner_middleware); the main
-│                             agent has none of its own
+│                             agent has none of its own. OPEN-201: the summary
+│                             CALL is measured — SummaryCallRecorder rides the
+│                             summary model's own `callbacks` (a declared field
+│                             handed to CallbackManager.configure as LOCAL
+│                             callbacks, so it fires for this model only and is
+│                             inherited by nothing) and writes one `model_call`
+│                             record with `summary: true`, tagged with the
+│                             AGENT'S OWN role. `role=` is REQUIRED, never
+│                             defaulted: a default silently drops the record from
+│                             a stack whose caller forgot. A plain
+│                             BaseCallbackHandler matches neither
+│                             _StreamingCallbackHandler nor
+│                             _V2StreamingCallbackHandler, so attaching it cannot
+│                             turn the `.invoke` into a stream — pinned. Debug
+│                             log only; usage.json is untouched
 ├── tools/                  EVERY tool the model can call, and nothing else:
 │                           interaction (record_fact · ask_user) · git_tools ·
 │                           testing_tools · memory_tools (remember ·
@@ -694,7 +708,7 @@ anything.
 | `run/logs/tests.log` | volatile | `testing/runner.py:155` | humans, the `run_tests` tool | The last test run's full output, which the tool's own result only tails. Copied out by `archive.py` |
 | `run/repl_history` | volatile | `cli_repl.build_session` | prompt_toolkit | Per project. A read-only project loses history, never the REPL |
 | `run/transcripts/<id>.jsonl` | volatile | `trace/transcript.py`, every run | humans, `rudra log` | One JSON object per `TraceEvent`, appended and flushed per event. Payloads capped at 2000 chars, newest 20 runs kept. Written by default — safe only because redaction happens where the event is built, not in the renderer |
-| `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries three kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok), `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard) and `{"kind": "prompt"}` (OPEN-187: role, `system_digest`, `system_chars`, `system_changed`, `tail_text`, and the `system_text` only when the digest changed; `[agent] prompt_log` / `--no-prompt-log` turns it off). `_JsonLines.format` promotes `record.event` to the top level |
+| `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries three kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok, and `summary` — true only for the compaction summariser's own call, OPEN-201), `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard) and `{"kind": "prompt"}` (OPEN-187: role, `system_digest`, `system_chars`, `system_changed`, `tail_text`, and the `system_text` only when the digest changed; `[agent] prompt_log` / `--no-prompt-log` turns it off). `_JsonLines.format` promotes `record.event` to the top level |
 | `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, truncations (output-cap cutoffs, OPEN-190), plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
 | `run/artifacts/` | volatile | deepagents eviction + summarization | the agent, via `/artifacts/` | Kept out of the project by `artifacts_root` |
 | `memory/export/` | durable | `rudra memory export` | `rudra memory import` | The portable markdown copy. `exporter.export_palace` is **not** used — it resolves collection and backend from the user's global config |
@@ -799,9 +813,24 @@ summarization fires without passing through any Rudra middleware, so
 **OPEN-191's summary cap does not change this**: it replaces the summarizer to
 bound the summary's *output length*, not to make the automatic *trigger* pass
 through a counter. `compactions` is still not a shed-count — the cap makes each
-shed cheaper, not more visible. (The summary call itself still shows up as a
-`model_call` with a few-hundred-token output and, when it hits the cap, a
-`finish_reason: length`.)
+shed cheaper, not more visible. **What IS visible, since OPEN-201, is the
+summary CALL**: `middleware/summary_cap.py::SummaryCallRecorder` rides the
+summary model's own `callbacks` and writes one `{"kind": "model_call",
+"summary": true}` record per compaction — seconds, both token counts,
+`cached_tokens`, `truncated` and `ok` — tagged with the **agent's own role**, so
+a coder compaction reads `role: coder` and is told apart from that coder's own
+turns by the `summary` flag alone. (Before that item this paragraph claimed the
+call "still shows up as a `model_call`" and it did **not**: an Arm-A OPEN-193-AB
+run logged 9 of them and none was the summary, so its ~136 s had to be inferred
+from the coder's inter-call gap. Lesson 4 — a comment asserting two things are
+the same needs a test.) It is a **debug-log record only**: it is not in
+`usage.json` — not in `roles.<role>.seconds`, `calls` or `truncations`, and not
+in `compactions` — so every number in that file keeps the meaning it had, and
+`counted_seconds` still counts the agents' own calls alone. **The
+`compact_conversation` path is still uninstrumented** (and still uncapped):
+`create_summarization_tool_middleware` builds its own summarizer from the raw
+model (`deepagents/middleware/summarization.py:1764`), which neither OPEN-191
+nor OPEN-201 touches.
 
 **Continuity is the ledger, not the transcript.** `rudra --continue` works the
 remaining tasks from `.rudra/run/ledger.json` and never replays a conversation.
@@ -1066,8 +1095,9 @@ project is gone:
 | Is the provider healthy? | `usage.json` | `(retries + exhaustions) / calls`, both, never `retries` alone. The AGENTS.md summariser is outside `usage.json` — its retries are `notice` lines named `retry`/`retry-exhausted` with `role: "summariser"` |
 | Is Rudra re-sending text the server already had? | `usage.json` | `roles.<role>.cached_input_tokens` against `input_tokens`, read as `new_positions = input_tokens − cached_input_tokens` (the positions the prefix cache did **not** cover). **Check `cache_reads` first:** `0` means the server never reported the field, **not** that nothing was cached — a sum of `None` and a sum of zeros are different claims |
 | Which call missed the cache? | `debug-<id>.jsonl` | `"kind": "model_call"` → `cached_tokens` answers *which* call, where the role total only answers *how much* |
-| Which call was slow? | `debug-<id>.jsonl` | `"kind": "model_call"`, including the summariser's as role `summariser` |
-| Was a reply cut off? | `usage.json` · `debug-<id>.jsonl` | `roles.<role>.truncations` counts output-cap truncations (OPEN-190); `"kind": "model_call"` with `"truncated": true` says WHICH call, and a `truncated` NOTICE names the role. **A non-zero coder count means raise its cap, not blame the model** — the cap is one Rudra set |
+| Which call was slow? | `debug-<id>.jsonl` | `"kind": "model_call"`, including the AGENTS.md summariser's as role `summariser` |
+| What did a compaction cost? | `debug-<id>.jsonl` | `"kind": "model_call"` with `"summary": true` (OPEN-201) — the automatic summariser's own call, tagged with the **agent's** role, so sum them per role for the compaction wall and subtract them to read the agent's own. **Not in `usage.json`**: not in `roles.<role>.seconds`/`calls`/`truncations`, and `compactions` is still the tool-driven counter (§5a). No such record on a run that never compacted — but also none on a pre-OPEN-201 Rudra, which is a different claim; check `meta.json` for the version |
+| Was a reply cut off? | `usage.json` · `debug-<id>.jsonl` | `roles.<role>.truncations` counts output-cap truncations (OPEN-190); `"kind": "model_call"` with `"truncated": true` says WHICH call, and a `truncated` NOTICE names the role. **A non-zero coder count means raise its cap, not blame the model** — the cap is one Rudra set. A record carrying BOTH `truncated` and `summary` is the 250-token summary cap biting; it is expected (the measured summaries were 555–595 tokens uncapped) and is deliberately absent from `roles.<role>.truncations` and from the NOTICE — read it as evidence for OPEN-195, not as a cut-off reply |
 | Which invocation was the runaway? | `debug-<id>.jsonl` | `"kind": "subagent_done"` — sort by `seconds`, then read `tools` |
 | What was it thinking? | `debug-<id>.jsonl` | `"kind": "tool_call"` / `"ai_text"`, uncapped. With `--stream`, `ai_text` is one record per LINE — join consecutive records of one role+namespace |
 | What was it actually asked? | `debug-<id>.jsonl` | `"kind": "prompt"` (OPEN-187). `system_text` appears only on the call where the head **changed**, so search *backwards* from the call you care about; `tail_text` on every record is that call's last message. `--no-prompt-log` or `[agent] prompt_log = false` suppresses it |
