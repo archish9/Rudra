@@ -106,10 +106,17 @@ packages = ["src/rudra"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# Vendored third-party corpora are frozen and byte-identical to upstream
-# (spec S11a.3). They ship no Python today; this keeps a future bundle that
-# does from silently entering Rudra's lint gate.
-exclude = ["src/rudra/skills/bundles"]
+# Neither of these is Rudra's source, and ruff should not walk either.
+#   - Vendored third-party corpora are frozen and byte-identical to upstream
+#     (spec S11a.3). They ship no Python today; this keeps a future bundle that
+#     does from silently entering Rudra's lint gate.
+#   - scripts/out/ is generated harness output, gitignored at .gitignore:229.
+#     Naming it here is also what makes the walk deterministic: ruff 0.15.8
+#     descended into that subtree on some multi-root runs and not others
+#     (OPEN-209 -- `ruff check scripts/ src/ tests/` failed 27/30, the shipped
+#     `ruff check src/ tests/` 0/12). Upstream fixed it above our pin, so this
+#     entry is belt-and-braces on top of a correct exclusion, not a workaround.
+exclude = ["src/rudra/skills/bundles", "scripts/out"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

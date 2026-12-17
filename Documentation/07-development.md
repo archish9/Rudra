@@ -77,25 +77,50 @@ Coverage is reported but not enforced. The orchestration loop in `agent/main_age
 
 Both must be clean before anything commits. **There is no CI and none is
 planned** — pull requests are not accepted (see `CONTRIBUTING.md`), so a
-`pull_request` gate would guard nothing. The pre-push hook below is the only
-gate that runs.
+`pull_request` gate would guard nothing.
 
 ### Run the gates before you push
 
-The repo ships a `pre-push` hook that runs all three gates. Enable it once per clone:
+**Nothing runs them for you.** There is no CI, and there is no `pre-push` hook:
+one existed and was deleted deliberately in `db453b6` (2026-10-14). Its own
+header said it was there to mirror `.github/workflows/ci.yml`, which was deleted
+too, so the hook was mirroring a file that no longer existed. **You run these
+three by hand, and nothing checks you if you don't:**
 
 ```bash
-git config core.hooksPath .githooks
+.venv/bin/ruff check src/ tests/           # must print "All checks passed!"
+.venv/bin/ruff format --check src/ tests/
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
 ```
 
-It runs `ruff check`, `ruff format --check`, and `pytest`, and aborts the push if any of them fails. A clone that never set `core.hooksPath`, or a `--no-verify` push, is checked by nothing. `git push --no-verify` skips it for one push.
+Say the trade out loud, because it is yours to make: a push is checked by
+**nothing**. There is no second line of defence, and every green result this
+project has recorded was a human typing those three commands.
 
-The hook prefers `uv run` over `.venv/bin` deliberately: `uv run` reconciles the environment with `uv.lock` first. A `.venv` built up incrementally over time drifts from the lockfile, and a drifted `.venv` reports failures that have nothing to do with the code you changed — which is exactly how two real defects reached `main` while the local suite was red for unrelated reasons.
+**Why the `PATH=` prefix, and why not `uv run`.** Both spellings are load-bearing
+and neither is decoration:
 
-If your local suite fails in ways CI doesn't, resync before debugging:
+- `uv run pytest` reconciles the environment against `uv.lock` first, and
+  **`laya` is deliberately not in the lock** (it is a required sidecar installed
+  out of band — see `CLAUDE.md` §3 and §9), so `uv run` and plain `uv sync`
+  **uninstall it** and leave `rudra` stopping at its run-entry gate.
+- A bare `.venv/bin/pytest -q` or `.venv/bin/python -m pytest` fails
+  `tests/test_stacks.py::test_the_two_halves_agree_about_which_python_is_rudras`,
+  which checks that `stacks/detect.py` (which picks the interpreter) and
+  `permissions/env.py` (which builds the environment it runs in) agree, both
+  via `compat/own_interpreter.py`. Its second assertion needs `.venv/bin` on
+  `PATH` to have something to strip. It is an environment artifact, not a
+  regression.
+
+The lesson `uv run` was originally there for is still true: a `.venv` built up
+incrementally drifts from the lockfile, and a drifted `.venv` reports failures
+that have nothing to do with the code you changed — which is how two real defects
+reached `main` while the local suite was red for unrelated reasons. Resync before
+debugging a failure that looks unrelated to your change, but resync the way that
+keeps the sidecar:
 
 ```bash
-uv sync
+uv sync --inexact      # or: scripts/dev-sync.sh
 ```
 
 ---
@@ -277,37 +302,37 @@ Add the package to `pyproject.toml` dependencies if LangChain needs one.
 
 ## The gate before you push
 
-**There is no CI.** `.githooks/pre-push` is the only thing that checks a commit,
-and it runs on your machine.
+**There is no gate.** There is no CI, and there is no `pre-push` hook — nothing
+checks a commit but you. Run these three by hand, every time:
 
 ```bash
-git config core.hooksPath .githooks   # once per clone
+.venv/bin/ruff check src/ tests/
+.venv/bin/ruff format --check src/ tests/
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
 ```
 
-It runs exactly three commands, and they are the same three you should run by hand:
+Neither spelling is arbitrary: `uv run` and plain `uv sync` **uninstall the
+`laya` sidecar**, which is required but deliberately outside `uv.lock`, and a
+bare `.venv/bin/pytest` fails
+`test_the_two_halves_agree_about_which_python_is_rudras` without `.venv/bin` on
+`PATH`. See *Run the gates before you push* above for both in full.
 
-```bash
-uv run ruff check src/ tests/
-uv run ruff format --check src/ tests/
-uv run pytest -q
-```
+**Say the trade out loud, because it is yours to make:** every push is checked by
+**nothing**, and so was every push since 2026-10-14. Two things used to stand
+here and neither does now. A GitHub Actions workflow was narrowed to pull
+requests only; when the project stopped accepting pull requests it could never
+fire again, and a workflow that cannot fire tells a reader the repo is checked
+when nothing checks it, so it was deleted rather than left as decoration
+(`TODO.md` S16.5). A `.githooks/pre-push` hook then ran the three commands above
+on every push, and it was deleted in `db453b6` — its header said it existed to
+mirror the workflow that had already gone, and the `uv run` it was built around
+is now the thing that strips the sidecar. **This section went on claiming that
+hook shipped for two months after it was deleted** (OPEN-210); if you want the
+gate back, write it against `uv sync --inexact` or a `PATH`-prefixed
+`.venv/bin`, not `uv run`.
 
-`uv run` rather than `.venv/bin/` is deliberate — it reconciles the environment
-against `uv.lock` before running. An incrementally-built `.venv` drifts from the
-lockfile and then reports failures that have nothing to do with your code, which
-is how two real defects reached `main` unnoticed (`TODO.md` A3.5, A1.51).
+One thing the workflow used to be credited with is still covered without it:
 
-**Say the trade out loud, because it is yours to make:** a push with
-`--no-verify`, or from a clone where `core.hooksPath` was never set, is checked
-by **nothing**. There is no second line of defence any more. A GitHub Actions
-workflow used to exist and was narrowed to pull requests only; when the project
-stopped accepting pull requests it could never fire again, and a workflow that
-cannot fire tells a reader the repo is checked when nothing checks it. It was
-deleted rather than left as decoration (`TODO.md` S16.5).
-
-Two things the workflow used to be credited with are covered without it:
-
-- **A drifted `.venv`** — the hook's own `uv run` reconciles against `uv.lock` first.
 - **A stray `.env`** — `tests/conftest.py` strips every `RUDRA_*` and `OLLAMA_*`
   variable before each test and refuses to load the repository's own `.env`. That
   fixture exists because a `.env` containing `OLLAMA_NUM_PREDICT=-1` once produced
