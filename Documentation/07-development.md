@@ -21,13 +21,34 @@ cd Rudra
 uv sync
 ```
 
-`uv sync` creates `.venv` and installs everything, including the dev tools. Then either activate it or prefix commands with `uv run`:
+`uv sync` creates `.venv` and installs everything in `uv.lock`, including the dev
+tools. Then activate it, or prefix commands with `.venv/bin/`:
 
 ```bash
 source .venv/bin/activate
 ```
 
-Rudra targets **Python 3.12+**. CI runs 3.12 and 3.13.
+**Then install `laya`, or `rudra` will not run.** It is a required sidecar that is
+deliberately **not** in `uv.lock` (`laya-mlx` pins NumPy below 2 and `laya[onnx]`
+pulls PyTorch, neither of which belongs in everyone's install), so `uv sync` does
+not bring it and `RudraAgent.run()` stops the run before planning without it
+(`agent/main_agent.py` → `require_laya`):
+
+```bash
+uv pip install laya-mlx        # Apple Silicon
+uv pip install 'laya[onnx]'    # Linux, Windows, Intel Mac
+```
+
+**And every later plain `uv sync` uninstalls it again** — it is not in the lock, so
+a sync treats it as extraneous and you will see `- laya-mlx==…` in the output.
+Resync with `uv sync --inexact`, or `scripts/dev-sync.sh`, which also reinstalls
+laya if it has gone missing. [laya](16-laya.md) has the full story, and
+[Getting started](01-getting-started.md#keeping-laya-installed-across-updates)
+covers it per install method.
+
+Rudra targets **Python 3.12+**. **There is no CI** — see
+[The gate before you push](#the-gate-before-you-push); for 3.13 see
+[Testing on Python 3.13](#testing-on-python-313).
 
 Install is editable, so source edits take effect immediately. Reinstall only after changing dependencies or entry points in `pyproject.toml`.
 
@@ -36,21 +57,32 @@ Install is editable, so source edits take effect immediately. Reinstall only aft
 ## Running tests
 
 ```bash
-.venv/bin/pytest -q
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
 ```
 
 ```
-3046 passed, 2 skipped
+4407 passed, 2 skipped
 ```
 
 The two skips are live tests, which need a real model — see [below](#testing-against-a-real-model).
 
-Useful variations:
+**The `PATH=` prefix is load-bearing for a whole-suite run.** A bare
+`.venv/bin/pytest -q` fails
+`tests/test_stacks.py::test_the_two_halves_agree_about_which_python_is_rudras`,
+which checks that `stacks/detect.py` (which picks the interpreter) and
+`permissions/env.py` (which builds the environment it runs in) agree, both via
+`compat/own_interpreter.py`. Its second assertion needs `.venv/bin` on `PATH` to
+have something to strip. It is an environment artifact, not a regression. Do not
+reach for `uv run pytest` instead: that reconciles against `uv.lock` and
+uninstalls laya (see [Setting up](#setting-up)).
+
+Useful variations — the first two select a subset that does not include that
+test, so they need no prefix; `-x` runs the whole suite and does:
 
 ```bash
 .venv/bin/pytest tests/test_llm_factory.py -v      # one file, verbose
 .venv/bin/pytest -k "provider" -v                  # by name
-.venv/bin/pytest -x                                # stop at first failure
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -x   # stop at first failure
 ```
 
 Coverage:
@@ -347,13 +379,19 @@ uv run --python 3.13 pytest -q
 ```
 
 `uv` fetches the interpreter if you do not have it and runs the whole suite on it.
+**This is the one place `uv run` is the right tool**, because it is the only way to
+get an interpreter you do not have. It costs you laya: `uv run` reconciles against
+`uv.lock` first and the sidecar is not in it, so reinstall afterwards with
+`scripts/dev-sync.sh` (or `uv pip install laya-mlx`) before running `rudra` again.
+Nothing in the suite needs laya, so the run itself is unaffected.
 
 ### Two facts worth keeping
 
 `uv sync` installs the package itself before tests run, and
 `tests/test_package_version.py` depends on that: it compares `rudra.__version__`
 against installed distribution metadata, and an uninstalled source tree reports
-`0.0.0+unknown` and fails.
+`0.0.0+unknown` and fails. (`uv sync --inexact` installs it just the same and
+keeps laya, which is why that is the resync spelling throughout this page.)
 
 Live tests never run automatically — no `RUDRA_LIVE_TESTS`, no keys, no network.
 
