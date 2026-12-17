@@ -1015,8 +1015,12 @@ and feature requests are welcome as issues; security problems go privately via
 ```bash
 .venv/bin/ruff check src/ tests/     # must print "All checks passed!" — absolute gate
 .venv/bin/ruff format --check src/ tests/
-uv run pytest -q                     # must never go down; see Documentation/07-development.md
-git config core.hooksPath .githooks  # once per clone: run all three gates on push
+# NEVER `uv run pytest` (reconciles against uv.lock and UNINSTALLS the laya
+# sidecar, §9) and NEVER a bare `.venv/bin/python -m pytest` (fails
+# test_the_two_halves_agree_about_which_python_is_rudras without the venv on PATH):
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q   # must never go down
+# No hook, no CI: you run all three by hand, and nothing checks you if you don't.
+
 .venv/bin/rudra --version            # Rudra v0.2.0
 
 .venv/bin/rudra init                 # scaffold .rudra/config.toml + the D15 layout
@@ -1198,9 +1202,13 @@ or the halt that ended the run.
 - `LICENSE` is present and the suite is green (`Documentation/07-development.md`
   owns the count). **There is no CI, and none is planned** — `CONTRIBUTING.md`
   accepts no pull requests, so a PR-triggered gate would guard nothing.
-  `.githooks/pre-push` is the only gate; `--no-verify` or a clone that never set
-  `core.hooksPath` is checked by nothing. `CONTRIBUTING.md` and `SECURITY.md` are
-  present.
+  **There is also no hook: nothing automated gates this repo at all.** A
+  `.githooks/pre-push` ran the three gates until it was deleted in `db453b6`
+  (2026-10-14); this file and `Documentation/07-development.md` went on calling
+  it "the only gate" for two months afterwards, so a session that followed them
+  set `core.hooksPath` to a directory that does not exist and believed it was
+  gated (OPEN-210). Run the three gates by hand. `CONTRIBUTING.md` and
+  `SECURITY.md` are present.
 - **A local `.venv` drifts from `uv.lock` and will lie to you.** Run `uv sync`
   before believing a local failure, and prefer `uv run` — which reconciles first —
   when the answer matters. **But a plain `uv sync` uninstalls laya** — it is a
