@@ -32,6 +32,15 @@ from rudra.state.archive import archive_home, project_slug
 _HERE = Path(__file__).resolve().parent
 _SEED = _HERE / "baseline_project"
 _OUT = _HERE / "out"
+# OPEN-204: the DURABLE half. `_OUT` is gitignored (.gitignore:229), so every
+# summary written there was invisible to `git status` and one `git clean -xfd`
+# from gone -- which is how OPEN-196's `pre-r6` arms, OPEN-193-AB's six
+# summaries and OPEN-194's two baselines were all lost. This sibling is NOT
+# ignored, so an unstaged measurement shows up as untracked and is committed
+# with the row it belongs to (the `scripts/out/open203/evidence/` shape, which
+# needed a `git add -f` by hand -- made automatic rather than left to per-item
+# discipline that two items out of three forgot).
+_EVIDENCE = _HERE / "evidence"
 
 # Role model fields safe to surface -- an explicit allow-list, never the whole
 # model dict, because `api_key` may sit beside these (CLAUDE.md §8a: a baseline
@@ -314,6 +323,131 @@ def build_report(project_dir: Path, archive_dir: Path | None, *, extra: dict | N
     return report
 
 
+# ---------------------------------------------------------------------------
+# OPEN-204: the curated, durable copy of one measurement.
+# ---------------------------------------------------------------------------
+
+# The artefacts every past row actually cited. Small, and complete enough that
+# `summarise` can be re-run against the folder to re-derive every number in it.
+_CURATED_JSON = ("meta.json", "usage.json", "ledger.json")
+
+# The debug-log kinds a row cites: the two measurements (`model_call`,
+# OPEN-201's `summary: true` among them; `notice`, every guard halt and retry)
+# plus `prompt` (OPEN-187), whose `system_digest` is OPEN-194's whole metric.
+# `ai_text` and `tool_call` carry uncapped payloads (trace/debug.py) and are
+# what makes a debug log large enough to look deletable.
+_EVIDENCE_KINDS = ("model_call", "notice", "prompt")
+
+_DEBUG_SLICE_NAME = "debug-slice.jsonl"
+
+
+def evidence_root() -> Path:
+    """Where the durable copy goes. Deliberately NOT under ``scripts/out/``."""
+    return _EVIDENCE
+
+
+def _curated_row(record: dict) -> dict:
+    """One debug row, small enough to keep forever.
+
+    A ``prompt`` record carries ``system_text`` only on the call where the head
+    changed, and that text is the ~10 k-char head the digest already identifies.
+    It is dropped -- and the drop is MARKED, because a copy that reads as
+    verbatim and is not is worse than a copy that says what it left out
+    (CLAUDE.md §8a: a wrong number is worse than a missing one).
+    """
+    if record.get("kind") != "prompt" or "system_text" not in record:
+        return record
+    trimmed = {k: v for k, v in record.items() if k != "system_text"}
+    trimmed["system_text_omitted"] = True
+    return trimmed
+
+
+def _write_debug_slice(debug_path: Path, destination: Path) -> bool:
+    """Filter one debug log down to the rows a row cites. False if unreadable."""
+    try:
+        text = debug_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    rows: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("kind") in _EVIDENCE_KINDS:
+            rows.append(json.dumps(_curated_row(record)))
+    try:
+        destination.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
+def curate_evidence(source: Path, destination: Path) -> list[str]:
+    """Copy one run's small artefacts out of ``source`` into ``destination``.
+
+    ``source`` is the archive copy or the live project tree -- ``_find_file``
+    answers both, so a run that died before ``close()`` and never archived is
+    still preserved. Returns the names written, sorted.
+
+    Never raises: this is the only copy of the measurement, and the summary it
+    belongs to has already been written by the time this runs.
+    """
+    source = Path(source)
+    destination = Path(destination)
+    written: list[str] = []
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return []
+    for name in _CURATED_JSON:
+        found = _find_file(source, name)
+        if found is None:
+            continue
+        try:
+            shutil.copy2(found, destination / name)
+        except OSError:
+            # One unreadable artefact is a gap, not a reason to drop the rest
+            # (archive.py's rule, one level out).
+            continue
+        written.append(name)
+    debug_path = _find_debug(source)
+    if debug_path is not None and _write_debug_slice(debug_path, destination / _DEBUG_SLICE_NAME):
+        written.append(_DEBUG_SLICE_NAME)
+    return sorted(written)
+
+
+def write_evidence(summary: dict, *, root: Path | None = None) -> Path | None:
+    """Write the durable copy of one measurement. Returns where, or None.
+
+    The summary is what a row quotes; the per-run folders are what lets a
+    session six weeks later check the quote. Each run's source is read off the
+    report itself -- the archive when it archived, the project tree when it did
+    not -- so this needs nothing `main` has not already written down.
+    """
+    base = Path(root) if root is not None else evidence_root()
+    destination = base / f"{summary.get('label', 'run')}-{summary.get('timestamp', '')}"
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "summary.json").write_text(
+            json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as error:
+        print(f"WARNING: could not write the durable copy: {error}", file=sys.stderr)
+        return None
+    for index, report in enumerate(summary.get("runs") or []):
+        if not isinstance(report, dict):
+            continue
+        source = report.get("archive_path") or report.get("project_dir")
+        if not source:
+            continue
+        curate_evidence(Path(source), destination / f"run{report.get('repeat_index', index)}")
+    return destination
+
+
 def _spread(reports: list[dict]) -> dict:
     """min / max / mean / range of ``wall_seconds`` over the archived runs.
 
@@ -431,6 +565,11 @@ def main(argv: list[str] | None = None) -> int:
     out_path = _OUT / f"baseline-{args.label}-{timestamp}.json"
     out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"written: {out_path}")
+    # The durable second copy (OPEN-204). Written LAST, so a failure here cannot
+    # cost the working copy above, and never fatal for the same reason.
+    durable = write_evidence(summary)
+    if durable is not None:
+        print(f"durable copy (untracked, NOT ignored -- commit it with the row): {durable}")
     return 0
 
 
