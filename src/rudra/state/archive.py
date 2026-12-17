@@ -286,6 +286,19 @@ def env_facts(cfg: Any) -> dict[str, Any]:
         # argument as max_invocation_seconds above. (Interim: OPEN-195 removes
         # the generated summary and this line with it.)
         "summary_max_tokens": getattr(agent, "summary_max_tokens", None),
+        # OPEN-205, on the identical argument to the two above. These two decide
+        # the SHAPE of what was measured, not merely a bound on it:
+        # `stable_prompt_head` (OPEN-194, default True) decides whether the
+        # mutable blocks sit in the cacheable system head or on the turn
+        # message, so every `cached_input_tokens` ratio and every
+        # `distinct_system_digests` count in this folder is unreadable without
+        # it; `window_from_server` (OPEN-193, default True) decides the window
+        # every "of the window" number -- the compaction trigger, the eviction
+        # threshold -- is measured against. OPEN-194's own A/B kept its
+        # independent variable in a FILENAME, in a gitignored directory
+        # (OPEN-204), and the filename is gone.
+        "stable_prompt_head": getattr(agent, "stable_prompt_head", None),
+        "window_from_server": getattr(agent, "window_from_server", None),
         "python": platform.python_version(),
         "platform": f"{platform.system()} {platform.release()}",
         "deepagents": _package_version("deepagents"),

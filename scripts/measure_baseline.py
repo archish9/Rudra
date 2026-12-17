@@ -32,11 +32,57 @@ from rudra.state.archive import archive_home, project_slug
 _HERE = Path(__file__).resolve().parent
 _SEED = _HERE / "baseline_project"
 _OUT = _HERE / "out"
+# OPEN-204: the DURABLE half. `_OUT` is gitignored (.gitignore:229), so every
+# summary written there was invisible to `git status` and one `git clean -xfd`
+# from gone -- which is how OPEN-196's `pre-r6` arms, OPEN-193-AB's six
+# summaries and OPEN-194's two baselines were all lost. This sibling is NOT
+# ignored, so an unstaged measurement shows up as untracked and is committed
+# with the row it belongs to (the `scripts/out/open203/evidence/` shape, which
+# needed a `git add -f` by hand -- made automatic rather than left to per-item
+# discipline that two items out of three forgot).
+_EVIDENCE = _HERE / "evidence"
 
 # Role model fields safe to surface -- an explicit allow-list, never the whole
 # model dict, because `api_key` may sit beside these (CLAUDE.md §8a: a baseline
 # summary is going to be pasted into a public GitHub issue).
 _MODEL_SAFE_FIELDS = ("provider", "model", "base_url")
+
+
+_ARM_ENV = "RUDRA_BASELINE_STABLE_PROMPT_HEAD"
+_ARM_TRUE = ("1", "true", "yes", "on")
+_ARM_FALSE = ("0", "false", "no", "off")
+
+
+def stable_prompt_head_arm() -> bool:
+    """Which OPEN-194 arm this baseline runs. Defaults to the PRODUCT default.
+
+    OPEN-205: an unset `RUDRA_BASELINE_STABLE_PROMPT_HEAD` used to render
+    `false` while Rudra ships the flag ON (`config/schema.py`), so a baseline
+    that forgot the variable silently measured the non-default product and
+    nothing in its output said which arm had run. The default is READ off the
+    dataclass field rather than copied as a literal, because a copied literal is
+    what drifted.
+
+    An unrecognised spelling RAISES rather than becoming an arm: this runs
+    before the first model call, so refusing costs nothing and guessing costs
+    the whole measurement.
+    """
+    import dataclasses
+
+    from rudra.config import AgentConfig
+
+    raw = os.environ.get(_ARM_ENV, "").strip().lower()
+    if not raw:
+        shipped = {f.name: f.default for f in dataclasses.fields(AgentConfig)}
+        return bool(shipped["stable_prompt_head"])
+    if raw in _ARM_TRUE:
+        return True
+    if raw in _ARM_FALSE:
+        return False
+    raise ValueError(
+        f"{_ARM_ENV}={raw!r} is not an arm: say one of "
+        f"{', '.join(_ARM_TRUE + _ARM_FALSE)}, or unset it for the product default"
+    )
 
 
 def _int(value: object, default: int = 0) -> int:
@@ -112,6 +158,22 @@ def _batching(meta: dict) -> dict:
     return out
 
 
+def _flags(meta: dict) -> dict:
+    """The prompt-shape and window arms the RUN recorded (OPEN-205).
+
+    Read off `meta.json`'s `env` block -- what actually ran -- not off the
+    harness's own intent. Absent is `None` and not `False`: an archive taken
+    before OPEN-205 records neither flag, and "off" and "unknown" are different
+    claims (the `cache_reads` rule, one block over).
+    """
+    env = meta.get("env")
+    env = env if isinstance(env, dict) else {}
+    return {
+        "stable_prompt_head": env.get("stable_prompt_head"),
+        "window_from_server": env.get("window_from_server"),
+    }
+
+
 def _status(task: dict) -> str:
     """The task's status, lowered. TaskStatus is a StrEnum serialised lowercase
     (loop/ledger.py:34-37 -- "done"/"blocked"), but the brief's fixtures wrote
@@ -177,6 +239,9 @@ def summarise(usage: dict, ledger: dict, meta: dict, prompts: list[dict]) -> dic
         },
         "roles": roles,
         "batching": _batching(meta),
+        # The arm this run was measured under, without which no cache ratio and
+        # no digest count in the row above means anything (OPEN-205).
+        "flags": _flags(meta),
         "models": _models(meta),
         "ledger": _ledger_summary(ledger),
         "files_touched_empty_on_done": _files_touched_empty_on_done(ledger),
@@ -205,11 +270,8 @@ def scaffold(project_dir: Path) -> Path:
         "context_tokens": int(os.environ.get("RUDRA_BASELINE_CONTEXT_TOKENS", "16384")),
         "timeout": int(os.environ.get("RUDRA_BASELINE_TIMEOUT", "900")),
         # OPEN-194's A/B knob: render [agent] stable_prompt_head per arm. A TOML
-        # bool is lowercase, so normalise whatever the env says to true/false.
-        "stable_prompt_head": "true"
-        if os.environ.get("RUDRA_BASELINE_STABLE_PROMPT_HEAD", "").strip().lower()
-        in ("1", "true", "yes", "on")
-        else "false",
+        # bool is lowercase, so the arm is spelled true/false here.
+        "stable_prompt_head": "true" if stable_prompt_head_arm() else "false",
     }
     template = (_SEED / "config.toml.template").read_text(encoding="utf-8")
     rendered = template.format(**values)
@@ -314,6 +376,131 @@ def build_report(project_dir: Path, archive_dir: Path | None, *, extra: dict | N
     return report
 
 
+# ---------------------------------------------------------------------------
+# OPEN-204: the curated, durable copy of one measurement.
+# ---------------------------------------------------------------------------
+
+# The artefacts every past row actually cited. Small, and complete enough that
+# `summarise` can be re-run against the folder to re-derive every number in it.
+_CURATED_JSON = ("meta.json", "usage.json", "ledger.json")
+
+# The debug-log kinds a row cites: the two measurements (`model_call`,
+# OPEN-201's `summary: true` among them; `notice`, every guard halt and retry)
+# plus `prompt` (OPEN-187), whose `system_digest` is OPEN-194's whole metric.
+# `ai_text` and `tool_call` carry uncapped payloads (trace/debug.py) and are
+# what makes a debug log large enough to look deletable.
+_EVIDENCE_KINDS = ("model_call", "notice", "prompt")
+
+_DEBUG_SLICE_NAME = "debug-slice.jsonl"
+
+
+def evidence_root() -> Path:
+    """Where the durable copy goes. Deliberately NOT under ``scripts/out/``."""
+    return _EVIDENCE
+
+
+def _curated_row(record: dict) -> dict:
+    """One debug row, small enough to keep forever.
+
+    A ``prompt`` record carries ``system_text`` only on the call where the head
+    changed, and that text is the ~10 k-char head the digest already identifies.
+    It is dropped -- and the drop is MARKED, because a copy that reads as
+    verbatim and is not is worse than a copy that says what it left out
+    (CLAUDE.md §8a: a wrong number is worse than a missing one).
+    """
+    if record.get("kind") != "prompt" or "system_text" not in record:
+        return record
+    trimmed = {k: v for k, v in record.items() if k != "system_text"}
+    trimmed["system_text_omitted"] = True
+    return trimmed
+
+
+def _write_debug_slice(debug_path: Path, destination: Path) -> bool:
+    """Filter one debug log down to the rows a row cites. False if unreadable."""
+    try:
+        text = debug_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    rows: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("kind") in _EVIDENCE_KINDS:
+            rows.append(json.dumps(_curated_row(record)))
+    try:
+        destination.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
+def curate_evidence(source: Path, destination: Path) -> list[str]:
+    """Copy one run's small artefacts out of ``source`` into ``destination``.
+
+    ``source`` is the archive copy or the live project tree -- ``_find_file``
+    answers both, so a run that died before ``close()`` and never archived is
+    still preserved. Returns the names written, sorted.
+
+    Never raises: this is the only copy of the measurement, and the summary it
+    belongs to has already been written by the time this runs.
+    """
+    source = Path(source)
+    destination = Path(destination)
+    written: list[str] = []
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return []
+    for name in _CURATED_JSON:
+        found = _find_file(source, name)
+        if found is None:
+            continue
+        try:
+            shutil.copy2(found, destination / name)
+        except OSError:
+            # One unreadable artefact is a gap, not a reason to drop the rest
+            # (archive.py's rule, one level out).
+            continue
+        written.append(name)
+    debug_path = _find_debug(source)
+    if debug_path is not None and _write_debug_slice(debug_path, destination / _DEBUG_SLICE_NAME):
+        written.append(_DEBUG_SLICE_NAME)
+    return sorted(written)
+
+
+def write_evidence(summary: dict, *, root: Path | None = None) -> Path | None:
+    """Write the durable copy of one measurement. Returns where, or None.
+
+    The summary is what a row quotes; the per-run folders are what lets a
+    session six weeks later check the quote. Each run's source is read off the
+    report itself -- the archive when it archived, the project tree when it did
+    not -- so this needs nothing `main` has not already written down.
+    """
+    base = Path(root) if root is not None else evidence_root()
+    destination = base / f"{summary.get('label', 'run')}-{summary.get('timestamp', '')}"
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / "summary.json").write_text(
+            json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError as error:
+        print(f"WARNING: could not write the durable copy: {error}", file=sys.stderr)
+        return None
+    for index, report in enumerate(summary.get("runs") or []):
+        if not isinstance(report, dict):
+            continue
+        source = report.get("archive_path") or report.get("project_dir")
+        if not source:
+            continue
+        curate_evidence(Path(source), destination / f"run{report.get('repeat_index', index)}")
+    return destination
+
+
 def _spread(reports: list[dict]) -> dict:
     """min / max / mean / range of ``wall_seconds`` over the archived runs.
 
@@ -391,6 +578,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     root.mkdir(parents=True, exist_ok=True)
 
+    # Read ONCE, before the first run: an arm that changed mid-measurement is
+    # not a measurement, and an unrecognised spelling must stop here rather than
+    # after the first model call.
+    requested_arm = stable_prompt_head_arm()
+
     reports: list[dict] = []
     for index in range(args.repeat):
         project_dir = root / f"{args.label}-run{index}"
@@ -411,6 +603,10 @@ def main(argv: list[str] | None = None) -> int:
             extra={
                 "label": args.label,
                 "repeat_index": index,
+                # What the HARNESS asked for, beside `flags`, which is what the
+                # RUN recorded. Two sources on purpose: a disagreement means the
+                # flag never reached the product (OPEN-207's class of defect).
+                "stable_prompt_head_requested": requested_arm,
                 "return_code": return_code,
                 "project_dir": str(project_dir),
                 "console_log": str(console_log),
@@ -423,6 +619,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = {
         "label": args.label,
         "timestamp": timestamp,
+        "stable_prompt_head_requested": requested_arm,
         "repeat": args.repeat,
         "request": request,
         "runs": reports,
@@ -431,6 +628,11 @@ def main(argv: list[str] | None = None) -> int:
     out_path = _OUT / f"baseline-{args.label}-{timestamp}.json"
     out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"written: {out_path}")
+    # The durable second copy (OPEN-204). Written LAST, so a failure here cannot
+    # cost the working copy above, and never fatal for the same reason.
+    durable = write_evidence(summary)
+    if durable is not None:
+        print(f"durable copy (untracked, NOT ignored -- commit it with the row): {durable}")
     return 0
 
 

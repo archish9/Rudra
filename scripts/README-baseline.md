@@ -22,10 +22,25 @@ This is a **measurement, not a feature**. The one testable unit is
 - `scripts/out/baseline-<label>-<timestamp>-run<i>.console.log` — each run's
   console output, written **outside** the project on purpose: the agent's
   virtual filesystem would otherwise read its own log as a project file.
+- `scripts/evidence/<label>-<timestamp>/` — **the durable copy (OPEN-204).**
+  `summary.json`, plus `run<i>/` holding that run's `meta.json`, `usage.json`,
+  `ledger.json` and `debug-slice.jsonl` (the `model_call`, `notice` and `prompt`
+  rows only, with each `prompt` row's ~10 k-char `system_text` dropped and the
+  drop marked `system_text_omitted`). Small enough to keep forever —
+  `scripts/out/open203/evidence/` is 256 KB for a whole item — and complete
+  enough that `summarise()` re-run against `run<i>/` re-derives every number in
+  `summary.json`.
 
-`scripts/out/` is gitignored. The summary JSON is **not committed**; its
-headline numbers go into the design spec's "Baseline (measured)" section and
-the `TODO.md` OPEN-196 row, because every later plan cites them.
+Everything under `scripts/out/` is **gitignored** (`.gitignore:229`) and is
+working state only. **`scripts/evidence/` is not** — a finished measurement
+shows up as untracked in `git status`, and **it is committed with the row that
+cites it.** That is the whole of OPEN-204: three measured items (OPEN-196's
+`pre-r6` arms, OPEN-193-AB's six summaries + `REPORT.md` + `ab_final.json`,
+OPEN-194's two baselines) lost their raw evidence to this directory being
+silent, so each of those rows now carries its own numbers as claims with
+nothing behind them. The headline numbers still go into the design spec's
+"Baseline (measured)" section and the `TODO.md` row, because every later plan
+cites them — but the row is no longer the only copy.
 
 ## The Vaayu configuration this baseline is valid against
 
@@ -73,7 +88,17 @@ records the `max_seq_len` / `ceiling_source` that run saw.
 
 ## How to read the summary
 
-The reading order is `CLAUDE.md` §8a's own — follow it in this order:
+**Read `flags` before any of it (OPEN-205).** `flags.stable_prompt_head` and
+`flags.window_from_server` are the arms the RUN recorded in its own `meta.json`;
+`stable_prompt_head_requested` beside them is what the harness asked for. The
+first decides whether the mutable blocks sat in the cacheable system head or on
+the turn message, so **no cache ratio and no digest count below means anything
+without it**; the second decides the window every "of the window" number is
+measured against. `null` means an archive older than OPEN-205 — which is *not*
+the same claim as `false`. **The two disagreeing means the flag never reached
+the product**, which is the class of defect OPEN-207 was.
+
+Then the reading order is `CLAUDE.md` §8a's own — follow it in this order:
 
 1. **`run.suspended_seconds` first.** It is the only true wall clock in the
    project; every other number is blind to suspension (laptop asleep, process
@@ -97,6 +122,17 @@ The reading order is `CLAUDE.md` §8a's own — follow it in this order:
 7. **`files_touched_empty_on_done`** — *the single highest-signal line.* Any
    value > 0 means a coder invocation was dispatched, paid for, and wrote
    nothing. Read the plan, not the loop.
+
+## Which arm ran
+
+    RUDRA_BASELINE_STABLE_PROMPT_HEAD=false python scripts/measure_baseline.py ...
+
+**Unset is the PRODUCT default** (`stable_prompt_head = true`), read off the
+`AgentConfig` field itself rather than copied as a literal — a copied literal is
+exactly what drifted: until OPEN-205 an unset variable rendered `false`, so a
+baseline that forgot the variable silently measured the non-default product.
+An unrecognised spelling **raises before the first model call** rather than
+becoming an arm.
 
 ## What voids a baseline
 
