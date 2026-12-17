@@ -1,0 +1,31 @@
+{
+  "request": "The package `widgets/` contains 13 modules named w00 through w12. Produce a SINGLE documentation file `docs/REGISTRY.md` (create the `docs/` directory). For EVERY module, in order from w00, write a section `## wNN` containing exactly two things: (1) its identity token -- the exact string that module's `register_wNN()` returns, which is NOT derivable from the module name, so you must READ each module to recover it; and (2) one sentence describing what that module's methods compute. Put everything in the one file `docs/REGISTRY.md` -- do NOT create any per-module files and do NOT create a registry.py or any code. Read every module in full; do not guess a token. The file is correct only when all 13 sections are present with the exact tokens.",
+  "saved_at": "2026-12-17T09:42:55+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "The package `widgets/` contains 13 modules named w00 through w12. Produce a SINGLE documentation file `docs/REGISTRY.md` (create the `docs/` directory). For EVERY module, in order from w00, write a section `## wNN` containing exactly two things: (1) its identity token -- the exact string that module's `register_wNN()` returns, which is NOT derivable from the module name, so you must READ each module to recover it; and (2) one sentence describing what that module's methods compute. Put everything in the one file `docs/REGISTRY.md` -- do NOT create any per-module files and do NOT create a registry.py or any code. Read every module in full; do not guess a token. The file is correct only when all 13 sections are present with the exact tokens.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "docs/REGISTRY.md"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [
+        "the tester ended without calling run_tests"
+      ],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 3039.0486602089986,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

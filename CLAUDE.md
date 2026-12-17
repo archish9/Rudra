@@ -487,7 +487,48 @@ src/rudra/
 │                             _StreamingCallbackHandler nor
 │                             _V2StreamingCallbackHandler, so attaching it cannot
 │                             turn the `.invoke` into a stream — pinned. Debug
-│                             log only; usage.json is untouched
+│                             log only; usage.json is untouched. `create_
+│                             summarization_middleware` is NO LONGER the
+│                             construction path — summary_cutoff.py's
+│                             `build_summarizer` is (see below)
+│                           · summary_cutoff.py — BOTH stacks (OPEN-203). The
+│                             ONE decision Rudra overrides in the summarizer:
+│                             the cutoff index. `_find_token_based_cutoff`
+│                             picks the earliest index whose SUFFIX fits `keep`;
+│                             `_find_safe_cutoff_point` then walks that index
+│                             BACKWARD to the AIMessage owning the matching
+│                             tool_calls, so when one turn fans out N parallel
+│                             tool calls the cutoff collapses to 1 and the ONLY
+│                             message compaction can shed is the opening
+│                             HumanMessage — the verbatim task. Measured: 4 such
+│                             compactions, ~610 s of a 4,249 s run, each shedding
+│                             ~4 % and leaving the tail still over the trigger,
+│                             so the next turn repeated it. `keep` IS NOT THE
+│                             LEVER — every index inside one batch collapses to
+│                             the same AIMessage whatever `keep` is.
+│                             TailAware's rule: a cutoff whose PRESERVED TAIL is
+│                             still over the trigger returns 0, which is
+│                             deepagents' own "can't summarize" branch — no
+│                             model call, nothing shed, task prompt intact. The
+│                             tail is counted with `_partial_token_counter`
+│                             (scaling OFF), never via `_should_summarize`,
+│                             whose `_should_summarize_based_on_reported_tokens`
+│                             reads the PRE-compaction `usage_metadata` and
+│                             would refuse the real compaction too — pinned.
+│                             `name` is OVERRIDDEN back to
+│                             "SummarizationMiddleware": the base returns
+│                             `type(self).__name__` for a SUBCLASS, so without
+│                             it the replace-by-name seam becomes a JOIN.
+│                             `build_summarizer` restates no upstream default —
+│                             every one comes from compute_summarization_
+│                             defaults, pinned field-by-field against a
+│                             factory-built instance. Does NOT pin the task
+│                             prompt against a compaction that sheds real
+│                             content too; that needs OPEN-202's two summarizer
+│                             paths unified first (boundary pinned by a test).
+│                             Records `summaries_refused` + a `summary-cutoff`
+│                             NOTICE; a refusal makes no call, so nothing else
+│                             can show it
 ├── tools/                  EVERY tool the model can call, and nothing else:
 │                           interaction (record_fact · ask_user) · git_tools ·
 │                           testing_tools · memory_tools (remember ·
@@ -709,7 +750,7 @@ anything.
 | `run/repl_history` | volatile | `cli_repl.build_session` | prompt_toolkit | Per project. A read-only project loses history, never the REPL |
 | `run/transcripts/<id>.jsonl` | volatile | `trace/transcript.py`, every run | humans, `rudra log` | One JSON object per `TraceEvent`, appended and flushed per event. Payloads capped at 2000 chars, newest 20 runs kept. Written by default — safe only because redaction happens where the event is built, not in the renderer |
 | `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries three kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok, and `summary` — true only for the compaction summariser's own call, OPEN-201), `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard) and `{"kind": "prompt"}` (OPEN-187: role, `system_digest`, `system_chars`, `system_changed`, `tail_text`, and the `system_text` only when the digest changed; `[agent] prompt_log` / `--no-prompt-log` turns it off). `_JsonLines.format` promotes `record.event` to the top level |
-| `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, truncations (output-cap cutoffs, OPEN-190), plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
+| `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, truncations (output-cap cutoffs, OPEN-190), plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, `summaries_refused`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
 | `run/artifacts/` | volatile | deepagents eviction + summarization | the agent, via `/artifacts/` | Kept out of the project by `artifacts_root` |
 | `memory/export/` | durable | `rudra memory export` | `rudra memory import` | The portable markdown copy. `exporter.export_palace` is **not** used — it resolves collection and backend from the user's global config |
 | `memory/palace/` | volatile | `rudra.memory.store` | `rudra.memory.store` | ChromaDB, project-scoped. Opened only through `MemoryStore`; a failure degrades loudly and never fails a task |
@@ -785,7 +826,7 @@ making it real (three of four inherited mechanisms were present and inert before
 
 | Mechanism | Origin | State |
 |---|---|---|
-| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role. By default (`[agent] window_from_server`, OPEN-193) the window is the server's advertised **safe** window (`safe_prefix_chain`, else 0.75 × `max_seq_len`) via `context/budget.py::safe_window_for` + `effective_context_tokens`, which clamps a too-large `context_tokens` down; a server advertising nothing derives nothing and the raw key is used. Its **summary output** is capped at `[agent] summary_max_tokens` (default 250, 0 disables) by `middleware/summary_cap.py`, which replaces the inherited summarizer by name (OPEN-191, interim — OPEN-195 deletes it) |
+| Auto-summarization at 85% of the window | inherited | Real since `context_tokens` is declared per role. By default (`[agent] window_from_server`, OPEN-193) the window is the server's advertised **safe** window (`safe_prefix_chain`, else 0.75 × `max_seq_len`) via `context/budget.py::safe_window_for` + `effective_context_tokens`, which clamps a too-large `context_tokens` down; a server advertising nothing derives nothing and the raw key is used. **"Of the window" is measured over the conversation PLUS the system message PLUS the tool schemas** — `_count_tokens` (deepagents `summarization.py`) prepends `request.system_message` and passes `tools=`, so Rudra's own prompt is inside the number the trigger is compared against, while compaction can only shed the conversation. Its **summary output** is capped at `[agent] summary_max_tokens` (default 250, 0 disables) by `middleware/summary_cap.py`, which replaces the inherited summarizer by name (OPEN-191, interim — OPEN-195 deletes it). Its **cutoff** is guarded by `middleware/summary_cutoff.py` (OPEN-203): a compaction whose preserved tail would still be over the trigger is refused outright — no model call — because a backward-walked cutoff on a parallel tool-call fan-out can shed nothing but the opening task prompt |
 | Tool-result eviction to `/artifacts/` | inherited | Real since a derived threshold is passed |
 | `compact_conversation` | inherited | Registered for the coder and tester only. Control plane — outside `CONTROL_PLANE_TOOLS` the gate denies it |
 | Artifacts kept out of the user's repo | **designed** | `artifacts_root="/artifacts"` |
@@ -805,7 +846,14 @@ summarization trigger and the eviction threshold.
 facts and the merged planning methodology are a fixed cost paid on every call, and
 no mechanism here trims them. Two parts are priced individually (`recall_chars`,
 `tree_chars`); the gap is the *total*. Summarization compacts the *conversation*;
-the prompt is rebuilt in full each time.
+the prompt is rebuilt in full each time. **And the prompt is counted into the
+summarization trigger anyway** (`_count_tokens` prepends the system message and
+counts the tool schemas), so a large head brings compaction forward against a
+conversation that is not itself large — the one lever compaction has, over the
+one cost it cannot touch. OPEN-203 measured the real coder head at 10,751 chars
+and 10 tool schemas = 5,403 approximate tokens, against Arm A's 13,926 trigger:
+real, and on that run **not** what fired. Do not reason from the trigger to a
+cause without reading `prompt`/`model_call` records.
 
 **The compaction count is tool-driven only** — deepagents' automatic
 summarization fires without passing through any Rudra middleware, so
@@ -1097,6 +1145,7 @@ project is gone:
 | Which call missed the cache? | `debug-<id>.jsonl` | `"kind": "model_call"` → `cached_tokens` answers *which* call, where the role total only answers *how much* |
 | Which call was slow? | `debug-<id>.jsonl` | `"kind": "model_call"`, including the AGENTS.md summariser's as role `summariser` |
 | What did a compaction cost? | `debug-<id>.jsonl` | `"kind": "model_call"` with `"summary": true` (OPEN-201) — the automatic summariser's own call, tagged with the **agent's** role, so sum them per role for the compaction wall and subtract them to read the agent's own. **Not in `usage.json`**: not in `roles.<role>.seconds`/`calls`/`truncations`, and `compactions` is still the tool-driven counter (§5a). No such record on a run that never compacted — but also none on a pre-OPEN-201 Rudra, which is a different claim; check `meta.json` for the version |
+| Did a compaction shed anything? | `debug-<id>.jsonl` · `usage.json` | Read the `summary: true` record's `input_tokens` against the agent's NEXT own call: a summary whose input is ~1 k and is followed by a 25 k call shed nothing (OPEN-203's shape). Since OPEN-203 Rudra refuses those — `roles.<role>.summaries_refused` counts them and a `summary-cutoff` NOTICE names the tokens it declined to shed and the tail it would have left. **A non-zero count is the guard working, not a fault**; a count that climbs on every turn of one invocation means the conversation is one unsheddable batch, and the lever is the window, not this guard |
 | Was a reply cut off? | `usage.json` · `debug-<id>.jsonl` | `roles.<role>.truncations` counts output-cap truncations (OPEN-190); `"kind": "model_call"` with `"truncated": true` says WHICH call, and a `truncated` NOTICE names the role. **A non-zero coder count means raise its cap, not blame the model** — the cap is one Rudra set. A record carrying BOTH `truncated` and `summary` is the 250-token summary cap biting; it is expected (the measured summaries were 555–595 tokens uncapped) and is deliberately absent from `roles.<role>.truncations` and from the NOTICE — read it as evidence for OPEN-195, not as a cut-off reply |
 | Which invocation was the runaway? | `debug-<id>.jsonl` | `"kind": "subagent_done"` — sort by `seconds`, then read `tools` |
 | What was it thinking? | `debug-<id>.jsonl` | `"kind": "tool_call"` / `"ai_text"`, uncapped. With `--stream`, `ai_text` is one record per LINE — join consecutive records of one role+namespace |

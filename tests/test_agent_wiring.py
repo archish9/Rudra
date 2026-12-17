@@ -159,7 +159,16 @@ def test_planner_passes_its_built_stack_to_create_deep_agent(monkeypatch, tmp_pa
     ]
     assert [type(m).__name__ for m in captured["middleware"]] == expected
     assert "FilesystemMiddleware" in expected
-    assert "_DeepAgentsSummarizationMiddleware" in expected
+    # Since OPEN-203 the summarizer is Rudra's own subclass of the deepagents
+    # one, so the CLASS name changed. What must not change is the `.name` it
+    # reports: that is what makes `_apply_custom_middleware` replace
+    # deepagents' summarizer rather than join it, and a subclass reports
+    # `type(self).__name__` unless it overrides the property.
+    assert "TailAwareSummarizationMiddleware" in expected
+    summarizers = [
+        m for m in captured["middleware"] if getattr(m, "name", None) == "SummarizationMiddleware"
+    ]
+    assert len(summarizers) == 1
 
 
 def test_planner_puts_the_permission_gate_first(monkeypatch, tmp_path):

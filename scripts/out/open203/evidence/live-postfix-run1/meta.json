@@ -1,0 +1,69 @@
+{
+  "meta_version": 1,
+  "run_id": "faeb7a6e353d",
+  "project_path": "/private/var/folders/pk/7v7b_vcj38d4rf0m9vk0bq6r0000gn/T/open193_ab/runs_v2/pilot-v2-A-m13",
+  "project_slug": "pilot-v2-A-m13-15c7e733",
+  "rudra_version": "0.2.0",
+  "models": {
+    "coder": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "tester": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "default": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "reviewer": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "planner": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    }
+  },
+  "env": {
+    "mode": "auto",
+    "interactive": false,
+    "shell": true,
+    "shell_in_auto": true,
+    "verbose": false,
+    "debug_log": true,
+    "max_fix_attempts": 3,
+    "max_questions": 5,
+    "max_invocation_seconds": 1200,
+    "summary_max_tokens": 250,
+    "python": "3.13.11",
+    "platform": "Darwin 25.6.0",
+    "deepagents": "0.7.4",
+    "executable": "/Users/archish/Documents/ai-ml/Rudra/.venv/bin/python3"
+  },
+  "batching": {
+    "https://a.taila2bfc0.ts.net/v1": {
+      "concurrency": 1,
+      "max_seq_len": 32768,
+      "ceiling_source": "data.0.max_seq_len",
+      "safe_window": 25101,
+      "safe_window_source": "data.0.safe_prefix_chain.tokens"
+    }
+  },
+  "archived_at": 1797496968.7518551,
+  "files": [
+    "usage.json",
+    "ledger.json",
+    "verify.log",
+    "permissions.jsonl",
+    "tests.log",
+    "debug-faeb7a6e353d.jsonl",
+    "transcript.jsonl"
+  ]
+}

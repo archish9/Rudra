@@ -63,11 +63,11 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from deepagents.middleware.summarization import create_summarization_middleware
 from langchain_core.callbacks.base import BaseCallbackHandler
 
 from rudra.context.middleware import cache_read_from, log_model_call
 from rudra.llm.providers import PROVIDERS
+from rudra.middleware.summary_cutoff import build_summarizer
 
 SUMMARY_MIDDLEWARE_NAME = "SummarizationMiddleware"
 """The name the replacement matches on. Verified: the deepagents wrapper
@@ -241,7 +241,14 @@ def _recording(model: Any, role: str) -> Any:
 
 
 def capped_summarization_middleware(
-    model: Any, backend: Any, *, max_tokens: int, provider: str, role: str
+    model: Any,
+    backend: Any,
+    *,
+    max_tokens: int,
+    provider: str,
+    role: str,
+    usage: Any = None,
+    trace: Any = None,
 ) -> Any:
     """A `SummarizationMiddleware` whose summary model is capped at `max_tokens`
     and whose summary call is logged as a `model_call` record.
@@ -266,11 +273,15 @@ def capped_summarization_middleware(
     middleware`'s model is (`subagents/build.py`): a default silently drops the
     record from any stack whose caller forgot, which is the §8a failure this
     item exists to close.
+
+    `usage`/`trace` carry OPEN-203's refusal record. Optional, and read
+    defensively by the middleware itself, because a context built outside a
+    full run carries neither.
     """
     entry = PROVIDERS.get(provider)
     if max_tokens > 0 and entry is not None:
         model = entry.bind_output_cap(model, max_tokens)
-    return create_summarization_middleware(_recording(model, role), backend)
+    return build_summarizer(_recording(model, role), backend, role=role, usage=usage, trace=trace)
 
 
 __all__ = [

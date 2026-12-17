@@ -1,0 +1,263 @@
+"""Refuse a compaction that sheds nothing worth a model call (OPEN-203).
+
+**The measured failure.** A subagent invocation whose first turn fans out N
+parallel tool calls is already over the trigger before its SECOND model call,
+and the only cutoff available then sheds the opening task prompt and nothing
+else. Run `77e3d0440c40` (Arm A of `scripts/out/open193-ab/gen_and_run_v2.py`,
+Vaayu, 2026-12-17) paid for four such compactions -- 148.33 / 153.52 / 150.66 /
+157.23 s, ~610 s of a 4,249 s run -- each shedding ~4 % of the conversation and
+leaving the tail still over the trigger, so the next turn did it again. One of
+them replaced the tester's verbatim task request with a <=250-token summary of
+it: `scripts/out/open203/evidence/77e3d0440c40-t1-tester.md`, 1,440 bytes, one
+message.
+
+**Why it happens, traced to the line.** `_find_token_based_cutoff`
+(`langchain/agents/middleware/summarization.py:637`) binary-searches for the
+earliest message index whose suffix fits the `keep` budget. When the whole tail
+is one `AIMessage` plus its N `ToolMessage` replies, every candidate index
+lands inside that batch, and `_find_safe_cutoff_point` (`:763`) then walks the
+index BACKWARD to the `AIMessage` that owns the matching `tool_calls` -- so a
+cutoff chosen to retain 1,638 tokens becomes a cutoff that retains all 20,548
+of them. `messages[:1]` is the opening `HumanMessage`, so that is the entire
+offload.
+
+**`keep` is not the lever.** Any landing index inside a single fan-out batch
+collapses to the same owning `AIMessage`, whatever `keep` is set to. Raising it
+changes which index the search picks and not which index the walk returns.
+
+**The rule.** A compaction exists to bring the request back under the trigger.
+If the tail it would preserve is STILL over the trigger, it has not done that,
+the next turn will summarize again, and the model call bought nothing -- so it
+does not happen. Returning 0 is deepagents' own "can't summarize" branch
+(`awrap_model_call`: `if cutoff_index <= 0: return await handler(...)`), which
+calls the model with the messages untouched, so the verbatim task prompt
+survives and no summary is decoded.
+
+**What this does NOT do.** It does not pin the task prompt against a
+compaction that sheds the conversation along with it; that one is compaction
+working as designed. The boundary is pinned by
+`test_a_real_compaction_does_still_shed_the_task_prompt`, which also records
+why a durable pin is out of scope here (it needs OPEN-202's two summarizer
+paths unified first).
+
+**The overflow path is unchanged.** When `should_summarize` is true,
+`awrap_model_call` reaches the handler with no `ContextOverflowError` guard
+around it, and a refused cutoff sends the same ~25 k conversation the
+unrefused one would have sent after shedding ~4 % of it. So a genuinely
+over-budget request raises exactly as it did before -- this guard neither
+rescues nor worsens it.
+
+**Why the tail is counted without provider-reported scaling.** The obvious
+spelling -- ask `_should_summarize` whether the tail would still trigger --
+is wrong, and measurably so. `_should_summarize_based_on_reported_tokens`
+(`:561`) reads the last `AIMessage`'s `usage_metadata["total_tokens"]`, which
+is what the provider billed for the call made BEFORE compaction; on a REAL
+compaction the preserved tail is 153 tokens and carries a reported 26,219, so
+that path refuses the very compaction this guard must allow. The counter used
+here is `_partial_token_counter`, the one the binary search itself uses, with
+`use_usage_metadata_scaling=False`. Pinned by
+`test_the_guard_reads_the_tail_without_provider_reported_scaling`.
+
+**Why Rudra builds the class rather than calling the factory.**
+`create_summarization_middleware` (`deepagents/middleware/summarization.py:1601`)
+takes no `trigger`/`keep` and exposes no seam for the cutoff, so there is
+nothing to pass; the public `SummarizationMiddleware` class does take them.
+This module therefore constructs that class with exactly the arguments the
+factory would have chosen -- every one of them read from upstream's own
+`compute_summarization_defaults`, never restated as a literal -- and
+`test_the_guarded_summarizer_keeps_every_upstream_default` compares a
+Rudra-built instance field by field against a factory-built one, so the two
+cannot drift (CLAUDE.md lesson 4).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from deepagents.middleware.summarization import (
+    DEEPAGENTS_DEFAULT_SUMMARY_PROMPT,
+    SummarizationMiddleware,
+    compute_summarization_defaults,
+)
+from langchain_core.messages.utils import count_tokens_approximately
+
+logger = logging.getLogger(__name__)
+
+SUMMARY_CUTOFF_NOTICE = "summary-cutoff"
+"""The NOTICE name a refused compaction is announced under (CLAUDE.md §8a)."""
+
+SUMMARY_MIDDLEWARE_NAME = "SummarizationMiddleware"
+"""The name deepagents matches on when it replaces its own summarizer.
+
+Declared here as well as in `summary_cap.py` because this class is the reason
+it is load-bearing: `_DeepAgentsSummarizationMiddleware.name` returns
+`type(self).__name__` for a SUBCLASS (`summarization.py:495-506`), so without
+the override below a Rudra summarizer stops matching and
+`_apply_custom_middleware` JOINS deepagents' own instead of replacing it --
+two summarizers, every conversation summarized twice.
+"""
+
+
+class TailAwareSummarizationMiddleware(SummarizationMiddleware):
+    """deepagents' summarizer, minus the compactions that shed nothing.
+
+    Overrides exactly one decision -- the cutoff index -- and leaves the
+    trigger, the keep budget, the summary prompt, the offload and the
+    arg-truncation pass as upstream built them.
+    """
+
+    def __init__(
+        self,
+        model: Any,
+        *,
+        backend: Any,
+        role: str,
+        usage: Any = None,
+        trace: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(model, backend=backend, **kwargs)
+        self.role = role
+        self.usage = usage
+        self.trace = trace
+
+    @property
+    def name(self) -> str:
+        """Still `SummarizationMiddleware`, so the replace-by-name seam holds.
+
+        See `SUMMARY_MIDDLEWARE_NAME` -- the base class deliberately reports
+        `type(self).__name__` for subclasses, which would turn Rudra's
+        replacement into a second summarizer.
+        """
+        return SUMMARY_MIDDLEWARE_NAME
+
+    def _trigger_token_threshold(self) -> int | None:
+        """The smallest token count that would trigger a compaction, or None.
+
+        Clauses are OR-ed (`_normalize_trigger`), so the smallest threshold
+        across them is the one that fires first. A clause carrying any
+        condition other than `tokens`/`fraction` is skipped rather than
+        guessed at: its token bound is gated on something this method cannot
+        evaluate, and over-reading it would refuse real compactions. None
+        means "no token-shaped trigger", and the guard then does nothing.
+        """
+        limit = self._get_profile_limits()
+        thresholds: list[int] = []
+        for clause in self._lc_helper._trigger_clauses:
+            if set(clause) - {"tokens", "fraction"}:
+                continue
+            if "tokens" in clause:
+                thresholds.append(int(clause["tokens"]))
+            if "fraction" in clause and limit is not None:
+                thresholds.append(max(1, int(limit * clause["fraction"])))
+        return min(thresholds) if thresholds else None
+
+    def _tail_tokens(self, messages: list[Any]) -> int:
+        """`messages` counted the way the cutoff search counts them.
+
+        `_partial_token_counter` is `token_counter` with
+        `use_usage_metadata_scaling=False`; see this module's docstring for
+        why the scaled counter cannot be used here.
+        """
+        return self._lc_helper._partial_token_counter(messages)
+
+    def _determine_cutoff_index(self, messages: list[Any]) -> int:
+        """Upstream's cutoff, unless shedding at it would buy nothing."""
+        cutoff = super()._determine_cutoff_index(messages)
+        if cutoff <= 0:
+            return cutoff
+        threshold = self._trigger_token_threshold()
+        if threshold is None:
+            return cutoff
+        tail = self._tail_tokens(messages[cutoff:])
+        if tail < threshold:
+            return cutoff
+        self._announce_refusal(
+            shed=self._tail_tokens(messages[:cutoff]),
+            tail=tail,
+            threshold=threshold,
+            shed_messages=cutoff,
+            kept_messages=len(messages) - cutoff,
+        )
+        return 0
+
+    def _announce_refusal(
+        self,
+        *,
+        shed: int,
+        tail: int,
+        threshold: int,
+        shed_messages: int,
+        kept_messages: int,
+    ) -> None:
+        """Count and say that a compaction was declined (CLAUDE.md §8a).
+
+        The NOTICE carries both token counts and the threshold they were
+        judged against, because the count alone cannot be checked: a false
+        positive here is a REFUSED REAL COMPACTION, and the only way to see
+        one is to read what it would have shed against what it would have
+        left. Both halves swallow their own failure -- a run that did its
+        work must not be reported failed because a log line could not be
+        written.
+        """
+        try:
+            if self.usage is not None:
+                self.usage.record_summary_refused(self.role)
+        except Exception:  # noqa: BLE001 - bookkeeping may never end a run
+            logger.debug("summary refusal not counted", exc_info=True)
+        try:
+            if self.trace is not None:
+                self.trace.notice(
+                    f"declined a compaction: the safe cutoff sheds only "
+                    f"{shed_messages} message(s) / {shed} tokens and leaves "
+                    f"{kept_messages} message(s) / {tail} tokens, still over "
+                    f"the {threshold}-token trigger, so the next turn would "
+                    f"summarize again -- nothing was summarized and nothing "
+                    f"was offloaded",
+                    role=self.role,
+                    name=SUMMARY_CUTOFF_NOTICE,
+                )
+        except Exception:  # noqa: BLE001 - same rule
+            logger.debug("summary refusal not announced", exc_info=True)
+
+
+def build_summarizer(
+    model: Any,
+    backend: Any,
+    *,
+    role: str,
+    usage: Any = None,
+    trace: Any = None,
+) -> TailAwareSummarizationMiddleware:
+    """A `TailAwareSummarizationMiddleware` with upstream's own defaults.
+
+    The stand-in for `create_summarization_middleware`: same model, same
+    backend, same `trigger`/`keep`/`truncate_args_settings` from
+    `compute_summarization_defaults`, same summary prompt, and the same
+    `trim_tokens_to_summarize=None` that factory passes (its parameter
+    default, which disables the pre-summary trim the CLASS default would
+    apply). Nothing here is a restated literal.
+    """
+    defaults = compute_summarization_defaults(model)
+    return TailAwareSummarizationMiddleware(
+        model,
+        backend=backend,
+        role=role,
+        usage=usage,
+        trace=trace,
+        trigger=defaults["trigger"],
+        keep=defaults["keep"],
+        token_counter=count_tokens_approximately,
+        summary_prompt=DEEPAGENTS_DEFAULT_SUMMARY_PROMPT,
+        trim_tokens_to_summarize=None,
+        truncate_args_settings=defaults["truncate_args_settings"],
+    )
+
+
+__all__ = [
+    "SUMMARY_CUTOFF_NOTICE",
+    "SUMMARY_MIDDLEWARE_NAME",
+    "TailAwareSummarizationMiddleware",
+    "build_summarizer",
+]

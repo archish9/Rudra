@@ -92,6 +92,11 @@ def test_recording_accumulates_per_role():
         # Added by OPEN-103: calls to a shell or completion tool the agent
         # does not have, answered with the route instead of the tool list.
         "tool_routes_answered": 0,
+        # Added by OPEN-203: automatic compactions refused for shedding
+        # nothing worth a model call. Always present for the same reason as
+        # every refusal above -- a key that appears only on runs that refused
+        # one is a key every reader of usage.json has to guard.
+        "summaries_refused": 0,
         # Added by OPEN-104: writes refused for being a file whose only
         # content announces the work is finished.
         "completion_files_refused": 0,
@@ -419,6 +424,7 @@ def test_seconds_per_call_is_never_stored() -> None:
         "planner_halts",
         "planner_writes_refused",
         "tool_routes_answered",
+        "summaries_refused",
         "completion_files_refused",
         "scratch_writes_refused",
         "installs_refused",
