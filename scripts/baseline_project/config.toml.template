@@ -30,6 +30,11 @@ timeout        = {timeout}
 # OPEN-194 A/B knob (RUDRA_BASELINE_STABLE_PROMPT_HEAD). Off is byte-for-byte
 # the pre-OPEN-194 prompt; on moves the mutable blocks onto the turn message.
 stable_prompt_head = {stable_prompt_head}
+# OPEN-208: richer seeds (e.g. unitbox) have longer coder invocations than
+# tempconv; raised from the 1200 s default so a slow concurrency-1 Vaayu
+# invocation does not trip the per-invocation span deadline and yield a
+# discardable run. Raising a ceiling only — harmless for the tempconv baseline.
+max_invocation_seconds = {max_invocation_seconds}
 
 [tools]
 shell              = true

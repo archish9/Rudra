@@ -1,0 +1,20 @@
+Build a small Python package called `unitbox`, a command-line unit converter.
+
+Requirements:
+- A core module holding a registry that maps each supported unit to how it
+  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`
+  function that converts within one category and raises a clear error when the
+  two units are in different categories or either unit is unknown.
+- Support three categories: temperature (celsius, fahrenheit, kelvin — note these
+  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass
+  (gram, kilogram, pound).
+- A command-line entry point `unitbox` registered via `[project.scripts]` in
+  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits
+  non-zero with a message on bad input.
+- pytest tests that cover: a known conversion in each category, the round-trip
+  property (convert a value across and back returns the original within
+  tolerance), a cross-category conversion error, and an unknown-unit error.
+- A minimal `pyproject.toml` so the package installs, the console script works,
+  and the tests run.
+
+Make the tests pass.

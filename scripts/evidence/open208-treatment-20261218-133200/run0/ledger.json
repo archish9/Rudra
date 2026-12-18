@@ -1,0 +1,97 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-18T09:22:23+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write the core module (src/unitbox/__init__.py) with a registry mapping each unit to its conversion factor and offset relative to the base unit (celsius for temperature, meter for length, gram for mass), and a convert(value, from_unit, to_unit) function that converts via the base unit, raises UnitboxError for unknown units, and raises UnitboxError for cross-category conversions.",
+      "status": "done",
+      "attempts": 3,
+      "files_touched": [
+        "pyproject.toml",
+        "src/unitbox.egg-info/PKG-INFO",
+        "src/unitbox.egg-info/SOURCES.txt",
+        "src/unitbox.egg-info/dependency_links.txt",
+        "src/unitbox.egg-info/entry_points.txt",
+        "src/unitbox.egg-info/top_level.txt",
+        "src/unitbox/__init__.py",
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": "8320803c89213743",
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 2057.537254291001,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write the CLI entry point (src/unitbox/__main__.py) using argparse to accept VALUE FROM TO as positional arguments, print the converted value on success, and exit non-zero with a message to stderr on UnitboxError or ValueError.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "src/unitbox/__main__.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 211.69399912500012,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write pytest tests (tests/test_unitbox.py) covering: a known conversion in each category (temperature, length, mass), round-trip property using pytest.approx tolerance, cross-category conversion error via pytest.raises, and unknown-unit error via pytest.raises.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and nothing needed writing: this task's work was already in place, and the gate passes over the whole project with its tests run (12 run).",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 165.69481604199973,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write pyproject.toml with [project] metadata (name=unitbox), [project.scripts] entry point (unitbox=unitbox.__main__:main), [build-system] requiring setuptools, and [tool.pytest.ini_options] for test discovery.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 141.59410670799844,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

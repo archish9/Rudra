@@ -1,0 +1,92 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-18T04:24:52+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write unitbox/core.py with the unit registry and convert() function",
+      "status": "done",
+      "attempts": 3,
+      "files_touched": [
+        "pyproject.toml",
+        "tests/test_unitbox.py",
+        "unitbox/__init__.py",
+        "unitbox/__main__.py",
+        "unitbox/core.py"
+      ],
+      "last_signature": "466586df458359ab",
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 1727.9689098330005,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write unitbox/__init__.py re-exporting convert(), and unitbox/__main__.py as the CLI entry point",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and nothing needed writing: this task's work was already in place, and the gate passes over the whole project with its tests run (15 run).",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 158.3220383329999,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write pyproject.toml with PEP 621 metadata, [project.scripts] for the unitbox console script, and pytest config",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and nothing needed writing: this task's work was already in place, and the gate passes over the whole project with its tests run (15 run).",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 169.05719579200013,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write tests/test_unitbox.py covering known conversions per category, round-trip property, cross-category error, and unknown-unit error",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 510.68310129099973,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}
