@@ -1,0 +1,132 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-18T10:44:10+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write src/unitbox/core.py with a registry mapping each supported unit to its conversion factor (and offset for temperature) relative to the category base unit, plus a convert(value, from_unit, to_unit) function that converts within one category and raises a clear error when units are in different categories or unknown. Support temperature (celsius, fahrenheit, kelvin \u2014 affine), length (meter, kilometer, mile, foot), and mass (gram, kilogram, pound).",
+      "status": "blocked",
+      "attempts": 2,
+      "files_touched": [
+        "pyproject.toml",
+        "src/unitbox/core.py",
+        "tests/test_core.py"
+      ],
+      "last_signature": "5c6e0e81b3d1f609",
+      "note": "no progress: the same failure twice\n\ntest failed: 1 run, 1 failed, 0 skipped\n============================= test session starts ==============================\nplatform darwin -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0\nrootdir: /private/var/folders/pk/7v7b_vcj38d4rf0m9vk0bq6r0000gn/T/rudra-baseline-4qlawln6/open208-treatment-run1\nconfigfile: pyproject.toml\ntestpaths: tests\ncollected 0 items / 1 error\n\n==================================== ERRORS ====================================\n_____________________ ERROR collecting tests/test_core.py ______________________\nImportError while importing test module '/private/var/folders/pk/7v7b_vcj38d4rf0m9vk0bq6r0000gn/T/rudra-baseline-4qlawln6/open208-treatment-run1/tests/test_core.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/importlib/__init__.py:90: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_core.py:5: in <module>\n    from unitbox.core import convert, ConversionError, Registry\nE   ModuleNotFoundError: No module named 'unitbox'\n=========================== short test summary info ============================\nERROR tests/test_core.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.03s ===============================",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 1427.1684400830018,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "ModuleNotFoundError: No module named 'unitbox'",
+      "block_packages": []
+    },
+    {
+      "id": "t5",
+      "description": "Fix pyproject.toml so the package installs in editable mode and tests can import unitbox. Add a [build-system] with setuptools, a [project] table with name/version/dependencies, and ensure pytest runs against the installed package (e.g. via src layout or editable install).",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "passed: this task introduced no failure.\n\n2 failure(s) were already failing before it ran and still are:\n  /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/importlib/__init__.py:90\n  tests/test_core.py:5\n\nThey belong to whatever task owns those files, not to this one.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "t1",
+      "seconds": 248.18691804100308,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write src/unitbox/__main__.py as a CLI entry point that takes VALUE FROM TO as command-line arguments, calls convert(), prints the result, and exits non-zero with a message on any conversion error.",
+      "status": "dropped",
+      "attempts": 0,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "dropped: t1 is blocked and t2 depends on it; nothing useful can be done until the package installs.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 0.0,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write tests/test_unitbox.py with pytest covering: one known conversion in each category (temperature, length, mass), round-trip property (convert across and back returns original within tolerance), cross-category conversion error, and unknown-unit error.",
+      "status": "dropped",
+      "attempts": 0,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "dropped: t1 is blocked and t3 depends on it; nothing useful can be done until the package installs.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 0.0,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write pyproject.toml with build system, package metadata for unitbox, [project.scripts] entry point registering 'unitbox', and pytest test configuration so the package installs, the CLI works, and tests run.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "src/unitbox/cli.py"
+      ],
+      "last_signature": null,
+      "note": "passed: this task introduced no failure.\n\n2 failure(s) were already failing before it ran and still are:\n  /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/importlib/__init__.py:90\n  tests/test_core.py:5\n\nThey belong to whatever task owns those files, not to this one.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 277.47410666699943,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t6",
+      "description": "Add src/unitbox/__init__.py so the src-layout package is importable as 'unitbox'. Export convert, ConversionError, and Registry from core so tests can import them directly from unitbox.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "src/unitbox/__init__.py"
+      ],
+      "last_signature": null,
+      "note": "passed: this task introduced no failure.\n\n2 failure(s) were already failing before it ran and still are:\n  /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/importlib/__init__.py:90\n  tests/test_core.py:5\n\nThey belong to whatever task owns those files, not to this one.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 183.8983909999988,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

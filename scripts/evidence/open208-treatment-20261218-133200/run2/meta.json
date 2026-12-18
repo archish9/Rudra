@@ -1,0 +1,72 @@
+{
+  "meta_version": 1,
+  "run_id": "ab8b2c595570",
+  "project_path": "/private/var/folders/pk/7v7b_vcj38d4rf0m9vk0bq6r0000gn/T/rudra-baseline-4qlawln6/open208-treatment-run2",
+  "project_slug": "open208-treatment-run2-ebfae12e",
+  "rudra_version": "0.2.0",
+  "models": {
+    "tester": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "coder": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "planner": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "default": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "reviewer": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    }
+  },
+  "env": {
+    "mode": "auto",
+    "interactive": false,
+    "shell": true,
+    "shell_in_auto": true,
+    "verbose": false,
+    "debug_log": true,
+    "max_fix_attempts": 3,
+    "max_questions": 5,
+    "max_invocation_seconds": 3600,
+    "summary_max_tokens": 250,
+    "stable_prompt_head": true,
+    "window_from_server": true,
+    "python": "3.13.11",
+    "platform": "Darwin 25.6.0",
+    "deepagents": "0.7.4",
+    "executable": "/Users/archish/Documents/ai-ml/Rudra/.venv/bin/python3"
+  },
+  "batching": {
+    "https://a.taila2bfc0.ts.net/v1": {
+      "concurrency": 1,
+      "max_seq_len": 32768,
+      "ceiling_source": "data.0.max_seq_len",
+      "safe_window": 22095,
+      "safe_window_source": "data.0.safe_prefix_chain.tokens"
+    }
+  },
+  "archived_at": 1797596012.0721312,
+  "files": [
+    "usage.json",
+    "ledger.json",
+    "facts.json",
+    "verify.log",
+    "permissions.jsonl",
+    "tests.log",
+    "debug-ab8b2c595570.jsonl",
+    "transcript.jsonl"
+  ]
+}

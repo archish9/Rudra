@@ -6,9 +6,11 @@ stays byte-identical across dispatches, and the mutable blocks (the project
 structure listing, facts, recall) move onto the turn message so a prefix cache
 can borrow the head.
 
-The stage bodies say "The facts above are settled" and are NOT reworded (a
-prompt cannot outrank a prompt): the measurement, not a unit test, arbitrates
-whether moving the facts out of the head hurts the plan.
+The stage bodies say "The facts you are given are settled" (OPEN-208 reworded
+them from "above", which the OPEN-194 split had made spatially wrong once the
+facts moved onto the turn message). The 6-run Vaayu A/B in scripts/evidence/
+open208-* found moving the facts out does NOT degrade plan quality, so the
+reword is a pure truth fix that keeps this cache-stable arrangement.
 """
 
 from __future__ import annotations

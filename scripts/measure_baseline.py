@@ -269,6 +269,12 @@ def scaffold(project_dir: Path) -> Path:
         "api_key_env": os.environ.get("RUDRA_BASELINE_API_KEY_ENV", "RUDRA_BASELINE_API_KEY"),
         "context_tokens": int(os.environ.get("RUDRA_BASELINE_CONTEXT_TOKENS", "16384")),
         "timeout": int(os.environ.get("RUDRA_BASELINE_TIMEOUT", "900")),
+        # OPEN-208: a richer seed than tempconv has longer coder invocations; a
+        # slow concurrency-1 Vaayu one can exceed the 1200 s span-deadline default
+        # and halt, producing a discardable run. Raised here, env-overridable.
+        "max_invocation_seconds": int(
+            os.environ.get("RUDRA_BASELINE_MAX_INVOCATION_SECONDS", "3600")
+        ),
         # OPEN-194's A/B knob: render [agent] stable_prompt_head per arm. A TOML
         # bool is lowercase, so the arm is spelled true/false here.
         "stable_prompt_head": "true" if stable_prompt_head_arm() else "false",

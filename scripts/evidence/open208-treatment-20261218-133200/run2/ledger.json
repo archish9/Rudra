@@ -1,0 +1,94 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-18T12:08:38+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write unitbox/core.py: a registry mapping each unit (celsius, fahrenheit, kelvin, meter, kilometer, mile, foot, gram, kilogram, pound) to its conversion factor and offset relative to the category's base unit (celsius, meter, gram). Include a convert(value, from_unit, to_unit) function that converts within one category and raises ValueError with a clear message when units are in different categories or either unit is unknown. Temperature conversions must handle affine offsets (e.g., F = C \u00d7 9/5 + 32).",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml",
+        "tests/test_core.py",
+        "unitbox/core.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 1216.0467445829963,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write unitbox/cli.py: a main() function that takes three command-line arguments (VALUE FROM TO), calls convert(), prints the result, and exits with non-zero status and an error message on ValueError or invalid input.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "unitbox/cli.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 194.43031679099659,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write tests/test_unitbox.py using pytest: test one known conversion per category (temperature, length, mass), test round-trip property (convert forward and back within floating-point tolerance), test that cross-category conversion raises an error, and test that an unknown unit raises an error.",
+      "status": "done",
+      "attempts": 3,
+      "files_touched": [
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": "f44815d6f2e9236f",
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 1155.9691196669955,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write pyproject.toml with [project] table (PEP 621) defining name=\"unitbox\", version=\"0.1.0\", a unitbox console script entry point, and a [project.optional-dependencies] with pytest so tests run via `pytest`.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 157.10282545899827,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

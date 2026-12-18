@@ -194,8 +194,8 @@ the request and the codebase, and record each inference.
 _ARCHITECT_BODY = """
 ## YOUR STAGE: DECIDE HOW IT WILL BE BUILT
 
-The facts above are settled. Yours is to decide the shape of the work,
-before it is broken into tasks.
+The facts you are given are settled. Yours is to decide the shape of the
+work, before it is broken into tasks.
 
 Decide and record, each with record_fact() and a WHY:
   - layout: which file holds what, and why that split
@@ -234,8 +234,8 @@ is not. You cannot ask the user anything at this stage.
 _BREAKDOWN_BODY = """
 ## YOUR STAGE: BREAK IT INTO WORK
 
-The facts above are settled, including the layout. Yours is to turn them
-into tasks.
+The facts you are given are settled, including the layout. Yours is to turn
+them into tasks.
 
 A task is a unit of WORK, described in plain language. Not a filename.
 
@@ -390,9 +390,14 @@ def build_planner_prompt(
         # OPEN-194: the mutable blocks (structure, facts, recall) ride the turn
         # message instead -- planner_turn_blocks -- so this head stays static
         # across this stage's consults and a prefix cache can borrow it. The
-        # REQUEST and the stage body stay here: the bodies say "the facts above
-        # are settled" and are NOT reworded (a prompt cannot outrank a prompt),
-        # so the measurement arbitrates whether moving the facts out hurts.
+        # REQUEST and the stage body stay here. OPEN-208: the bodies now say
+        # "the facts you are given are settled" (not "above"), true whether the
+        # facts ride the head or the turn message -- the earlier "above" wording
+        # was spatially wrong once the facts moved out. The 6-run Vaayu A/B
+        # (scripts/evidence/open208-*) found moving them out does NOT degrade
+        # plan quality -- task count, forbidden shapes, blocked rate and fact
+        # capture were indistinguishable between arms -- so the reword is a pure
+        # truth fix that keeps this cache-stable arrangement.
         prompt = _COMMON_HEADER
     else:
         # _structure_block / _recall_block_for are the SAME renderers
