@@ -152,6 +152,30 @@ MIN_RECALL_TOKENS = 300
 SAFE_WINDOW_FRACTION = 0.75
 
 
+# The fraction deepagents' SummarizationMiddleware triggers compaction at:
+# compute_summarization_defaults returns trigger ("fraction", 0.85) for any model
+# whose profile carries an int max_input_tokens (summarization.py:34). The advertised
+# chain is divided by this (OPEN-213, handoff 2026-12-19 §5.1) so that the 0.85 the
+# trigger later multiplies by CANCELS and the trigger lands ON the advertised chain
+# rather than at 0.85 of it. The 0.85 is Rudra's (deepagents'), applied once here, never
+# pushed onto the server (D5 DECISION 1). Pinned to deepagents' live value by
+# tests/context/test_effective_window.py::test_summary_trigger_fraction_matches_deepagents
+# -- a bump that moves deepagents' fraction fails that test loudly rather than letting
+# the division silently miss the chain (CLAUDE.md lesson 4).
+SUMMARY_TRIGGER_FRACTION = 0.85
+
+
+# INTERIM (OPEN-213, handoff 2026-12-19 §5.2). The largest cold first request Vaayu
+# measured to serve is 27,802 (D2, §19.1); clamp the advertised chain to 27,800 before
+# dividing, so the larger derived window cannot push a cold first request past the
+# server's measured cold limit. This is a Vaayu-box VRAM / cold-start limit, NOT
+# derivable from the chain and NOT portable to another server -- a CLAUDE.md §5
+# copy-a-constant violation held ONLY until Vaayu advertises the cold limit as a derived
+# field (handoff §6.1), at which point this constant is DELETED and read from the wire,
+# exactly as safe_prefix_chain replaced 0.75 x max_seq_len. Do not treat it as permanent.
+COLD_FIRST_REQUEST_TOKENS = 27800
+
+
 def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int | None:
     """The clamp target for one endpoint: the safe window Rudra will hold to.
 
@@ -160,6 +184,16 @@ def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int
     considers safe to serve right now -- and fall back to a conservative fraction
     of the hard `max_seq_len` only for a server that advertises no safe window.
     `SAFE_WINDOW_FRACTION` is that fallback, not the primary path.
+
+    OPEN-213 (handoff 2026-12-19 §5): what Vaayu advertises is a CHAIN cap, not a
+    window, and deepagents triggers compaction at `SUMMARY_TRIGGER_FRACTION` of the
+    window. So on the advertised path this returns a WINDOW whose 0.85 trigger lands
+    ON the chain: clamp the chain to `COLD_FIRST_REQUEST_TOKENS` first (5.2, so the
+    larger window cannot exceed the measured cold-first-request limit), then divide by
+    `SUMMARY_TRIGGER_FRACTION` (5.1), then cap at `max_seq_len` so the window never
+    exceeds the hard ceiling. The fallback (`SAFE_WINDOW_FRACTION x max_seq_len`) is
+    left exactly as it was -- it is already a window, and its trigger is well under the
+    cold limit; the handoff is only about the advertised chain.
 
     The one place the two advertised numbers collapse into the single clamp
     target threaded onward. Pure: given two ints (or Nones) it returns a number
@@ -174,7 +208,11 @@ def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int
         and not isinstance(safe_advertised, bool)
         and safe_advertised > 0
     ):
-        return safe_advertised
+        chain = min(safe_advertised, COLD_FIRST_REQUEST_TOKENS)
+        window = int(chain / SUMMARY_TRIGGER_FRACTION)
+        if isinstance(max_seq_len, int) and not isinstance(max_seq_len, bool) and max_seq_len > 0:
+            window = min(window, max_seq_len)
+        return window
     if isinstance(max_seq_len, int) and not isinstance(max_seq_len, bool) and max_seq_len > 0:
         return int(max_seq_len * SAFE_WINDOW_FRACTION)
     return None

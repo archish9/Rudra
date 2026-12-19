@@ -1,0 +1,9 @@
+live advert (safe_prefix_chain.tokens) = 26254
+max_seq_len                            = 32768
+safe_window_for -> derived window      = 30887  (expected 30887)
+resolve_advertised -> threaded         = 30887
+coder model.profile.max_input_tokens   = 30887
+trigger = 0.85 * max_input_tokens      = 26254
+raw-advert trigger (OLD code would be) = 22316
+
+PASS(b): True

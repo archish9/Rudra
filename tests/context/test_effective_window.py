@@ -17,11 +17,15 @@ from __future__ import annotations
 import socket
 from dataclasses import replace
 
+from deepagents.middleware.summarization import compute_summarization_defaults
+
 from rudra.context.budget import (
+    COLD_FIRST_REQUEST_TOKENS,
     MIN_RECALL_TOKENS,
     MIN_TOOL_RESULT_TOKENS,
     RECALL_FRACTION,
     SAFE_WINDOW_FRACTION,
+    SUMMARY_TRIGGER_FRACTION,
     TOOL_RESULT_FRACTION,
     effective_context_tokens,
     evict_kwargs,
@@ -52,12 +56,16 @@ cfg_32768 = _cfg(default_ctx=32768)
 
 
 # --- safe_window_for: the clamp target -- prefer the server's advertised safe
-# window, else a conservative fraction of max_seq_len (OPEN-193 Task 4 Step 2). ---
+# window (now DIVIDED so the 0.85 trigger lands on the chain, and cold-clamped),
+# else a conservative fraction of max_seq_len (OPEN-193 Task 4; OPEN-213). ---
 
 
 def test_safe_window_for_prefers_the_servers_advertised_safe_window():
-    # the server published safe_prefix_chain.tokens -> use it verbatim, not 0.75xmax
-    assert safe_window_for(32768, 28355) == 28355
+    # the server published safe_prefix_chain.tokens -> derive a WINDOW from it
+    # (OPEN-213): 28355 > cold limit 27800, so clamp to 27800 then divide by 0.85.
+    assert safe_window_for(32768, 28355) == int(
+        COLD_FIRST_REQUEST_TOKENS / SUMMARY_TRIGGER_FRACTION
+    )
 
 
 def test_safe_window_for_falls_back_to_the_fraction_of_max_when_no_safe_window():
@@ -79,7 +87,52 @@ def test_safe_window_for_ignores_a_non_positive_max_when_there_is_no_safe_window
 
 
 def test_safe_window_for_uses_the_safe_window_even_without_a_max():
-    assert safe_window_for(None, 28355) == 28355
+    # no max_seq_len -> no ceiling cap, but the cold clamp + division still apply.
+    assert safe_window_for(None, 28355) == int(COLD_FIRST_REQUEST_TOKENS / SUMMARY_TRIGGER_FRACTION)
+
+
+# --- OPEN-213: the division (5.1) and the cold-first-request clamp (5.2). ---
+
+
+def test_summary_trigger_fraction_matches_deepagents():
+    # Pin to deepagents' LIVE value, never a restated literal (CLAUDE.md lesson 4):
+    # the division must cancel the multiply deepagents applies at the trigger.
+    class _M:
+        profile = {"max_input_tokens": 32768}
+
+    trigger = compute_summarization_defaults(_M())["trigger"]
+    assert trigger[0] == "fraction"
+    assert SUMMARY_TRIGGER_FRACTION == trigger[1]
+
+
+def test_cold_clamp_is_27800():
+    assert COLD_FIRST_REQUEST_TOKENS == 27800
+
+
+def test_division_lands_the_trigger_on_a_warm_advert():
+    # advert under the cold limit: clamp is a no-op; 0.85 * window == the chain.
+    window = safe_window_for(32768, 19990)
+    assert window == int(19990 / SUMMARY_TRIGGER_FRACTION)  # 23517
+    assert round(SUMMARY_TRIGGER_FRACTION * window) == 19989  # on the chain
+
+
+def test_cold_clamp_bounds_the_trigger_on_a_fresh_advert():
+    # advert over the cold limit: chain clamped to 27800 before dividing, so the
+    # trigger (0.85 * window) cannot exceed Vaayu D2's measured cold max (27802).
+    window = safe_window_for(32768, 28355)
+    assert window == int(COLD_FIRST_REQUEST_TOKENS / SUMMARY_TRIGGER_FRACTION)  # 32705
+    assert SUMMARY_TRIGGER_FRACTION * window <= 27802
+
+
+def test_divided_window_never_exceeds_max_seq_len():
+    assert safe_window_for(32768, 28355) <= 32768
+
+
+def test_fallback_branch_is_unchanged():
+    # no advertised safe window -> 0.75 * max_seq_len, division NOT applied.
+    assert safe_window_for(32768, None) == int(32768 * SAFE_WINDOW_FRACTION) == 24576
+    assert safe_window_for(32768, 0) == 24576
+    assert safe_window_for(None, None) is None
 
 
 # --- effective_context_tokens: clamp the user's value to the (already-resolved)
