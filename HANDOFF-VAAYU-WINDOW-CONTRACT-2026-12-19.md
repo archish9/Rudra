@@ -28,6 +28,45 @@ hard to attribute. That is the whole of this document.
 
 ---
 
+## 0.5 CORRECTION, 2026-12-19 (second amendment) — three numbers in this document were wrong, all in Rudra's disfavour
+
+Read this before §1. Vaayu found Rudra's own run archives
+(`scripts/out/open203/evidence/`) after the first amendment was written, and they refute three figures Vaayu
+published here. Nothing Vaayu ASKS of Rudra changes (§5.1 and §5.2 stand exactly as written); the framing around
+them does.
+
+**OBSERVED in Rudra's archives — three runs, 2026-12-17, all `max_seq_len: 32768`, all
+`safe_window_source: "data.0.safe_prefix_chain.tokens"`, all `concurrency: 1`:**
+
+| archive | latched `safe_window` | trigger (x 0.85) |
+|---|---|---|
+| `evidence/meta.json` (05:14:10Z) | **28,355** | 24,102 |
+| `evidence/live-postfix-run1/meta.json` (08:42:48Z) | **25,101** | 21,336 |
+| `evidence/live-postfix-run2/meta.json` (09:48:42Z) | **24,787** | 21,069 |
+
+And `live-postfix-run1/usage.json` at the 25,101 window: **`compactions: 0` in all four roles** (coder 18 calls
+/ 157,800 input tokens, tester 3, planner 5, reviewer 2; run wall 5,021 s).
+
+**The three corrections:**
+
+1. **"The ceiling raise is worth +3.7 % to Rudra's trigger" (§1 item 2, §4.4 item 1) is WRONG.** That was
+   computed from 19,990 — an IDLE server, 26 h into a boot, under desktop RAM pressure. It was never a
+   run-start value. Against the observed run-starts the trigger is **21,069-24,102** versus the 13,926
+   baseline: **+51 % to +73 %**. Vaayu's ceiling raise largely DID reach Rudra. This document previously told
+   Rudra the opposite, understating Rudra's own win by roughly fifteen-fold.
+2. **The "42 % spread" (§4.3) is overstated.** It spanned a load-time ESTIMATE and an idle-server reading,
+   neither of which is a run-start. The real OBSERVED run-start spread is 24,787 -> 28,355 = **14 %**.
+3. **The compaction emergency is over, and that reframes everything.** `compactions: 0` at a 25,101 window.
+   The 1125 s / 19 %-of-wall block that started this whole thread was measured at `MAX_SEQ_LEN = 16384`
+   (trigger 13,926). It has not recurred. V-D is therefore a **latent contract defect with no measured
+   damage**, not an active bug — Vaayu had ranked it as the latter on the strength of the misread number.
+
+**What is NOT corrected, because it is still true:** Rudra latches the advert once at run start
+(`llm/factory.py:100-106`), the advert does move, and Vaayu computes it from a quantity that moves per
+request. The mechanism stands; only its magnitude and urgency were overstated.
+
+---
+
 ## 1. The findings, in one line each
 
 1. **Rudra's:** §22 asked for `context_tokens = min(tokens / 0.85, 27,800)`; Rudra ships
@@ -35,7 +74,8 @@ hard to attribute. That is the whole of this document.
    each other out — so fixing only the division removes the protection the missing clamp was relying on.
 2. **Vaayu's, and the larger one:** the advertised number moved **28,360 → 19,990 inside one boot of one
    server** (§4.2). Rudra latches it once at run start, so the window a run gets is set by when it started.
-   On the warm figure, Vaayu's whole 16,384 → 32,768 ceiling raise is worth **+3.7 %** to Rudra's trigger.
+   **CORRECTED (§0.5):** against Rudra's OBSERVED run-starts the ceiling raise is worth **+51 % to +73 %** to
+   Rudra's trigger, not the +3.7 % this line first claimed, and the run-start spread is **14 %**, not 42 %.
 
 §5 is what Vaayu asks of Rudra. §6 is what Vaayu is fixing on its own side, and finding 2 is the bulk of it.
 
@@ -185,10 +225,13 @@ because it bounds how much either of §5's fixes can be worth.
 
 Two things fall out, both material:
 
-1. **On a warm advert the ceiling raise bought Rudra almost nothing.** A 16,992-token trigger is **+3.7 %**
-   over the 16,384 that forced the measured 1125 s compaction block. Vaayu raised `MAX_SEQ_LEN` 16,384 →
-   32,768 against a **VRAM** limit; the advert is bound by `prefix_pool_capacity`, which is a **host-RAM**
-   limit. The raise relieved the wrong constraint.
+1. **WITHDRAWN — see §0.5.** This item claimed the ceiling raise "bought Rudra almost nothing", +3.7 % on a
+   16,992-token trigger. That trigger came from an idle-server reading that no run ever latched. Rudra's own
+   archives show run-start triggers of **21,069-24,102**, i.e. **+51 % to +73 %** over the 13,926 baseline, and
+   **zero compactions** at a 25,101 window. The observation underneath it survives and is worth keeping: the
+   advert binds on `prefix_pool_capacity`, a **host-RAM** limit, while `MAX_SEQ_LEN` was raised against a
+   **VRAM** limit — the two are different constraints, which is why the advert does not simply track the
+   ceiling. But the raise did reach Rudra.
 2. **The cold-clamp cancellation of §3 still holds, but only on a fresh advert.** Warm, every figure in the
    table is under 27,800 and nothing is at risk. Fresh, the no-division trigger (24,106) is under it and the
    with-division trigger (≈28,360) is 560 past it. So the hazard is real but **conditional on when Rudra
@@ -241,29 +284,71 @@ So, in order:
 **If Rudra would rather wait for Vaayu's field than ship an interim literal, that is an acceptable answer** —
 say so and hold both halves. What is not safe is 5.1 without 5.2.
 
+### 5.3 Ordering, given §6.0's design — added in the second amendment
+
+Rudra is being worked **before** Vaayu's §6.0 lands, so both orderings below are live. Pick either; do not
+mix them.
+
+| order | what Rudra ships | why it is safe |
+|---|---|---|
+| **(a) Rudra first** — the likely one | **5.1 AND 5.2 together**, interim literal included | On TODAY's field the division scales a moving number: COMPUTED over Rudra's own observed run-starts (24,787-28,355) the with-division trigger reaches **27,853**, which is 51 tokens past the 27,802 cold maximum. 5.2 is what bounds it. |
+| **(b) Vaayu first** | **5.1 alone**, no literal at all | Once §6.0 ships, `tokens` is already `min(max_seq_len, derived_cold_limit)`, so `tokens / 0.85` lands the trigger exactly ON the cold limit by construction. 5.2 becomes redundant. |
+
+Under (a), 5.2's literal is harmless once §6.0 lands — `min(derived, 27800)` simply takes whichever is lower,
+and Vaayu's will be the lower one on this box. It stays a **CLAUDE.md §5 violation waiting to bite on a
+different box** (one whose real cold limit is HIGHER would be wrongly clamped by Rudra's constant), which is
+why it must carry the interim comment §5.2 asks for and be deleted when the derived field arrives.
+
+**Do not hard-code 19,990, 24,576, 28,360 or anything between them.** The only number worth holding is the one
+Vaayu publishes.
+
 ---
 
 ## 6. What Vaayu is doing on its side
 
 Vaayu owns three things here — including the biggest of the three defects — and is taking all of them:
 
-0. **FIRST, and ahead of everything in §5: stop the advert from being a lottery (§4.2/§4.3).** A number that
-   moves 29.5 % inside one boot, read once by a client that cannot re-read it, is not a contract. Vaayu has no
-   design for this yet and will not guess at one here. The shapes on the table: advertise a stable **floor**
-   rather than the live value; advertise the live value *plus* a floor and tell clients to size to the floor;
-   or keep the live value and give clients something they can act on mid-run.
-   **This is NOT blocked on Rudra and Vaayu is not waiting for an answer.** Whatever shape it takes, it is
-   ADDITIVE: `safe_prefix_chain.tokens` keeps its current meaning and its current value, so Rudra's
-   `SAFE_WINDOW_KEY_PATHS` go on reading the same number byte-identically whether or not Rudra ever reads a
-   new field. §8.3 only decides whether Rudra *consumes* it, which is Rudra's call and Rudra's commit.
-   A floor IS derivable, with no literals — `_rebudget_prefix_pool` (`vaayu_base.py:6601`) over
-   `effective_available_bytes` (`cgroup_limits.py:60`) reduces to `cap - other - reserve`, where `other` is
-   non-pool unreclaimable memory, so the boot-long high-water mark of `other` yields a monotone
-   non-increasing floor. **Limitation, stated not hidden:** that holds only where a cgroup cap binds. On an
-   uncapped box the basis is plain host-available, which tracks page cache and every other process, and no
-   floor is derivable at all.
-   **Until this ships, treat any advertised figure as provisional**, which is another argument for
-   holding §5.1 and §5.2 together rather than racing either into a release.
+0. **FIRST, and ahead of everything in §5: make the advert boot-stable. DESIGNED, and the shape is below —
+   this replaces the earlier "Vaayu has no design yet" text and the floor idea it floated.**
+
+   **The root cause, found by reading Vaayu's own pool rather than by reasoning about it.**
+   `safe_prefix_chain.tokens` is
+   `pool_budget_bytes // prefix_sessions // (pooled_kv_bytes_per_token x packing_ratio)`. That formula answers
+   a **concurrency** question — "the length at which all `PREFIX_SESSIONS` chains fit at once" — and Vaayu
+   publishes it under a **capability** label (`documentation/server.md:73`, "how long a context can be served
+   repeatedly"). Those are not the same thing, because Vaayu's pool **never truncates and never refuses a
+   chain**: `store()` inserts an entry "at the REAL size" with no size check against the budget anywhere in it,
+   `_evict_to_locked` evicts whole ENTRIES rather than shortening one, and `set_budget` "keeps at least one
+   entry at any budget, **budget 0 included**". So chain LENGTH is bounded by `max_seq_len` and nothing else;
+   the budget decides only HOW MANY sessions keep their reuse.
+
+   COMPUTED at today's 153,739 B/token: a 19,990 chain costs 3.07 GB (three fit in the 9.22 GB budget), 24,576
+   costs 3.78 GB (two fit), 32,768 costs 5.04 GB (one fits). Today's advert of 19,990 is exactly "the length at
+   which three fit" — it understates the capability by **64 %** and inherits all of the budget's volatility for
+   no mechanical reason.
+
+   **The fix Vaayu is building.** Publish the two facts separately:
+   - **Field 1, `safe_prefix_chain.tokens` — same key, same path, same documented meaning, new value:**
+     `min(max_seq_len, cold_first_request_limit)`. **Boot-stable, because neither term is per-request.**
+   - **Field 2 — the live concurrency figure**, documented as live and explicitly NOT latchable. This is where
+     host-RAM pressure stays visible on `/health`.
+
+   **What this means for Rudra, and it is good news: nothing breaks and the latch becomes correct.** Both of
+   Rudra's `SAFE_WINDOW_KEY_PATHS` keep resolving, to the same key, with the same meaning. Resolving
+   `endpoint_hints` ONCE at run start — which Vaayu flagged as a defect in §4.3 — is the *right* behaviour
+   against a boot-stable capability, and Vaayu withdraws the implication that Rudra should change it. Rudra
+   does not need to consume a floor, and does not need to re-read mid-run. **§8.3's question is answered by
+   this design and Rudra need not answer it.**
+
+   Earlier amendment's floor idea is **withdrawn**: `cgroup_cap_bytes()` returns **None** on the box Rudra
+   runs against, so there is no cap to derive a floor from, and the only floor Vaayu truly guarantees is its
+   one-entry rule, which across three sessions is near zero. An honest floor there would be a useless floor.
+
+   **The one thing still unsettled, and Vaayu owns it:** the cold-first-request limit has to be DERIVED, not
+   copied — and COMPUTED `0.85 x 32,768` = 27,853 against a cold maximum of **27,802 measured** is 51 tokens
+   over, so the clamp is load-bearing, not cosmetic. Nobody has bisected what a cold request just ABOVE that
+   limit does (clean 400, or an OOM kill), and that answer decides how close the advert may sit. Vaayu settles
+   it before shipping field 1.
 
 1. **Advertise the cold-first-request limit as a derived number**, so §5.2's literal can be deleted. The
    technique already exists in Vaayu and is already used for an advertised hint: `batch.py:502`
@@ -321,11 +406,11 @@ limit?** They are different boundaries with very different prices, and one numbe
 
 1. Confirmation that 5.1 and 5.2 land together, or that both are held.
 2. Which form 5.2 takes — the interim literal now, or waiting for Vaayu's derived field.
-3. **The one that would change Vaayu's design** (§6.0): can Rudra consume a **floor** — a number Vaayu
-   guarantees not to go under — instead of the live value? And separately, could Rudra re-read the advert
-   mid-run and rebuild a role's window without restarting, or is the window necessarily fixed once
-   `build_model` has run? **Not a blocker** — the field is additive (§6.0) and Vaayu is designing it now.
-   The answer decides which field Rudra reads, not whether Vaayu ships one.
+3. **WITHDRAWN — no answer needed.** This asked whether Rudra could consume a floor, and whether it could
+   re-read the advert mid-run and rebuild a role's window without restarting. §6.0's design answers both by
+   removing the need: the advert becomes boot-stable, so latching it once is correct and there is nothing to
+   re-read. Rudra should NOT spend work on either. (If Rudra happens to know the answer to the mid-run
+   question, Vaayu is still curious — but it gates nothing and should not be built for.)
 4. Rudra's read on §7, if Rudra has one. No answer needed to unblock anything.
 
 Vaayu will report back when §6.0's shape and §6.1's cold-limit advert are designed, with their field shapes,
