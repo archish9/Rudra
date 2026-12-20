@@ -179,15 +179,16 @@ class AgentConfig:
     # instead of the raw [model.<role>] context_tokens key (OPEN-193, §11.6). When
     # on, the clamp target is DERIVED from the server's OWN advertised safe chain
     # (safe_prefix_chain, §22) when it publishes one -- OPEN-213 divides that chain
-    # by deepagents' 0.85 trigger fraction (clamped first to COLD_FIRST_REQUEST_TOKENS)
-    # so the trigger lands ON the chain, not at 0.85 of it -- else a clamped fraction
+    # by deepagents' 0.85 trigger fraction so the trigger lands ON the chain, not at
+    # 0.85 of it -- else a clamped fraction
     # of max_seq_len (context/budget.py::safe_window_for); an undeclared window takes
     # that target and a user value above it is clamped down -- so compaction fires
     # below the server's real limit instead of a user sailing past it into an HTTP
     # 400. **On by default (OPEN-193 Task 4):** verified live against Vaayu that a
-    # long COLD first request at the advertised window is served; the OPEN-213 cold
-    # clamp is what keeps the DIVIDED (larger) window inside that proven-safe figure,
-    # so Rudra still trusts the server's own safety number. Deriving nothing (no server, nothing
+    # long COLD first request at the advertised window is served. OPEN-214: the advert
+    # is now boot-stable (safe_prefix_chain.tokens = max_seq_len, Vaayu-clamped cold on
+    # its own side), so the interim COLD_FIRST_REQUEST_TOKENS clamp was deleted and the
+    # cold limit is read from the wire. Deriving nothing (no server, nothing
     # advertised) is byte-identical to the raw-key read, so the default-on switch
     # degrades to today's behaviour for every non-advertising endpoint. The switch
     # is also what makes it a real A/B -- off, build_model reads the raw key

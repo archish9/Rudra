@@ -165,17 +165,6 @@ SAFE_WINDOW_FRACTION = 0.75
 SUMMARY_TRIGGER_FRACTION = 0.85
 
 
-# INTERIM (OPEN-213, handoff 2026-12-19 §5.2). The largest cold first request Vaayu
-# measured to serve is 27,802 (D2, §19.1); clamp the advertised chain to 27,800 before
-# dividing, so the larger derived window cannot push a cold first request past the
-# server's measured cold limit. This is a Vaayu-box VRAM / cold-start limit, NOT
-# derivable from the chain and NOT portable to another server -- a CLAUDE.md §5
-# copy-a-constant violation held ONLY until Vaayu advertises the cold limit as a derived
-# field (handoff §6.1), at which point this constant is DELETED and read from the wire,
-# exactly as safe_prefix_chain replaced 0.75 x max_seq_len. Do not treat it as permanent.
-COLD_FIRST_REQUEST_TOKENS = 27800
-
-
 def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int | None:
     """The clamp target for one endpoint: the safe window Rudra will hold to.
 
@@ -188,12 +177,19 @@ def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int
     OPEN-213 (handoff 2026-12-19 §5): what Vaayu advertises is a CHAIN cap, not a
     window, and deepagents triggers compaction at `SUMMARY_TRIGGER_FRACTION` of the
     window. So on the advertised path this returns a WINDOW whose 0.85 trigger lands
-    ON the chain: clamp the chain to `COLD_FIRST_REQUEST_TOKENS` first (5.2, so the
-    larger window cannot exceed the measured cold-first-request limit), then divide by
-    `SUMMARY_TRIGGER_FRACTION` (5.1), then cap at `max_seq_len` so the window never
-    exceeds the hard ceiling. The fallback (`SAFE_WINDOW_FRACTION x max_seq_len`) is
-    left exactly as it was -- it is already a window, and its trigger is well under the
-    cold limit; the handoff is only about the advertised chain.
+    ON the chain: divide the advertised chain by `SUMMARY_TRIGGER_FRACTION` (5.1), then
+    cap at `max_seq_len` so the window never exceeds the hard ceiling.
+
+    OPEN-214 (handoff 2026-12-19 STABLE-ADVERT §3): the interim
+    `COLD_FIRST_REQUEST_TOKENS` clamp that used to apply before the division is GONE.
+    Vaayu now advertises `safe_prefix_chain.tokens = max_seq_len`, a boot-stable
+    capability it has MEASURED served cold (32,607 twice), and it clamps cold on its
+    own side -- so the chain IS the cold limit, derived and read from the wire, and a
+    literal on Rudra's side would only hold the window back for a limit that does not
+    exist. The `min(window, max_seq_len)` cap is kept: it is now what binds (on the
+    new advert `int(32768/0.85)=38,550` caps to 32,768). The fallback
+    (`SAFE_WINDOW_FRACTION x max_seq_len`) is left exactly as it was -- it is already a
+    window; the handoff is only about the advertised chain.
 
     The one place the two advertised numbers collapse into the single clamp
     target threaded onward. Pure: given two ints (or Nones) it returns a number
@@ -208,8 +204,7 @@ def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int
         and not isinstance(safe_advertised, bool)
         and safe_advertised > 0
     ):
-        chain = min(safe_advertised, COLD_FIRST_REQUEST_TOKENS)
-        window = int(chain / SUMMARY_TRIGGER_FRACTION)
+        window = int(safe_advertised / SUMMARY_TRIGGER_FRACTION)
         if isinstance(max_seq_len, int) and not isinstance(max_seq_len, bool) and max_seq_len > 0:
             window = min(window, max_seq_len)
         return window
