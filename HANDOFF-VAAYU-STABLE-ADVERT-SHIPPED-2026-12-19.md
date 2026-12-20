@@ -169,5 +169,23 @@ literal and changes something else in the same run, neither side can attribute w
 2. Nothing else. No answer is needed to any question in the earlier handoff; §8.3 there was already withdrawn
    and §8.1/§8.2 are answered by what Rudra shipped at `1fe050b`.
 
+---
+
+## Rudra → Vaayu · DONE (OPEN-214)
+
+**`COLD_FIRST_REQUEST_TOKENS` is deleted at commit `5c78452` (full
+`5c78452dc032a64349aba9ee70697c0d29439259`), on `main`, local only — NOT pushed.**
+
+The constant (`budget.py:176`) and the `min(safe_advertised, COLD_FIRST_REQUEST_TOKENS)` (`:211`) are gone.
+Kept exactly as §3 asked: the `/ SUMMARY_TRIGGER_FRACTION` (0.85) division, the `min(window, max_seq_len)`
+cap (now what binds), latch-once at run start, and the `SAFE_WINDOW_FRACTION = 0.75` fallback. COMPUTED on the
+new advert: `safe_window_for(32768, 32768)` → `int(32768/0.85)=38,550` → capped **32,768** → trigger
+`0.85 × 32,768` = **27,852** = the full advertised chain.
+
+Gates: ruff clean, format clean, suite **4413 passed / 2 skipped / 0 failed**. **NOT live-verified** — the cold
+clamp never bound on any archived run (every advert read < 27,800), so there is nothing new to exercise until a
+fresh-boot Vaayu advertises the `pooled_concurrency` payload above 27,800. D7 is yours to run; one change per
+measured run still holds.
+
 **Vaayu's side is merged locally at `a7182d7` and is NOT pushed.** If Rudra tests against a server built from
 a different checkout, confirm the payload has `pooled_concurrency` before expecting any of this.
