@@ -11,7 +11,13 @@ from rich.console import Console
 from rich.markup import escape
 
 from rudra.config import get_config
-from rudra.context.budget import resolve_advertised, safe_window_for, window_warning
+from rudra.context.budget import (
+    effective_context_tokens,
+    resolve_advertised,
+    safe_window_for,
+    window_source,
+    window_warning,
+)
 from rudra.decide.engine import DecisionEngine
 from rudra.decide.gate import require_laya
 from rudra.decide.gates import clarify_label_row
@@ -186,6 +192,7 @@ class RudraAgent:
         archive_models=None,
         archive_env=None,
         archive_batching=None,
+        archive_windows=None,
         debug_handler=None,
         telemetry=None,
     ):
@@ -246,6 +253,11 @@ class RudraAgent:
         # start-time meta.json already carries it (write_run_meta); this
         # keeps the archive's copy from dropping it (OPEN-188's block).
         self._archive_batching = archive_batching or {}
+        # The per-role declared/effective window and its source tag for that
+        # archive's meta.json (item 2). Held at construction for the same reason
+        # as batching: close() has no config, and the archived copy is the only
+        # one a future window measurement can read once the project is deleted.
+        self._archive_windows = archive_windows or {}
         # This run's Langfuse client, or None when it is not configured
         # (OPEN-110). Held so close() can post the verdict and flush --
         # the same moment the archive copies the local instruments out,
@@ -373,6 +385,7 @@ class RudraAgent:
                 models=self._archive_models,
                 env=self._archive_env,
                 batching=self._archive_batching,
+                windows=self._archive_windows,
             )
         # Refresh laya calibration from the archive (incl. this run, just
         # archived) where the fit can run -- OPEN-182. After the archive so this
@@ -921,6 +934,38 @@ def _open_run_log(
     return handler
 
 
+def _windows_block(
+    cfg: Any, endpoint_hints: dict[str, Any], advertised_windows: dict[str, int | None]
+) -> dict[str, dict[str, Any]]:
+    """The per-role window record for meta.json (item 2).
+
+    One row per configured role: its declared `context_tokens`, the effective
+    window it ran with (`effective_context_tokens` over the switch-gated
+    advertised safe window), and a `window_source` tag saying which input
+    decided it. Built from the SAME `advertised_windows` the clamp and the
+    warning read, so what meta.json records and what a role ran with agree.
+    Numbers and a closed-set tag only -- never an `api_key` (CLAUDE.md §8a).
+    """
+    block: dict[str, dict[str, Any]] = {}
+    for role in getattr(cfg, "models", {}):
+        settings = cfg.model_for(role)
+        base = effective_base_url(settings)
+        advertised = resolve_advertised(cfg, role, advertised_windows, base_for=effective_base_url)
+        hint = endpoint_hints.get(base) if base is not None else None
+        # The advert used the fraction fallback iff the server advertised no safe
+        # window of its own (safe_window_for's own branch), so the clamp target
+        # came from `SAFE_WINDOW_FRACTION x max_seq_len`, not the server.
+        is_fallback = hint is not None and hint.safe_window is None and hint.max_seq_len is not None
+        block[role] = {
+            "declared_context_tokens": settings.context_tokens,
+            "effective_context_tokens": effective_context_tokens(cfg, role, advertised=advertised),
+            "window_source": window_source(
+                settings.context_tokens, advertised, fallback=is_fallback
+            ),
+        }
+    return block
+
+
 async def create_main_agent(
     project_path: Path,
     task: str,
@@ -1003,9 +1048,21 @@ async def create_main_agent(
     advertised_windows = {
         base: safe_window_for(h.max_seq_len, h.safe_window) for base, h in endpoint_hints.items()
     }
+    # The RAW ceiling per endpoint -- the server wall, not the 0.85-derived
+    # window -- threaded to every summarizer so its hard pre-send ceiling
+    # (max_seq_len - output_reserve) stops an assembled prompt overshooting the
+    # window (item 1a). UNGATED by window_from_server: the wall is the wall. None
+    # for an endpoint that advertised no ceiling -> that role's guard is inert.
+    max_seq_lens = {base: h.max_seq_len for base, h in endpoint_hints.items()}
     # Built once and held, so the archive's copy (OPEN-198) cannot disagree
     # with the start-time one, the same invariant models/env keep.
     archive_batching = meta_batching_block(endpoint_hints)
+    # The per-role window record for meta.json (item 2): the declared and
+    # effective windows and WHICH input decided them, so a baseline run is
+    # self-describing rather than resting on the dispatch that produced it
+    # (handoff §6). Built from the SAME advertised_windows the clamp uses, so the
+    # recorded source and the number a role actually ran with cannot disagree.
+    archive_windows = _windows_block(cfg, endpoint_hints, advertised_windows)
     write_run_meta(
         paths,
         project_path=project_path,
@@ -1013,6 +1070,7 @@ async def create_main_agent(
         models=archive_models,
         env=archive_env,
         batching=archive_batching,
+        windows=archive_windows,
     )
 
     # Where this run reports itself, besides the folder it writes
@@ -1247,6 +1305,7 @@ async def create_main_agent(
             telemetry=telemetry,
             limiter=limiter,
             advertised_windows=advertised_windows,
+            max_seq_lens=max_seq_lens,
         )
 
         # The three factories the optimistic parallel driver needs (Task 9b).
@@ -1402,6 +1461,10 @@ async def create_main_agent(
                 advertised_window=resolve_advertised(
                     cfg, "planner", advertised_windows, base_for=effective_base_url
                 ),
+                # The planner endpoint's RAW wall, for the hard pre-send ceiling
+                # (item 1a). Ungated and distinct from advertised_window (the
+                # 0.85-derived compaction line); None if nothing advertised one.
+                max_seq_len=max_seq_lens.get(effective_base_url(cfg.model_for("planner"))),
                 turn_blocks_out=turn_blocks_out,
             )
             return agent, (turn_blocks_out[0] if turn_blocks_out else "")
@@ -1459,6 +1522,7 @@ async def create_main_agent(
             archive_models=archive_models,
             archive_env=archive_env,
             archive_batching=archive_batching,
+            archive_windows=archive_windows,
             debug_handler=debug_handler,
             telemetry=telemetry,
         )

@@ -249,6 +249,8 @@ def capped_summarization_middleware(
     role: str,
     usage: Any = None,
     trace: Any = None,
+    max_seq_len: int | None = None,
+    output_reserve: int | None = None,
 ) -> Any:
     """A `SummarizationMiddleware` whose summary model is capped at `max_tokens`
     and whose summary call is logged as a `model_call` record.
@@ -281,7 +283,15 @@ def capped_summarization_middleware(
     entry = PROVIDERS.get(provider)
     if max_tokens > 0 and entry is not None:
         model = entry.bind_output_cap(model, max_tokens)
-    return build_summarizer(_recording(model, role), backend, role=role, usage=usage, trace=trace)
+    return build_summarizer(
+        _recording(model, role),
+        backend,
+        role=role,
+        usage=usage,
+        trace=trace,
+        max_seq_len=max_seq_len,
+        output_reserve=output_reserve,
+    )
 
 
 __all__ = [

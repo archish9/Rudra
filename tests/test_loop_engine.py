@@ -217,6 +217,95 @@ async def test_one_transient_error_costs_neither_an_attempt_nor_the_run(monkeypa
     assert task.run_errors == ("the coder could not run: Error code: 500 - internal",)
 
 
+# --- item 1b: a context overflow is handled deliberately -------------------
+
+
+def _overflow_result(name: str = "coder") -> SubagentResult:
+    return SubagentResult(
+        name=name,
+        text="",
+        ok=False,
+        error=(
+            "Error code: 400 - prompt is 33381 tokens but this model's derived "
+            "context window is 32768 tokens, leaving no room to generate."
+        ),
+        context_overflow=True,
+    )
+
+
+async def test_a_context_overflow_retries_once_then_blocks(monkeypatch, context):
+    """The window refusal is NOT the generic three-redo run-error path: it is
+    retried ONCE (a fresh invocation rebuilds with a small prompt) and then the
+    task is stopped cleanly as BLOCKED, naming the window."""
+    calls: list[str] = []
+
+    async def over(name, prompt, *, context, thread_id=None):
+        calls.append(name)
+        return _overflow_result(name)
+
+    monkeypatch.setattr(engine, "run_subagent", over)
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.status is TaskStatus.BLOCKED
+    assert task.context_overflows == 2  # one try, one retry
+    assert len(calls) == 2  # NOT three generic redos
+    blob = (task.note + " " + " ".join(task.run_errors)).lower()
+    assert "context" in blob and "32768" in blob.replace(",", "")
+
+
+async def test_a_context_overflow_then_a_good_run_is_not_blocked(monkeypatch, context):
+    """The retry usually fits -- a fresh invocation starts small. A served run
+    resets the per-task overflow count, so the task completes normally."""
+    script = [_overflow_result(), SubagentResult(name="coder", text="wrote it", ok=True)]
+
+    async def flaky(name, prompt, *, context, thread_id=None):
+        return script.pop(0) if script else SubagentResult(name=name, text="ok", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", flaky)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.DONE
+    assert task.status is TaskStatus.DONE
+    assert task.context_overflows == 0  # reset by the served run
+
+
+async def test_a_context_overflow_does_not_stop_the_whole_run(monkeypatch, context):
+    """Distinct from the generic path: three consecutive generic errors
+    STOP_RUN; two overflows BLOCK just this task and the run goes on."""
+    calls: list[str] = []
+
+    async def over(name, prompt, *, context, thread_id=None):
+        calls.append(name)
+        return _overflow_result(name)
+
+    monkeypatch.setattr(engine, "run_subagent", over)
+    outcome, _, _ = await run_one(context)
+    assert outcome is Outcome.BLOCKED  # not STOP_RUN
+
+
+async def test_the_overflow_counter_reaches_usage_json(monkeypatch, tmp_path):
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    ctx = LoopContext(
+        subagents=FakeSubagents(),
+        project_path=tmp_path,
+        console=Console(quiet=True),
+        cfg=FakeCfg(),
+        paths=rudra_paths(tmp_path),
+        usage=usage,
+    )
+
+    async def over(name, prompt, *, context, thread_id=None):
+        return _overflow_result(name)
+
+    monkeypatch.setattr(engine, "run_subagent", over)
+    await run_one(ctx)
+    assert usage.as_dict()["coder"]["context_overflows"] == 2
+
+
 async def test_errors_separated_by_a_success_do_not_accumulate(monkeypatch, context):
     """The budget counts CONSECUTIVE errors, so it measures "the provider is
     down" rather than "this run has been unlucky twice in an hour"."""

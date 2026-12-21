@@ -213,6 +213,36 @@ def safe_window_for(max_seq_len: int | None, safe_advertised: int | None) -> int
     return None
 
 
+def window_source(declared: int | None, advertised: int | None, *, fallback: bool) -> str:
+    """Which input decided the window a role ran with (item 2).
+
+    A closed set of tags, so a baseline run's `meta.json` is self-describing --
+    today the evidence records only that the `window_from_server` switch is on,
+    not which ceiling bound (handoff §6). Mirrors `effective_context_tokens`'s own
+    precedence so the tag and the number cannot disagree:
+
+      - `user`         -- the user's `context_tokens` stood (not clamped, or
+                          nothing advertised to clamp to);
+      - `user-clamped` -- the user's value exceeded the advertised safe window
+                          and was clamped down to it;
+      - `advertised`   -- no user value; the server's advertised safe window;
+      - `fallback`     -- no user value; the `SAFE_WINDOW_FRACTION x max_seq_len`
+                          fraction, because the server advertised no safe window;
+      - `none`         -- nothing declared and nothing advertised (deepagents
+                          keeps its fixed trigger).
+
+    `advertised` is the already-resolved clamp target (`resolve_advertised`'s
+    output, switch-gated); `fallback` says whether that number came from the
+    fraction rather than the server's own advert. Pure: three values in, a string
+    out.
+    """
+    if advertised is None or advertised <= 0:
+        return "user" if declared is not None else "none"
+    if declared is None:
+        return "fallback" if fallback else "advertised"
+    return "user-clamped" if declared > advertised else "user"
+
+
 def effective_context_tokens(cfg: Any, role: str, *, advertised: int | None) -> int | None:
     """The context window for one role, given its endpoint's safe window (OPEN-193).
 

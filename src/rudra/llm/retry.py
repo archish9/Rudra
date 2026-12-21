@@ -139,6 +139,49 @@ def is_transient(error: BaseException, *, served: bool = False) -> bool:
     return any(hint in name for hint in _TRANSIENT_NAME_HINTS)
 
 
+# Markers in a server's refusal that mean the assembled prompt exceeded the
+# model's window. Deliberately specific: a bare "context" would catch unrelated
+# 400s, and a window refusal must be told apart from an ordinary bad request so
+# the loop retries it ONCE rather than three times (item 1b). Matched lowercased.
+_CONTEXT_OVERFLOW_MARKERS = (
+    "contexttoolong",
+    "context window",
+    "context length",
+    "maximum context",
+    "derived context",
+    "too many tokens",
+    "prompt is too long",
+    "reduce the length",
+)
+
+# A window refusal carries one of these statuses: 400 (Vaayu's ContextTooLong,
+# handoff §5) or 413 (payload too large, some OpenAI-wire servers).
+_CONTEXT_OVERFLOW_STATUS = frozenset({400, 413})
+
+
+def is_context_overflow(error: BaseException) -> bool:
+    """Did this failure mean the assembled prompt exceeded the model's window?
+
+    Two shapes. Rudra's own local `PromptTooLong` (the hard pre-send ceiling,
+    item 1a) -- recognised by CLASS NAME, so this module imports nothing from
+    `middleware` and the match survives `runner.py`'s `str(exc)` at construction
+    time where the exception object still exists. And a server's refusal:
+    Vaayu's `ContextTooLong` arrives as an HTTP 400 whose body names the window.
+
+    A window refusal is NOT a transient flap. `is_transient` stays False for it
+    (a 400 is not in its set), so a retry never replays the same oversized
+    prompt into the same 400; this judges the condition SEPARATELY, and must
+    never be read as widening `is_transient`.
+    """
+    if "prompttoolong" in type(error).__name__.lower():
+        return True
+    status = status_of(error)
+    if status not in _CONTEXT_OVERFLOW_STATUS:
+        return False
+    text = str(error).lower()
+    return any(marker in text for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
 def _header(error: BaseException, name: str) -> str | None:
     """One response header off a provider error, or None.
 
@@ -291,6 +334,7 @@ class ProviderUnavailable(RuntimeError):
 __all__ = [
     "RETRY_AFTER_CAP_SECONDS",
     "ProviderUnavailable",
+    "is_context_overflow",
     "is_transient",
     "retry_after_of",
     "retry_delays",
