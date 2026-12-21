@@ -151,7 +151,6 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "derived context",
     "too many tokens",
     "prompt is too long",
-    "reduce the length",
 )
 
 # A window refusal carries one of these statuses: 400 (Vaayu's ContextTooLong,
@@ -159,19 +158,14 @@ _CONTEXT_OVERFLOW_MARKERS = (
 _CONTEXT_OVERFLOW_STATUS = frozenset({400, 413})
 
 
-def is_context_overflow(error: BaseException) -> bool:
-    """Did this failure mean the assembled prompt exceeded the model's window?
+def _is_direct_context_overflow(error: BaseException) -> bool:
+    """A window refusal on THIS exception, not its cause chain.
 
-    Two shapes. Rudra's own local `PromptTooLong` (the hard pre-send ceiling,
-    item 1a) -- recognised by CLASS NAME, so this module imports nothing from
-    `middleware` and the match survives `runner.py`'s `str(exc)` at construction
-    time where the exception object still exists. And a server's refusal:
-    Vaayu's `ContextTooLong` arrives as an HTTP 400 whose body names the window.
-
-    A window refusal is NOT a transient flap. `is_transient` stays False for it
-    (a 400 is not in its set), so a retry never replays the same oversized
-    prompt into the same 400; this judges the condition SEPARATELY, and must
-    never be read as widening `is_transient`.
+    Rudra's own local `PromptTooLong` (item 1a) -- recognised by CLASS NAME, so
+    this module imports nothing from `middleware` and the match survives
+    `runner.py`'s `str(exc)` where the exception object still exists -- or a
+    server's refusal: Vaayu's `ContextTooLong` arrives as an HTTP 400/413 whose
+    body names the window.
     """
     if "prompttoolong" in type(error).__name__.lower():
         return True
@@ -180,6 +174,33 @@ def is_context_overflow(error: BaseException) -> bool:
         return False
     text = str(error).lower()
     return any(marker in text for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def is_context_overflow(error: BaseException) -> bool:
+    """Did this failure mean the assembled prompt exceeded the model's window?
+
+    A window refusal is NOT a transient flap. `is_transient` stays False for it
+    (a 400 is not in its set), so a retry never replays the same oversized
+    prompt into the same 400; this judges the condition SEPARATELY, and must
+    never be read as widening `is_transient`.
+
+    Unwraps a wrapped raise: langgraph or asyncio may surface the
+    summarizer-raised `PromptTooLong` behind `raise ... from ...` (`__cause__`)
+    or inside an `ExceptionGroup`, and without this the class-name match would
+    miss it and 1b's deliberate handling would silently not fire. Only the
+    EXPLICIT `__cause__` is followed, never the implicit `__context__` (which
+    attaches unrelated in-flight exceptions and would over-match), and
+    ExceptionGroup members are checked one level in.
+    """
+    if _is_direct_context_overflow(error):
+        return True
+    cause = error.__cause__
+    if isinstance(cause, BaseException) and is_context_overflow(cause):
+        return True
+    members = getattr(error, "exceptions", None)
+    if isinstance(members, (list, tuple)):
+        return any(isinstance(m, BaseException) and is_context_overflow(m) for m in members)
+    return False
 
 
 def _header(error: BaseException, name: str) -> str | None:

@@ -133,6 +133,48 @@ async def test_a_provider_error_mid_stream_is_reported_not_raised(monkeypatch, p
     # A1.39 is not fixed here -- but the caller gets a value, not a crash.
 
 
+async def test_a_context_overflow_mid_stream_is_classified(monkeypatch, patched):
+    """item 1b end-to-end: the summarizer's PromptTooLong, raised inside the
+    stream, reaches run_subagent and is tagged context_overflow so the loop
+    takes the deliberate retry-once-then-block path, not the generic one."""
+    from rudra.middleware.summary_cutoff import PromptTooLong
+
+    async def exploding(agent, inputs, config, gate, console, **kwargs):
+        yield {"messages": [ai("starting")]}
+        raise PromptTooLong(size=40000, ceiling=30768, role="coder")
+
+    monkeypatch.setattr(runner, "run_with_approvals", exploding)
+    result = await run_subagent("coder", "write it", context=patched)
+    assert result.ok is False
+    assert result.context_overflow is True
+
+
+async def test_a_wrapped_context_overflow_is_still_classified(monkeypatch, patched):
+    """If langgraph re-raises the node failure with the PromptTooLong as its
+    cause, the classification must still fire or 1b silently never triggers."""
+    from rudra.middleware.summary_cutoff import PromptTooLong
+
+    async def exploding(agent, inputs, config, gate, console, **kwargs):
+        yield {"messages": [ai("starting")]}
+        raise RuntimeError("node failed") from PromptTooLong(
+            size=40000, ceiling=30768, role="coder"
+        )
+
+    monkeypatch.setattr(runner, "run_with_approvals", exploding)
+    result = await run_subagent("coder", "write it", context=patched)
+    assert result.context_overflow is True
+
+
+async def test_an_ordinary_mid_stream_error_is_not_a_context_overflow(monkeypatch, patched):
+    async def exploding(agent, inputs, config, gate, console, **kwargs):
+        yield {"messages": [ai("starting")]}
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(runner, "run_with_approvals", exploding)
+    result = await run_subagent("coder", "write it", context=patched)
+    assert result.context_overflow is False
+
+
 async def test_three_consecutive_tool_errors_halt(monkeypatch, patched):
     errors = [ToolMessage(content="Error: nope", tool_call_id=str(i)) for i in range(3)]
     monkeypatch.setattr(runner, "run_with_approvals", stream_of({"messages": [ai("try"), *errors]}))

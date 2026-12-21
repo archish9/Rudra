@@ -59,6 +59,28 @@ def test_a_transient_status_is_not_a_context_overflow(code: int) -> None:
     assert is_context_overflow(_Status(code, "context window")) is False
 
 
+def test_an_unrelated_reduce_the_length_400_is_not_overflow() -> None:
+    """A 400 advising to shorten a FIELD is not a window refusal. The broad
+    'reduce the length' phrasing was dropped so this routes to the generic
+    retry path, not retry-once-then-block."""
+    assert is_context_overflow(_Status(400, "reduce the length of the 'name' field")) is False
+
+
+def test_a_wrapped_prompt_too_long_is_still_classified() -> None:
+    """Robustness: if the raise is surfaced wrapped (langgraph/async re-raise
+    with `from`), the classification must still fire or 1b's handling is
+    skipped and the overflow falls to the generic three-redo path."""
+    outer = RuntimeError("planner node crashed")
+    outer.__cause__ = PromptTooLong(size=40000, ceiling=30768, role="coder")
+    assert is_context_overflow(outer) is True
+
+
+def test_a_context_overflow_inside_an_exception_group_is_found() -> None:
+    inner = _Status(400, "this model's derived context window is 32768 tokens")
+    group = ExceptionGroup("task group failed", [ValueError("x"), inner])
+    assert is_context_overflow(group) is True
+
+
 def test_a_window_refusal_is_not_transient() -> None:
     """The load-bearing pin: `is_context_overflow` must not have widened
     `is_transient`. A window refusal retried verbatim fails the same way."""

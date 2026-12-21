@@ -41,7 +41,7 @@ from rudra.context.usage import model_time_of, model_wait_note
 from rudra.facts import facts_block
 from rudra.filesystem import TREE_MAX_ENTRIES, as_virtual_paths, is_greenfield, project_tree
 from rudra.llm import build_model
-from rudra.llm.providers import PROVIDERS, effective_base_url
+from rudra.llm.providers import effective_base_url
 from rudra.loop.tools import (
     BLOCKED_RECOVERY,
     NEVER_PLANNED_RECOVERY,
@@ -439,18 +439,6 @@ def build_planner_prompt(
     return prompt
 
 
-def _planner_output_reserve(cfg: Any) -> int | None:
-    """The planner role's resolved output cap -- the output it reserves within
-    the window (§11.5), for the hard pre-send ceiling (item 1a). None when the
-    provider is unknown or caps nothing; the summarizer then uses its floor.
-    """
-    settings = cfg.model_for("planner")
-    entry = PROVIDERS.get(getattr(settings, "provider", None))
-    if entry is None:
-        return None
-    return entry._resolve_max_output(settings, "planner")
-
-
 def build_planner_middleware(
     task: str,
     compat_task_anchor: bool = False,
@@ -469,8 +457,6 @@ def build_planner_middleware(
     summary_model: Any = None,
     summary_provider: str | None = None,
     summary_max_tokens: int = DEFAULT_SUMMARY_MAX_TOKENS,
-    max_seq_len: int | None = None,
-    output_reserve: int | None = None,
 ) -> list:
     """The planner's middleware stack, with both D4 workarounds gated.
 
@@ -682,10 +668,12 @@ def build_planner_middleware(
                 # role, and makes no model call to be seen any other way.
                 usage=usage,
                 trace=trace,
-                # item 1a: the planner stage's hard pre-send ceiling. Both None
-                # off the compat-test callers -> the guard is inert.
-                max_seq_len=max_seq_len,
-                output_reserve=output_reserve,
+                # No hard pre-send ceiling on the planner (item 1a is coder/
+                # tester only): item 1b's deliberate handling lives in run_task,
+                # and _stream_planner_turn does not catch a PromptTooLong, so a
+                # planner ceiling would crash the run on a prompt Vaayu would
+                # otherwise serve. Re-adding one must come with a planner-side
+                # handler.
             )
         )
     if usage is not None:
@@ -803,7 +791,6 @@ def create_planner_agent(
     session_id: str | None = None,
     limiter: Any = None,
     advertised_window: int | None = None,
-    max_seq_len: int | None = None,
     turn_blocks_out: list[str] | None = None,
 ):
     """Create one stage of the planner (S10b.1).
@@ -896,11 +883,6 @@ def create_planner_agent(
         summary_model=model,
         summary_provider=cfg.model_for("planner").provider,
         summary_max_tokens=getattr(cfg.agent, "summary_max_tokens", DEFAULT_SUMMARY_MAX_TOKENS),
-        # item 1a: the planner stage's hard pre-send ceiling. max_seq_len is the
-        # endpoint wall (resolved by the caller where endpoint_hints lives); the
-        # reserve is the planner's own output cap (§11.5), None -> the floor.
-        max_seq_len=max_seq_len,
-        output_reserve=_planner_output_reserve(cfg),
     )
     if gate is not None:
         # First in the list: a denied call must be stopped before any other

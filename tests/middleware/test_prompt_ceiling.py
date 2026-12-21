@@ -292,9 +292,22 @@ def test_the_subagent_stack_threads_the_hard_window_and_reserve(tmp_path: Path) 
     assert summ._hard_ceiling() == CEILING
 
 
-def test_the_planner_stack_threads_the_hard_window_and_reserve(tmp_path: Path) -> None:
+def test_the_planner_stack_does_not_enforce_the_ceiling(tmp_path: Path) -> None:
+    """item 1b (deliberate overflow handling) is CODER-ONLY: the planner's
+    model stream is not caught (`_stream_planner_turn` has no try/except), so a
+    PromptTooLong raised there would bubble to main_agent's crash handler. And
+    a near-window planner prompt is one Vaayu SERVES (clamping output), so a
+    planner ceiling without a handler is strictly worse than none. The planner
+    summarizer therefore carries no ceiling, and the builder has no knob for
+    one -- re-adding it must come with a planner-side handler."""
+    import inspect
+
     from rudra.agent.planner_agent import build_planner_middleware
     from rudra.middleware.summary_cutoff import SUMMARY_MIDDLEWARE_NAME
+
+    params = inspect.signature(build_planner_middleware).parameters
+    assert "max_seq_len" not in params
+    assert "output_reserve" not in params
 
     middleware = build_planner_middleware(
         task="t",
@@ -302,12 +315,9 @@ def test_the_planner_stack_threads_the_hard_window_and_reserve(tmp_path: Path) -
         summary_model=build_model("planner", _cfg()),
         summary_provider="vaayu",
         summary_max_tokens=250,
-        max_seq_len=MAX_SEQ_LEN,
-        output_reserve=1500,
     )
     summ = next(m for m in middleware if getattr(m, "name", None) == SUMMARY_MIDDLEWARE_NAME)
-    assert summ.max_seq_len == MAX_SEQ_LEN
-    assert summ.output_reserve == 1500
+    assert summ._hard_ceiling() is None
 
 
 def test_prompt_too_long_message_names_the_window_and_the_overshoot(tmp_path: Path) -> None:
