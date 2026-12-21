@@ -371,6 +371,7 @@ def run_meta(
     models: dict[str, Any] | None = None,
     env: dict[str, Any] | None = None,
     batching: dict[str, Any] | None = None,
+    windows: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """What ran, where, on what. The fields both meta files share (OPEN-106).
 
@@ -399,6 +400,12 @@ def run_meta(
         # "ceiling_source": S|null}} (OPEN-188) -- numbers and a source path,
         # never a key.
         meta["batching"] = batching
+    if windows is not None:
+        # {role: {"declared_context_tokens": D|null, "effective_context_tokens":
+        # E|null, "window_source": tag}} (item 2) -- so a baseline run records
+        # WHICH window it ran with and why, not just that the switch was on.
+        # Numbers and a closed-set tag, never a key.
+        meta["windows"] = windows
     return meta
 
 
@@ -410,6 +417,7 @@ def write_run_meta(
     models: dict[str, Any] | None = None,
     env: dict[str, Any] | None = None,
     batching: dict[str, Any] | None = None,
+    windows: dict[str, Any] | None = None,
 ) -> Path | None:
     """Write `logs/meta.json` at run START. Returns where, or None (OPEN-106).
 
@@ -437,6 +445,7 @@ def write_run_meta(
                 models=models,
                 env=env,
                 batching=batching,
+                windows=windows,
             ),
             "started_at": time.time(),
         }
@@ -454,6 +463,7 @@ def archive_run(
     models: dict[str, Any] | None = None,
     env: dict[str, Any] | None = None,
     batching: dict[str, Any] | None = None,
+    windows: dict[str, Any] | None = None,
     home: Path | None = None,
     keep: int = KEEP_RUNS,
     max_bytes: int = MAX_PROJECT_BYTES,
@@ -516,6 +526,7 @@ def archive_run(
                 models=models,
                 env=env,
                 batching=batching,
+                windows=windows,
             ),
             "archived_at": time.time(),
             "files": copied,

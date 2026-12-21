@@ -269,6 +269,30 @@ def test_the_archive_carries_the_batching_block(home: Path, tmp_path: Path) -> N
     assert meta["batching"] == batching
 
 
+def test_the_archive_carries_the_windows_block(home: Path, tmp_path: Path) -> None:
+    """item 2: the per-role declared/effective window and its source must outlive
+    the project, the same argument as the batching block -- a future window
+    measurement reads the archive once the project is gone."""
+    project = _project_with_evidence(tmp_path / "app")
+    windows = {
+        "coder": {
+            "declared_context_tokens": None,
+            "effective_context_tokens": 32768,
+            "window_source": "advertised",
+        }
+    }
+    where = archive_run(
+        project_path=project,
+        session_id="abc123def456",
+        home=home,
+        paths=None,
+        windows=windows,
+    )
+    assert where is not None
+    meta = json.loads((where / META_NAME).read_text(encoding="utf-8"))
+    assert meta["windows"] == windows
+
+
 def test_a_missing_instrument_is_skipped_not_fatal(home: Path, tmp_path: Path) -> None:
     """`--no-debug` writes no debug log; a plan-only run writes no usage.json."""
     project = tmp_path / "app"
