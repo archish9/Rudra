@@ -299,6 +299,17 @@ def env_facts(cfg: Any) -> dict[str, Any]:
         # (OPEN-204), and the filename is gone.
         "stable_prompt_head": getattr(agent, "stable_prompt_head", None),
         "window_from_server": getattr(agent, "window_from_server", None),
+        # STREAM-ADVERT-T5b, same argument again and now a third shape-deciding
+        # flag: `stream_tokens` (default True since 2026-12-21) decides the WIRE
+        # mode, makes the trace one `ai_text` record per LINE rather than one per
+        # message, and is what asks the endpoint for
+        # `stream_options.include_usage` -- so whether `usage.json` carries token
+        # counts at all is a function of it. Recorded here rather than inferred
+        # from `config.toml`, because since STREAM-ADVERT-T5 a SERVER's advert can
+        # decide it for a user who set nothing
+        # (llm/batching.py::resolve_stream_tokens), and the advert itself is
+        # already in this file's `batching.<url>.stream_recommended` row.
+        "stream_tokens": getattr(agent, "stream_tokens", None),
         "python": platform.python_version(),
         "platform": f"{platform.system()} {platform.release()}",
         "deepagents": _package_version("deepagents"),

@@ -954,3 +954,38 @@ def test_write_run_meta_never_raises(tmp_path: Path) -> None:
         logs = blocked / "logs"
 
     assert write_run_meta(Paths(), project_path=tmp_path, session_id="r") is None
+
+
+def test_env_facts_records_whether_the_run_streamed() -> None:
+    """STREAM-ADVERT-T5b / §8a, on the identical argument to the two flags above.
+    `stream_tokens` decides the SHAPE of what this folder recorded, three ways:
+    the wire mode, a trace that holds one `ai_text` record per LINE rather than
+    one per message, and whether the endpoint was asked for
+    `stream_options.include_usage` at all -- i.e. whether `usage.json` has token
+    counts. Since STREAM-ADVERT-T5 a SERVER's advert can also decide it for a
+    user who set nothing, so the value in force is not derivable from
+    `config.toml` either.
+    """
+    from rudra.config import AgentConfig
+    from rudra.state.archive import env_facts
+
+    off = type(
+        "C",
+        (),
+        {
+            "agent": AgentConfig(verbose=False, stream_tokens=False),
+            "permissions": None,
+            "tools": None,
+        },
+    )()
+    assert env_facts(off)["stream_tokens"] is False
+
+    shipped = type(
+        "C", (), {"agent": AgentConfig(verbose=False), "permissions": None, "tools": None}
+    )()
+    assert env_facts(shipped)["stream_tokens"] is True
+
+    # A stand-in with no agent block records None, never a default: an absent
+    # value and a recorded False are different claims about a past run.
+    bare = type("C", (), {"agent": None, "permissions": None, "tools": None})()
+    assert env_facts(bare)["stream_tokens"] is None

@@ -416,8 +416,21 @@ To see more rather than less:
 
 ```bash
 rudra --verbose "…"     # adds the model's prose and untruncated payloads
-rudra --stream "…"      # streams that prose token by token as it arrives
+rudra --stream "…"      # token-by-token prose, and implies --verbose
 ```
+
+Streaming is already **on by default**, so `--stream` adds only the `--verbose`
+it implies. The lever that changes behaviour here is the other one:
+
+```bash
+rudra --no-stream "…"   # one reply body per call, nothing on the wire until it lands
+```
+
+Reach for it when a model's tool call is leaking into its prose (see
+[Providers](03-providers.md)) or an endpoint rejects
+`stream_options.include_usage`. Expect the wire to go silent for the whole of
+each call — on a slow local model that is minutes, and it is the reason
+streaming is the default.
 
 A long gap on a single line is the model thinking, not Rudra hanging. The
 per-task timings in the final summary tell you afterwards where the time

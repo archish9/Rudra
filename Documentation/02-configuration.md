@@ -500,10 +500,10 @@ than one entry per message.
 
 On an `openai_compatible` or `openai` endpoint a streamed call also asks the
 endpoint for its token usage (`stream_options.include_usage`), which is how
-`usage.json` keeps its token counts with `--stream` on. A run without it sends
-exactly what it did before. If your endpoint rejects that option, every call
-fails with a `400` naming it — turn `stream_tokens` off for that endpoint and
-report it as an issue.
+`usage.json` keeps its token counts. Since streaming became the default, a
+run sends that option unless you turn streaming off, so an endpoint that rejects
+it fails every call with a `400` naming it — run `--no-stream`, or set
+`[agent] stream_tokens = false` for that endpoint, and report it as an issue.
 
 > **In a Rudra built before 2026-09-21, `--stream` recorded no token counts** on
 > those endpoints (OPEN-137): `usage.json` and every `model_call` record read
