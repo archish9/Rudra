@@ -20,7 +20,7 @@ shape, value) reads as a serial fallback with no ceiling and `answered = False`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -212,6 +212,85 @@ def _read_keepalive(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value) if value >= 0 else None
+
+
+def stream_advert(hint: Any) -> bool | None:
+    """What one endpoint RECOMMENDS about streaming, or None if nothing usable.
+
+    The reduction of T4's three read fields to the one bit a caller acts on
+    (STREAM-ADVERT-T5). `None` is "advertised nothing", which must read as
+    today's behaviour: an older engine, or any other OpenAI-wire server.
+
+    **`recommended: true` with a dead cadence is DISCARDED, not honoured.** A
+    correct engine never publishes that pair -- it does not advertise a
+    heartbeat it cannot send, and answers `recommended: false` when its
+    keepalive is off -- so the pair is incoherent, and the one safe reading of
+    an incoherent advert is to ignore the advert. `recommended: false` with
+    `keepalive_s: 0.0` is the coherent spelling of the same server and IS
+    honoured: it is the engine saying a non-streamed reply is wire-silent and
+    it has no heartbeat to offer either way.
+
+    Read defensively (`getattr`) for the reason `_wants_token_stream` is: a
+    stand-in hint built by hand must not be the thing that raises.
+    """
+    recommended = getattr(hint, "stream_recommended", None)
+    if not isinstance(recommended, bool):
+        return None
+    if recommended:
+        keepalive = getattr(hint, "keepalive_s", None)
+        usable = (
+            isinstance(keepalive, int | float) and not isinstance(keepalive, bool) and keepalive > 0
+        )
+        if not usable:
+            return None
+    return recommended
+
+
+def resolve_stream_tokens(
+    cfg: Any,
+    role: str,
+    stream_adverts: Mapping[str, bool | None] | None,
+    *,
+    base_for: Callable[[Any], str | None] | None = None,
+) -> bool:
+    """One role's effective `stream_tokens`: the configured value, or the advert.
+
+    The one place `[agent] stream_tokens` and the server's `recommended` bit
+    collapse into the single boolean handed to `run_with_approvals`
+    (STREAM-ADVERT-T5). Values in `stream_adverts` are already `stream_advert`
+    reductions, so this is a lookup and not a second interpretation.
+
+    **The user wins; the advert decides the silent case.** The branch is on
+    PROVENANCE, not on the value: a `stream_tokens` set in the user or project
+    config, in the environment, or by `--stream` / `--no-stream` is honoured as
+    written, because a flag the user typed is an instruction and not a
+    preference to be overridden by a server. Only the builtin layer -- nobody
+    said anything -- lets the advert decide. This is the one place the two
+    differ from `window_from_server`, whose server number clamps a user value
+    down: a window is a capacity claim the server alone knows, while whether to
+    stream is a client's choice the server can only recommend.
+
+    Returns the configured value -- today's behaviour everywhere -- when the
+    user set the key, when no advert map was threaded in (a stand-in context, or
+    a run before the advert existed), when this role's endpoint is unknown, and
+    when that endpoint advertised nothing. Never raises, for the reason a
+    startup probe never ends a run.
+    """
+    configured = bool(getattr(getattr(cfg, "agent", None), "stream_tokens", False))
+    layer = (getattr(cfg, "provenance", None) or {}).get("agent.stream_tokens")
+    if layer and layer != "builtin":
+        return configured
+    if not stream_adverts:
+        return configured
+    resolve = base_for or effective_base_url
+    try:
+        base = resolve(cfg.model_for(role))
+    except Exception:  # noqa: BLE001 -- a hint read never ends a run
+        return configured
+    if base is None:
+        return configured
+    advert = stream_adverts.get(base)
+    return configured if advert is None else advert
 
 
 def _read_ceiling(body: Any) -> tuple[int | None, str | None]:

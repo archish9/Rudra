@@ -26,6 +26,8 @@ from rich.console import Console
 from rudra.compat.virtual_paths import virtual_to_relative
 from rudra.context.deadline import span_deadline
 from rudra.context.usage import model_time_of, model_wait_note
+from rudra.llm.batching import resolve_stream_tokens
+from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import is_context_overflow
 from rudra.middleware.repeat_guard import NO_PROGRESS_READS
 from rudra.permissions.approval import run_with_approvals
@@ -449,6 +451,14 @@ class SubagentContext:
     # None/empty on a stand-in context or an endpoint that advertised nothing ->
     # the ceiling guard is inert, byte-identical to today.
     max_seq_lens: dict[str, int | None] | None = None
+    # What each endpoint RECOMMENDS about streaming, reduced once at run start
+    # from the SAME OPEN-188 endpoint_hints as the two maps above
+    # (`llm/batching.py::stream_advert` -> {base_url: True | False | None}).
+    # Threaded so a subagent's stream mode can follow the endpoint it actually
+    # reaches (STREAM-ADVERT-T5). None/empty on a stand-in context, or on an
+    # endpoint that advertised nothing -> `resolve_stream_tokens` returns the
+    # configured value, byte-identical to today.
+    stream_adverts: dict[str, bool | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -488,15 +498,24 @@ class SubagentResult:
     context_overflow: bool = False
 
 
-def _wants_token_stream(context: Any) -> bool:
-    """Is token streaming on for this run?
+def _wants_token_stream(context: Any, role: str) -> bool:
+    """Is token streaming on for this role, on this run?
+
+    `[agent] stream_tokens` unless this role's endpoint advertised a
+    recommendation and the user set nothing -- `resolve_stream_tokens` owns that
+    precedence, and owns it for the planner too, so the two consumers cannot
+    drift (STREAM-ADVERT-T5).
 
     Read defensively: 9b-era callers -- and several tests -- build a
     SubagentContext with `cfg=None`, and an observability setting must not
     be the thing that makes those unbuildable.
     """
-    agent_cfg = getattr(getattr(context, "cfg", None), "agent", None)
-    return bool(getattr(agent_cfg, "stream_tokens", False))
+    return resolve_stream_tokens(
+        getattr(context, "cfg", None),
+        role,
+        getattr(context, "stream_adverts", None),
+        base_for=effective_base_url,
+    )
 
 
 def _invocation_limit(context: Any) -> float:
@@ -746,7 +765,7 @@ async def run_subagent(
             context.gate,
             context.console,
             trace=context.trace,
-            stream_tokens=_wants_token_stream(context),
+            stream_tokens=_wants_token_stream(context, spec.role),
             role=name,
         ):
             if halted is not None:

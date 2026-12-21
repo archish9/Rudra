@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from rich.console import Console
 
@@ -16,7 +18,16 @@ def captured(monkeypatch):
     calls: list[dict] = []
 
     async def fake_turn(
-        agent, message, *, thread_id, gate, console, trace=None, usage=None, telemetry=None
+        agent,
+        message,
+        *,
+        thread_id,
+        gate,
+        console,
+        trace=None,
+        usage=None,
+        telemetry=None,
+        stream_tokens=None,
     ):
         calls.append(
             {
@@ -25,6 +36,7 @@ def captured(monkeypatch):
                 "trace": trace,
                 "usage": usage,
                 "telemetry": telemetry,
+                "stream_tokens": stream_tokens,
             }
         )
         return True
@@ -358,3 +370,57 @@ def tmp_ledger_path():
     import tempfile
 
     return pathlib.Path(tempfile.mkdtemp()) / "ledger.json"
+
+
+# --- STREAM-ADVERT-T5: the planner's stream mode is resolved by its caller ----
+
+
+async def test_consult_forwards_the_resolved_stream_mode(captured):
+    """main_agent resolves it where endpoint_hints lives -- the planner builds
+    its model with get_config() and must not probe (the same division
+    `advertised_window` already follows)."""
+    await _consult("clarify", stream_tokens=False)
+    assert captured[-1]["stream_tokens"] is False
+
+    await _consult("clarify", stream_tokens=True)
+    assert captured[-1]["stream_tokens"] is True
+
+
+async def test_a_caller_that_resolves_nothing_leaves_it_to_the_config(captured):
+    """Omitting it is not the same as passing False: every existing caller --
+    and every test above -- must keep reading `[agent] stream_tokens`."""
+    await _consult("clarify")
+    assert captured[-1]["stream_tokens"] is None
+
+
+async def test_the_planner_turn_falls_back_to_the_configured_value(monkeypatch):
+    """`_stream_planner_turn` is the one that reads config, so None there must
+    mean today's behaviour rather than "off"."""
+    seen: list[bool] = []
+
+    async def fake_stream(agent, payload, config, gate, console, **kwargs):
+        seen.append(kwargs.get("stream_tokens"))
+        return
+        yield  # pragma: no cover -- an async generator with nothing to yield
+
+    monkeypatch.setattr(planner_agent, "run_with_approvals", fake_stream)
+    monkeypatch.setattr(
+        planner_agent,
+        "get_config",
+        lambda *a, **k: SimpleNamespace(agent=SimpleNamespace(stream_tokens=True)),
+    )
+    await planner_agent._stream_planner_turn(
+        object(), "m", thread_id="t", gate=None, console=Console(quiet=True)
+    )
+    assert seen == [True]
+
+    seen.clear()
+    await planner_agent._stream_planner_turn(
+        object(),
+        "m",
+        thread_id="t",
+        gate=None,
+        console=Console(quiet=True),
+        stream_tokens=False,
+    )
+    assert seen == [False]

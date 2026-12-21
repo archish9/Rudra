@@ -286,3 +286,54 @@ async def test_the_repeat_guard_halts_a_real_graph_whether_or_not_tokens_stream(
     assert not result.ok
     assert "repeated 3x" in (result.halted_reason or "")
     assert len(reads) <= 3
+
+
+# --- STREAM-ADVERT-T5: the role's endpoint can decide this ---------------------
+
+
+def _advert_context(*, stream_tokens, adverts, base_url="http://localhost:8000/v1"):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        cfg=SimpleNamespace(
+            agent=SimpleNamespace(stream_tokens=stream_tokens),
+            provenance={},
+            model_for=lambda _role: SimpleNamespace(provider="vaayu", base_url=base_url),
+        ),
+        stream_adverts=adverts,
+    )
+
+
+def test_a_subagents_stream_mode_follows_its_endpoints_advert():
+    """The context plumbing: runner.py reads context.stream_adverts for the
+    role's own endpoint, the same shape build.py reads advertised_windows."""
+    from rudra.subagents.runner import _wants_token_stream
+
+    url = "http://localhost:8000/v1"
+    off = _advert_context(stream_tokens=True, adverts={url: False})
+    assert _wants_token_stream(off, "coder") is False
+
+    on = _advert_context(stream_tokens=False, adverts={url: True})
+    assert _wants_token_stream(on, "coder") is True
+
+    silent = _advert_context(stream_tokens=True, adverts={url: None})
+    assert _wants_token_stream(silent, "coder") is True
+
+
+def test_a_stand_in_context_without_adverts_reads_the_configured_value():
+    """9b-era callers build a SubagentContext with cfg=None and no adverts;
+    an observability setting must not be what makes those unbuildable."""
+    from types import SimpleNamespace
+
+    from rudra.subagents.runner import _wants_token_stream
+
+    assert _wants_token_stream(SimpleNamespace(cfg=None), "coder") is False
+    assert _wants_token_stream(_advert_context(stream_tokens=True, adverts=None), "coder") is True
+
+
+def test_the_subagent_context_carries_the_advert_map():
+    from rudra.subagents.runner import SubagentContext as Ctx
+
+    assert "stream_adverts" in {f.name for f in __import__("dataclasses").fields(Ctx)}
+    bare = Ctx(project_path=Path("."), backend=None, gate=None, console=None, cfg=None)
+    assert bare.stream_adverts is None

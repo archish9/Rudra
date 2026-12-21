@@ -118,12 +118,21 @@ class AgentConfig:
     # work is a property of the PROVIDER's latency, and the user on a slow
     # one is the person best placed to raise it.
     max_invocation_seconds: int = 1200
-    # Stream the model's prose token by token into the trace (C9.1).
-    # Off by default and deliberately so: it is unmeasured against D6's
-    # 32B floor, and this flag is how it gets measured. It changes only
-    # what the trace shows -- the chunk shape every parse loop depends on
-    # is unchanged, because the second stream mode never leaves
-    # permissions/approval.py.
+    # Stream the model's prose token by token into the trace (C9.1) -- and on
+    # the WIRE. This comment used to say it "changes only what the trace shows";
+    # that clause was FALSE and T1 is the measurement that refuted it
+    # (2026-12-21: two arms against a live engine, one variable, prompt_tokens
+    # 1,231 in both -- no flag sent `stream: false`, `--stream` sent
+    # `stream: true`). The other arm's cost is measured too: a non-streaming
+    # reply is one JSON body and cannot carry a heartbeat, so 65 of 71 requests
+    # in an 18 h engine boot were wholly wire-silent, worst case 805.5 s.
+    # The chunk shape every parse loop depends on is unchanged, because the
+    # second stream mode never leaves permissions/approval.py -- no measurement
+    # has touched that clause, and it stands exactly as it stood.
+    # The DECODE cost is ACCEPTED, not priced: still unmeasured against D6's
+    # 32B floor, accepted against the wire silence above. `--no-stream` is the
+    # off arm, and a server's `streaming.recommended` advert decides for a user
+    # who set nothing at all (llm/batching.py::resolve_stream_tokens).
     stream_tokens: bool = False
     # Write the complete per-run record to .rudra/run/logs/debug-<id>.jsonl
     # (OPEN-7). On by default, unlike the `--debug` flag it replaces: the

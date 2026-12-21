@@ -29,6 +29,8 @@ from rudra.llm.batching import (
     ceiling_silence_notices,
     meta_batching_block,
     resolve_endpoint_hints,
+    resolve_stream_tokens,
+    stream_advert,
 )
 from rudra.llm.concurrency import EndpointLimiter
 from rudra.llm.providers import effective_base_url
@@ -1054,6 +1056,13 @@ async def create_main_agent(
     # window (item 1a). UNGATED by window_from_server: the wall is the wall. None
     # for an endpoint that advertised no ceiling -> that role's guard is inert.
     max_seq_lens = {base: h.max_seq_len for base, h in endpoint_hints.items()}
+    # {base_url: True | False | None} -- what each endpoint RECOMMENDS about
+    # streaming, reduced from the SAME hints (STREAM-ADVERT-T5). None is an
+    # endpoint that advertised nothing, which must read as today's behaviour.
+    # Resolved against the configured value per role by
+    # `resolve_stream_tokens`, here and in subagents/runner.py, so the planner
+    # and the subagents cannot disagree about one endpoint's advert.
+    stream_adverts = {base: stream_advert(h) for base, h in endpoint_hints.items()}
     # Built once and held, so the archive's copy (OPEN-198) cannot disagree
     # with the start-time one, the same invariant models/env keep.
     archive_batching = meta_batching_block(endpoint_hints)
@@ -1306,6 +1315,7 @@ async def create_main_agent(
             limiter=limiter,
             advertised_windows=advertised_windows,
             max_seq_lens=max_seq_lens,
+            stream_adverts=stream_adverts,
         )
 
         # The three factories the optimistic parallel driver needs (Task 9b).
@@ -1494,6 +1504,12 @@ async def create_main_agent(
                 # One trace for the whole run, planner stages included
                 # (OPEN-110).
                 telemetry=telemetry,
+                # The planner's own stream mode, resolved here where
+                # endpoint_hints lives for the reason advertised_window is:
+                # the planner must not probe (STREAM-ADVERT-T5).
+                stream_tokens=resolve_stream_tokens(
+                    cfg, "planner", stream_adverts, base_for=effective_base_url
+                ),
                 # OPEN-194: the stage's mutable blocks, prepended to the turn
                 # message; "" leaves the message unchanged (switch off).
                 turn_blocks=turn_blocks,

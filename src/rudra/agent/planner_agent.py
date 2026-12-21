@@ -1193,6 +1193,7 @@ async def _stream_planner_turn(
     trace: Any = None,
     usage: Any = None,
     telemetry: Any = None,
+    stream_tokens: bool | None = None,
 ) -> bool:
     """Stream one planner turn. Returns False if a guard halted it.
 
@@ -1273,7 +1274,12 @@ async def _stream_planner_turn(
             gate,
             console,
             trace=trace,
-            stream_tokens=get_config().agent.stream_tokens,
+            # Resolved by the caller when it knows the endpoint's advert
+            # (STREAM-ADVERT-T5); None means nobody resolved one, which must
+            # stay today's read of the configured value rather than "off".
+            stream_tokens=(
+                stream_tokens if stream_tokens is not None else get_config().agent.stream_tokens
+            ),
             role="planner",
         ):
             if _halt:
@@ -1525,6 +1531,7 @@ async def consult_planner(
     usage: Any = None,
     telemetry: Any = None,
     turn_blocks: str = "",
+    stream_tokens: bool | None = None,
 ) -> None:
     """Ask one planning stage to do its job. It mutates state via tools.
 
@@ -1583,4 +1590,5 @@ async def consult_planner(
         trace=trace,
         usage=usage,
         telemetry=telemetry,
+        stream_tokens=stream_tokens,
     )

@@ -461,10 +461,16 @@ to errors only. The levels are in the
 > people have actually been seeing. Set it `true` if you want the full stream.
 
 `stream_tokens` is off because it is unmeasured against the 32B models Rudra
-targets. `--stream` turns it on for one run; it changes only what the trace
-shows, never what the agent does. With it on, the model's prose is recorded in
-the debug log and transcript one line at a time, as it was written, rather than
-one entry per message.
+targets. `--stream` turns it on for one run and `--no-stream` turns it off
+for one run. It changes what the trace shows **and what goes on the wire**: a
+streamed run sends `stream: true`, and with it on the model's prose is recorded
+in the debug log and transcript one line at a time, as it was written, rather
+than one entry per message.
+
+> **This page used to say streaming "changes only what the trace shows, never
+> what the agent does".** That was wrong, and it mattered: a non-streaming reply
+> is one JSON body, so it cannot carry a heartbeat, and a server's keepalive is
+> inert on that traffic however long the reply takes.
 
 > **In a Rudra built before 2026-09-17, `--stream` also stopped every run guard
 > from seeing the agent** (OPEN-124): the trace showed nothing past the start, and

@@ -1477,10 +1477,14 @@ def main(
     verbose: Optional[bool] = typer.Option(
         None, "--verbose/--no-verbose", "-V", help="Show detailed output"
     ),
-    stream: bool = typer.Option(
-        False,
-        "--stream",
-        help="Stream the model's prose token by token into the trace (implies --verbose)",
+    stream: Optional[bool] = typer.Option(
+        None,
+        "--stream/--no-stream",
+        help=(
+            "Stream the model's prose token by token into the trace. On by "
+            "default; --stream also implies --verbose for one run, --no-stream "
+            "turns streaming off for one run"
+        ),
     ),
     debug: Optional[bool] = typer.Option(
         None,
@@ -1584,7 +1588,7 @@ def main(
         # (subagents/runner.py, agent/planner_agent.py) read config, so
         # `rudra --stream` behaved exactly like `--verbose` while three
         # documents said it turned token streaming on (CR-G1).
-        stream_tokens=True if stream else None,
+        stream_tokens=stream,
         # Three-state, resolved by the layered merge against [agent] prompt_log,
         # not collapsed here: the project's rule is that a flag must not erase
         # the difference between "the user asked for less" and "said nothing".
@@ -1798,7 +1802,7 @@ def main(
                     cfg = get_config(
                         project_path,
                         verbose=True if stream else verbose,
-                        stream_tokens=True if stream else None,
+                        stream_tokens=stream,
                         # Threaded on rebuild (unlike prompt_log) because this
                         # changes model construction, not just logging: a
                         # --no-output-caps REPL session must keep its caps off

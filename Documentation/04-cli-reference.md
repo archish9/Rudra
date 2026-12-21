@@ -324,7 +324,7 @@ per-stack install matrix.
 |---|---|---|
 | `--project-dir PATH` | `-d` | Work in that directory instead of the current one |
 | `--verbose` / `--no-verbose` | `-V` | Raise or lower the run trace. See [What the trace shows](#what-the-trace-shows) |
-| `--stream` | | Stream the model's prose token by token. Implies `--verbose` |
+| `--stream` / `--no-stream` | | Stream the model's prose token by token, and send `stream: true` on the wire. `--stream` also implies `--verbose` for that run; `--no-stream` turns streaming off for one run |
 | `--debug` / `--no-debug` | | The complete run log at `.rudra/run/logs/debug-<id>.jsonl`. **On by default** — `--no-debug` skips it for one run, `[agent] debug_log = false` for good |
 | `--version` | `-v` | Print the version and exit |
 | `--auto` / `--yolo` | | Approve every file operation without prompting |

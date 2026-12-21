@@ -288,3 +288,36 @@ def test_nothing_in_the_agent_still_branches_on_dry_run():
 
     source = Path(main_agent.__file__).read_text(encoding="utf-8")
     assert "dry_run" not in source
+
+
+# --- STREAM-ADVERT-T5: --stream gains its off arm -----------------------------
+
+
+def test_stream_is_a_three_state_flag_with_an_off_arm():
+    """A default-ON flag with no off switch leaves no A/B arm, and three
+    documented failure modes need one: a markerless model's tool call leaking
+    into content when streamed (03-providers.md), an endpoint that rejects
+    `stream_options.include_usage` (02-configuration.md), and pricing the
+    default itself. Same three-state shape as --debug/--no-debug.
+    """
+    import click
+    import typer
+
+    from rudra.cli import app
+
+    command = typer.main.get_command(app)
+    params = {p.name: p for p in command.params if isinstance(p, click.Option)}
+    assert "--stream" in params["stream"].opts
+    assert "--no-stream" in params["stream"].secondary_opts
+    assert params["stream"].default is None
+
+
+def test_both_resolution_sites_pass_the_flag_through_unflattened():
+    """`True if stream else None` collapses --no-stream into "said nothing",
+    which would make the off arm silently inert. Both sites (the single-shot
+    run and the REPL's per-turn rebuild) must pass the three-state value."""
+    from pathlib import Path as _Path
+
+    source = _Path("src/rudra/cli.py").read_text(encoding="utf-8")
+    assert "stream_tokens=True if stream else None" not in source
+    assert source.count("stream_tokens=stream,") == 2

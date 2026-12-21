@@ -9,6 +9,7 @@ dead-endpoint transport it does not define (it has `raising`, which this mirrors
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 
@@ -21,6 +22,8 @@ from rudra.llm.batching import (
     meta_batching_block,
     read_client_concurrency,
     read_endpoint_hints,
+    resolve_stream_tokens,
+    stream_advert,
 )
 
 URL = "http://localhost:8000/v1"
@@ -358,3 +361,93 @@ def test_meta_batching_block_carries_no_server_prose():
     body = {"data": [{"streaming": _streaming_block()}]}
     hints = {URL: read_endpoint_hints(URL, timeout=2, _transport=ok(body))}
     assert "heartbeat" not in json.dumps(meta_batching_block(hints))
+
+
+# --- STREAM-ADVERT-T5: acting on the advert ----------------------------------
+#
+# `stream_advert` reduces one endpoint's advert to what it RECOMMENDS, and
+# `resolve_stream_tokens` decides one role's effective `stream_tokens` from that
+# plus the configured value. The owner's ruling (2026-12-21) is that the user
+# wins and the advert decides only the silent case, so provenance -- not the
+# value -- is what the resolver branches on.
+
+
+def _cfg(stream_tokens, *, layer=None, base_url=URL):
+    """A config stand-in: one role on one endpoint, with provenance."""
+    provenance = {"agent.stream_tokens": layer} if layer else {}
+    return SimpleNamespace(
+        agent=SimpleNamespace(stream_tokens=stream_tokens),
+        provenance=provenance,
+        model_for=lambda _role: SimpleNamespace(provider="vaayu", base_url=base_url),
+    )
+
+
+def test_a_usable_advert_reduces_to_its_recommendation():
+    on = EndpointHints(stream_recommended=True, keepalive_s=10.0, answered=True)
+    off = EndpointHints(stream_recommended=False, keepalive_s=0.0, answered=True)
+    assert stream_advert(on) is True
+    assert stream_advert(off) is False
+
+
+def test_an_endpoint_that_advertised_no_block_recommends_nothing():
+    assert stream_advert(EndpointHints(answered=True)) is None
+
+
+def test_recommended_true_with_a_dead_cadence_is_never_acted_on():
+    # The anti-goal: a correct engine never publishes `recommended: true` with
+    # `keepalive_s: 0.0` -- it does not advertise a heartbeat it cannot send --
+    # so this combination is incoherent and the advert is DISCARDED rather than
+    # honoured. Proved against a configured `False`, so "ignored" cannot be
+    # confused with "agreed with the default".
+    for dead in (0.0, None):
+        hint = EndpointHints(stream_recommended=True, keepalive_s=dead, answered=True)
+        assert stream_advert(hint) is None
+        assert resolve_stream_tokens(_cfg(False), "coder", {URL: stream_advert(hint)}) is False
+
+
+def test_the_advert_decides_when_nobody_configured_the_flag():
+    assert resolve_stream_tokens(_cfg(True), "coder", {URL: False}) is False
+    assert resolve_stream_tokens(_cfg(False), "coder", {URL: True}) is True
+
+
+def test_an_explicit_user_value_beats_the_advert():
+    for layer in ("user", "project", "env", "cli"):
+        assert resolve_stream_tokens(_cfg(True, layer=layer), "coder", {URL: False}) is True
+        assert resolve_stream_tokens(_cfg(False, layer=layer), "coder", {URL: True}) is False
+
+
+def test_the_builtin_layer_is_not_an_explicit_value():
+    assert resolve_stream_tokens(_cfg(True, layer="builtin"), "coder", {URL: False}) is False
+
+
+def test_an_endpoint_that_advertised_nothing_leaves_the_configured_value():
+    assert resolve_stream_tokens(_cfg(True), "coder", {URL: None}) is True
+    assert resolve_stream_tokens(_cfg(False), "coder", {URL: None}) is False
+
+
+def test_no_adverts_at_all_leaves_the_configured_value():
+    for adverts in (None, {}):
+        assert resolve_stream_tokens(_cfg(True), "coder", adverts) is True
+        assert resolve_stream_tokens(_cfg(False), "coder", adverts) is False
+
+
+def test_the_advert_read_is_the_role_s_own_endpoint():
+    other = "http://localhost:9001/v1"
+    adverts = {URL: False, other: True}
+    assert resolve_stream_tokens(_cfg(True, base_url=URL), "coder", adverts) is False
+    assert resolve_stream_tokens(_cfg(True, base_url=other), "coder", adverts) is True
+
+
+def test_a_role_on_an_unprobed_endpoint_leaves_the_configured_value():
+    adverts = {URL: False}
+    cfg = _cfg(True, base_url="http://localhost:9002/v1")
+    assert resolve_stream_tokens(cfg, "coder", adverts) is True
+
+
+def test_a_stand_in_config_with_no_agent_block_is_not_unbuildable():
+    # Read as defensively as _wants_token_stream and safe_window_for: a 9b-era
+    # stand-in context has no cfg.agent, and an observability setting must not
+    # be the thing that raises.
+    bare = SimpleNamespace()
+    assert resolve_stream_tokens(bare, "coder", {URL: True}) in (True, False)
+    assert resolve_stream_tokens(None, "coder", {URL: False}) is False

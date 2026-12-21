@@ -86,7 +86,16 @@ def captured(monkeypatch):
     calls: list[dict] = []
 
     async def fake_turn(
-        agent, message, *, thread_id, gate, console, trace=None, usage=None, telemetry=None
+        agent,
+        message,
+        *,
+        thread_id,
+        gate,
+        console,
+        trace=None,
+        usage=None,
+        telemetry=None,
+        stream_tokens=None,
     ):
         calls.append({"message": message, "thread_id": thread_id})
         return True
