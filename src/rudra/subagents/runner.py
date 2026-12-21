@@ -439,6 +439,15 @@ class SubagentContext:
     # [agent] window_from_server. None/empty on a stand-in context or an ungated
     # run -> resolve_advertised returns None -> today's raw-key behaviour.
     advertised_windows: dict[str, int | None] | None = None
+    # The RAW context ceiling (max_seq_len) each endpoint advertised, resolved
+    # once at run start from the SAME OPEN-188 endpoint_hints as advertised_windows
+    # -> {base_url: max_seq_len | None}. The HARD wall (not the 0.85-derived
+    # window), threaded so build.py can hand each subagent's summarizer the
+    # pre-send ceiling (max_seq_len - output_reserve) that stops an assembled
+    # prompt overshooting the window (Vaayu window-servable follow-up, item 1a).
+    # None/empty on a stand-in context or an endpoint that advertised nothing ->
+    # the ceiling guard is inert, byte-identical to today.
+    max_seq_lens: dict[str, int | None] | None = None
 
 
 @dataclass(frozen=True)

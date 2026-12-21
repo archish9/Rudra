@@ -87,6 +87,43 @@ logger = logging.getLogger(__name__)
 SUMMARY_CUTOFF_NOTICE = "summary-cutoff"
 """The NOTICE name a refused compaction is announced under (CLAUDE.md §8a)."""
 
+DEFAULT_OUTPUT_RESERVE = 1024
+"""Tokens held back from `max_seq_len` for output when the role declares no cap.
+
+The hard ceiling is `max_seq_len - output_reserve`, and `output_reserve` is the
+output the role will actually ask for (`ProviderEntry._resolve_max_output`). When
+that resolves to nothing -- an unknown provider, or a provider with no default --
+this floor stands in, so the ceiling still leaves the server room to generate
+rather than sitting at the wall where `prompt_len >= max_seq_len` refuses
+(`vaayu/server/stopping.py:29`, handoff §5). A backstop value, not a tuned one: in
+the common path the role's own cap (coder 2,000, planner/tester 1,500, reviewer
+800) is used instead.
+"""
+
+
+class PromptTooLong(RuntimeError):
+    """The assembled prompt would exceed the endpoint's window; not sent.
+
+    Raised locally, before the wire, when compaction has already run and the
+    request still exceeds `max_seq_len - output_reserve`. It converts the
+    server-side `ContextTooLong` (handoff §5) into a labelled local event the
+    loop classifies (`llm/retry.py::is_context_overflow`) instead of a raw 400.
+
+    Carries the three numbers a reader needs: the counted `size`, the `ceiling`
+    it crossed, and the `role` whose prompt it was.
+    """
+
+    def __init__(self, *, size: int, ceiling: int, role: str) -> None:
+        self.size = size
+        self.ceiling = ceiling
+        self.role = role
+        super().__init__(
+            f"Assembled prompt for {role} is {size:,} tokens, over the "
+            f"{ceiling:,}-token ceiling (the endpoint window minus reserved "
+            f"output). Compaction could not shed enough, so it was not sent."
+        )
+
+
 SUMMARY_MIDDLEWARE_NAME = "SummarizationMiddleware"
 """The name deepagents matches on when it replaces its own summarizer.
 
@@ -115,12 +152,74 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
         role: str,
         usage: Any = None,
         trace: Any = None,
+        max_seq_len: int | None = None,
+        output_reserve: int | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(model, backend=backend, **kwargs)
         self.role = role
         self.usage = usage
         self.trace = trace
+        # The endpoint's HARD wall (raw max_seq_len, not the 0.85-derived
+        # window) and the output the role reserves within it. Both None off a
+        # stand-in context or an endpoint that advertised no ceiling -> the
+        # guard is inert (`_hard_ceiling` returns None), byte-identical to today.
+        self.max_seq_len = max_seq_len
+        self.output_reserve = output_reserve
+
+    def _hard_ceiling(self) -> int | None:
+        """The largest prompt that still leaves the server room to generate.
+
+        `max_seq_len - output_reserve`, or None when there is no wall to hold to
+        (no advertised ceiling) or the reserve would swallow the whole window. A
+        None reserve falls back to `DEFAULT_OUTPUT_RESERVE`.
+        """
+        wall = self.max_seq_len
+        if not isinstance(wall, int) or isinstance(wall, bool) or wall <= 0:
+            return None
+        reserve = self.output_reserve
+        if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve <= 0:
+            reserve = DEFAULT_OUTPUT_RESERVE
+        ceiling = wall - reserve
+        return ceiling if ceiling > 0 else None
+
+    def _enforce_ceiling(self, request: Any) -> None:
+        """Raise `PromptTooLong` when this request, counted the way the trigger
+        counts it (system + messages + tools), is over the hard ceiling.
+
+        Called on the request AFTER compaction has run, so reaching here over
+        the ceiling means compaction could not fix it -- raising is correct, not
+        premature. Inert when there is no ceiling to enforce.
+        """
+        ceiling = self._hard_ceiling()
+        if ceiling is None:
+            return
+        size = self._count_tokens(request.messages, request.system_message, request.tools)
+        if size > ceiling:
+            raise PromptTooLong(size=size, ceiling=ceiling, role=self.role)
+
+    async def awrap_model_call(self, request: Any, handler: Any) -> Any:
+        """deepagents' compaction, then the hard-ceiling guard on what it sends.
+
+        The guard wraps the handler super() calls, so it sees the FINAL
+        post-compaction request on every branch (refused cutoff, successful
+        compaction, or arg-truncation) -- the one that would reach the wire.
+        """
+
+        async def guarded(req: Any) -> Any:
+            self._enforce_ceiling(req)
+            return await handler(req)
+
+        return await super().awrap_model_call(request, guarded)
+
+    def wrap_model_call(self, request: Any, handler: Any) -> Any:
+        """The sync twin of `awrap_model_call`; same guard, same placement."""
+
+        def guarded(req: Any) -> Any:
+            self._enforce_ceiling(req)
+            return handler(req)
+
+        return super().wrap_model_call(request, guarded)
 
     @property
     def name(self) -> str:
@@ -229,6 +328,8 @@ def build_summarizer(
     role: str,
     usage: Any = None,
     trace: Any = None,
+    max_seq_len: int | None = None,
+    output_reserve: int | None = None,
 ) -> TailAwareSummarizationMiddleware:
     """A `TailAwareSummarizationMiddleware` with upstream's own defaults.
 
@@ -246,6 +347,8 @@ def build_summarizer(
         role=role,
         usage=usage,
         trace=trace,
+        max_seq_len=max_seq_len,
+        output_reserve=output_reserve,
         trigger=defaults["trigger"],
         keep=defaults["keep"],
         token_counter=count_tokens_approximately,
@@ -256,8 +359,10 @@ def build_summarizer(
 
 
 __all__ = [
+    "DEFAULT_OUTPUT_RESERVE",
     "SUMMARY_CUTOFF_NOTICE",
     "SUMMARY_MIDDLEWARE_NAME",
+    "PromptTooLong",
     "TailAwareSummarizationMiddleware",
     "build_summarizer",
 ]

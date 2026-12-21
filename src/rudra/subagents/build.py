@@ -34,7 +34,7 @@ from rudra.facts import facts_block
 # because the planner's PROJECT STRUCTURE block is capped by the same number.
 from rudra.filesystem.tree import TREE_MAX_ENTRIES
 from rudra.llm import build_model
-from rudra.llm.providers import effective_base_url
+from rudra.llm.providers import PROVIDERS, effective_base_url
 from rudra.middleware import (
     DEFAULT_SUMMARY_MAX_TOKENS,
     ContentPathMiddleware,
@@ -212,6 +212,38 @@ def _advertised_window_for(spec: RudraSubagent, context: Any) -> int | None:
         getattr(context, "advertised_windows", None),
         base_for=effective_base_url,
     )
+
+
+def _hard_window_for(spec: RudraSubagent, context: Any) -> int | None:
+    """This subagent's endpoint raw `max_seq_len` -- the server wall -- or None.
+
+    Resolved from `context.max_seq_lens` by the SAME `effective_base_url`
+    spelling `_advertised_window_for` uses, so the ceiling and the window agree
+    on which endpoint a role reaches. UNGATED by `window_from_server`: the server
+    wall is the wall whether or not Rudra clamps its own window to the advert.
+    None off a stand-in context or an endpoint that advertised no ceiling -> the
+    summarizer's ceiling guard is inert (Vaayu window-servable follow-up, 1a).
+    """
+    windows = getattr(context, "max_seq_lens", None)
+    if not windows:
+        return None
+    base = effective_base_url(context.cfg.model_for(spec.role))
+    return windows.get(base) if base is not None else None
+
+
+def _output_reserve_for(spec: RudraSubagent, context: Any) -> int | None:
+    """The output tokens this subagent's role reserves within the window.
+
+    The role's resolved output cap (`ProviderEntry._resolve_max_output`, §11.5):
+    the `max_tokens` it asks the server to leave room for (handoff §2,
+    `prompt_len <= max_seq_len - N`). None when the provider is unknown or caps
+    nothing, and the summarizer then falls back to `DEFAULT_OUTPUT_RESERVE`.
+    """
+    settings = context.cfg.model_for(spec.role)
+    entry = PROVIDERS.get(getattr(settings, "provider", None))
+    if entry is None:
+        return None
+    return entry._resolve_max_output(settings, spec.role)
 
 
 def _model_for(
@@ -809,6 +841,10 @@ def _middleware_for(spec: RudraSubagent, context: Any, model: Any, task: str = "
             # leaves no mark anywhere.
             usage=getattr(context, "usage", None),
             trace=getattr(context, "trace", None),
+            # item 1a: the hard pre-send ceiling (max_seq_len - output_reserve).
+            # Both None off a stand-in context -> the guard is inert.
+            max_seq_len=_hard_window_for(spec, context),
+            output_reserve=_output_reserve_for(spec, context),
         )
     )
 

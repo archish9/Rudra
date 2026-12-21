@@ -77,6 +77,8 @@ class FakeContext:
     skills_sources: tuple[str, ...] | None = None
     usage: Any = None
     trace: Any = None
+    advertised_windows: dict[str, int | None] | None = None
+    max_seq_lens: dict[str, int | None] | None = None
 
 
 class FakeModel(BaseChatModel):

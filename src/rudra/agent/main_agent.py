@@ -1003,6 +1003,12 @@ async def create_main_agent(
     advertised_windows = {
         base: safe_window_for(h.max_seq_len, h.safe_window) for base, h in endpoint_hints.items()
     }
+    # The RAW ceiling per endpoint -- the server wall, not the 0.85-derived
+    # window -- threaded to every summarizer so its hard pre-send ceiling
+    # (max_seq_len - output_reserve) stops an assembled prompt overshooting the
+    # window (item 1a). UNGATED by window_from_server: the wall is the wall. None
+    # for an endpoint that advertised no ceiling -> that role's guard is inert.
+    max_seq_lens = {base: h.max_seq_len for base, h in endpoint_hints.items()}
     # Built once and held, so the archive's copy (OPEN-198) cannot disagree
     # with the start-time one, the same invariant models/env keep.
     archive_batching = meta_batching_block(endpoint_hints)
@@ -1247,6 +1253,7 @@ async def create_main_agent(
             telemetry=telemetry,
             limiter=limiter,
             advertised_windows=advertised_windows,
+            max_seq_lens=max_seq_lens,
         )
 
         # The three factories the optimistic parallel driver needs (Task 9b).
@@ -1402,6 +1409,10 @@ async def create_main_agent(
                 advertised_window=resolve_advertised(
                     cfg, "planner", advertised_windows, base_for=effective_base_url
                 ),
+                # The planner endpoint's RAW wall, for the hard pre-send ceiling
+                # (item 1a). Ungated and distinct from advertised_window (the
+                # 0.85-derived compaction line); None if nothing advertised one.
+                max_seq_len=max_seq_lens.get(effective_base_url(cfg.model_for("planner"))),
                 turn_blocks_out=turn_blocks_out,
             )
             return agent, (turn_blocks_out[0] if turn_blocks_out else "")
