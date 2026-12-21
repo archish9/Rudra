@@ -5,6 +5,9 @@
 - `data[0].batching.recommended_client_concurrency` -- how many requests a client
   should keep in flight. An older or non-Vaayu endpoint says nothing, and the
   answer is then 1 -- serial, which is what Rudra did before the hint existed.
+- the server's derived `streaming` advert (`data[0].streaming`) -- whether it
+  recommends streaming and at what keepalive cadence. An endpoint that publishes
+  no such block advertises nothing and nothing changes (STREAM-ADVERT-T4).
 - the server's advertised context ceiling (`max_seq_len`), searched through the
   ordered `CEILING_KEY_PATHS` because the exact path is unverified across
   endpoints. `ceiling_source` records which path answered, or is None when the
@@ -54,6 +57,21 @@ SAFE_WINDOW_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
     ("safe_prefix_chain", "tokens"),
 )
 
+# The engine's derived `streaming` advert (STREAM-ADVERT-T4). Vaayu publishes it
+# under the same key on both surfaces -- `data[0].streaming` on /v1/models and
+# `streaming` on /health -- with exactly three keys, always: `recommended`
+# (bool, true iff the server's SSE keepalive is on), `keepalive_s` (float; 0.0
+# means the keepalive is OFF, and the server then says recommended: false) and a
+# derived `reason` string. This probe GETs /v1/models only, so the first path is
+# the one it ever sees; the /health spelling is kept for the same reason
+# SAFE_WINDOW_KEY_PATHS keeps its own -- a body from elsewhere still parses.
+# An OLDER engine publishes no block at all, which reads as "advertised
+# nothing": every field stays None and nothing downstream changes.
+STREAMING_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
+    ("data", 0, "streaming"),
+    ("streaming",),
+)
+
 
 @dataclass(frozen=True)
 class EndpointHints:
@@ -71,6 +89,14 @@ class EndpointHints:
     # The preferred clamp target; None when the endpoint advertises only a max.
     safe_window: int | None = None
     safe_window_source: str | None = None
+    # The server's derived streaming advert (STREAM-ADVERT-T4). None on every
+    # field means the endpoint advertised no block -- an older Vaayu or any
+    # other OpenAI-wire server -- which must read as today's behaviour.
+    # `keepalive_s == 0.0` is the server saying its keepalive is OFF, a
+    # different claim from None, so the two never collapse into one.
+    stream_recommended: bool | None = None
+    keepalive_s: float | None = None
+    streaming_source: str | None = None
     answered: bool = False
 
 
@@ -89,6 +115,9 @@ def meta_batching_block(hints: dict[str, EndpointHints]) -> dict[str, dict[str, 
             "ceiling_source": hint.ceiling_source,
             "safe_window": hint.safe_window,
             "safe_window_source": hint.safe_window_source,
+            "stream_recommended": hint.stream_recommended,
+            "keepalive_s": hint.keepalive_s,
+            "streaming_source": hint.streaming_source,
         }
         for base, hint in hints.items()
     }
@@ -148,6 +177,43 @@ def _read_by_paths(body: Any, paths: tuple[tuple[Any, ...], ...]) -> tuple[int |
     return None, None
 
 
+def _read_streaming(body: Any) -> tuple[bool | None, float | None, str | None]:
+    """The streaming advert: `(recommended, keepalive_s, the path that answered)`.
+
+    Built on `_walk` rather than `_read_by_paths`, because that helper returns
+    only values passing `_is_ceiling` -- a positive int -- and these two are a
+    bool and a float. `_is_ceiling` is not widened: its other callers depend on
+    it rejecting non-ints.
+
+    `recommended` is the load-bearing field and decides the source: a block
+    whose `recommended` is not a real `bool` advertised nothing, whatever else
+    it held. The cadence is read independently off that same block, so an
+    unreadable `keepalive_s` costs the cadence and not the recommendation. The
+    server's `reason` prose is deliberately not read: nothing consumes it, and
+    meta.json's rows are numbers and a source.
+    """
+    for path in STREAMING_KEY_PATHS:
+        block = _walk(body, path)
+        if not isinstance(block, dict):
+            continue
+        recommended = block.get("recommended")
+        if not isinstance(recommended, bool):
+            continue
+        return (
+            recommended,
+            _read_keepalive(block.get("keepalive_s")),
+            ".".join(str(element) for element in path),
+        )
+    return None, None, None
+
+
+def _read_keepalive(value: Any) -> float | None:
+    """The advertised keepalive cadence in seconds, or None. `0.0` means OFF."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if value >= 0 else None
+
+
 def _read_ceiling(body: Any) -> tuple[int | None, str | None]:
     """The first advertised ceiling and the path that answered, or (None, None)."""
     return _read_by_paths(body, CEILING_KEY_PATHS)
@@ -177,12 +243,16 @@ def read_endpoint_hints(
         return EndpointHints()
     max_seq_len, ceiling_source = _read_ceiling(body)
     safe_window, safe_window_source = _read_by_paths(body, SAFE_WINDOW_KEY_PATHS)
+    stream_recommended, keepalive_s, streaming_source = _read_streaming(body)
     return EndpointHints(
         concurrency=_read_concurrency(body),
         max_seq_len=max_seq_len,
         ceiling_source=ceiling_source,
         safe_window=safe_window,
         safe_window_source=safe_window_source,
+        stream_recommended=stream_recommended,
+        keepalive_s=keepalive_s,
+        streaming_source=streaming_source,
         answered=True,
     )
 

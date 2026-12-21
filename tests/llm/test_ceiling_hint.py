@@ -8,11 +8,14 @@ dead-endpoint transport it does not define (it has `raising`, which this mirrors
 
 from __future__ import annotations
 
+import json
+
 import httpx
 
 from rudra.llm.batching import (
     CEILING_KEY_PATHS,
     SAFE_WINDOW_KEY_PATHS,
+    STREAMING_KEY_PATHS,
     EndpointHints,
     ceiling_silence_notices,
     meta_batching_block,
@@ -186,6 +189,9 @@ def test_meta_batching_block_carries_the_advertised_ceiling():
         "ceiling_source": "data.0.max_seq_len",
         "safe_window": 28355,
         "safe_window_source": "data.0.safe_prefix_chain.tokens",
+        "stream_recommended": None,
+        "keepalive_s": None,
+        "streaming_source": None,
     }
 
 
@@ -199,6 +205,9 @@ def test_meta_batching_block_records_an_absent_ceiling_as_null():
         "ceiling_source": None,
         "safe_window": None,
         "safe_window_source": None,
+        "stream_recommended": None,
+        "keepalive_s": None,
+        "streaming_source": None,
     }
 
 
@@ -221,3 +230,131 @@ def test_an_answered_endpoint_with_a_ceiling_is_not_flagged():
         URL: EndpointHints(max_seq_len=32768, ceiling_source="data.0.max_seq_len", answered=True)
     }
     assert ceiling_silence_notices(hints) == []
+
+
+# --- STREAM-ADVERT-T4: the engine's derived `streaming` advert block ---------
+#
+# Three keys, always, whatever the server's configuration: `recommended` (bool),
+# `keepalive_s` (float; 0.0 means the keepalive is OFF) and `reason` (prose).
+# An OLDER engine publishes no block at all, so an absent block must read as
+# "advertised nothing" and change nothing.
+
+
+def _streaming_block(recommended=True, keepalive=10.0):
+    return {
+        "recommended": recommended,
+        "keepalive_s": keepalive,
+        "reason": (
+            "streamed: a heartbeat chunk every 10 s of silence, including through the "
+            "queue and prefill windows. Non-streaming: the reply is one JSON body, "
+            "which cannot carry a heartbeat, so the whole wall time is wire-silent."
+        ),
+    }
+
+
+def test_the_streaming_advert_is_read_from_data0():
+    body = {"data": [{"id": "m", "max_seq_len": 32768, "streaming": _streaming_block()}]}
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.stream_recommended is True
+    assert hints.keepalive_s == 10.0
+    assert hints.streaming_source == "data.0.streaming"
+
+
+def test_a_keepalive_of_zero_is_read_as_off_not_as_absent():
+    # 0.0 is the server saying the keepalive is OFF -- a different claim from
+    # "advertised no cadence", and the two must not collapse to one None.
+    body = {"data": [{"streaming": _streaming_block(recommended=False, keepalive=0.0)}]}
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.stream_recommended is False
+    assert hints.keepalive_s == 0.0
+    assert hints.streaming_source == "data.0.streaming"
+
+
+def test_a_body_with_no_streaming_block_advertises_nothing():
+    body = {"data": [{"max_seq_len": 32768}]}
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.stream_recommended is None
+    assert hints.keepalive_s is None
+    assert hints.streaming_source is None
+    assert hints.answered is True  # an older engine still answered
+
+
+def test_a_nonsense_recommended_is_ignored_not_propagated():
+    # The contract says bool. 1/0/"true" are a different server, not this one.
+    for bad in (1, 0, "true", "yes", None, [], {}):
+        body = {"data": [{"streaming": {"recommended": bad, "keepalive_s": 10.0}}]}
+        hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+        assert hints.stream_recommended is None, f"{bad!r} should not count as a recommendation"
+        assert hints.streaming_source is None
+
+
+def test_a_nonsense_keepalive_does_not_sink_the_recommendation():
+    # The two keys are read independently off the located block: an unreadable
+    # cadence must not discard the bool that decides anything.
+    for bad in ("ten", True, -1, None, [], {}):
+        body = {"data": [{"streaming": {"recommended": True, "keepalive_s": bad}}]}
+        hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+        assert hints.keepalive_s is None, f"{bad!r} should not count as a cadence"
+        assert hints.stream_recommended is True
+        assert hints.streaming_source == "data.0.streaming"
+
+
+def test_an_int_cadence_is_accepted_as_a_float():
+    body = {"data": [{"streaming": _streaming_block(keepalive=10)}]}
+    hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+    assert hints.keepalive_s == 10.0
+    assert isinstance(hints.keepalive_s, float)
+
+
+def test_a_streaming_block_that_is_not_a_mapping_advertises_nothing():
+    for bad in ("on", 1, True, [{"recommended": True}]):
+        body = {"data": [{"streaming": bad}]}
+        hints = read_endpoint_hints(URL, timeout=2, _transport=ok(body))
+        assert hints.stream_recommended is None, f"{bad!r} should not count as a block"
+        assert hints.keepalive_s is None
+        assert hints.streaming_source is None
+
+
+def test_a_dead_endpoint_advertises_no_streaming():
+    hints = read_endpoint_hints(URL, timeout=2, _transport=boom())
+    assert hints.stream_recommended is None
+    assert hints.keepalive_s is None
+    assert hints.streaming_source is None
+
+
+def test_streaming_key_paths_are_the_documented_candidates():
+    # The probe GETs /v1/models only, so `data.0.streaming` is the one it sees;
+    # the top-level spelling is the /health shape, kept for the same reason
+    # SAFE_WINDOW_KEY_PATHS keeps it -- a body from elsewhere still parses.
+    assert STREAMING_KEY_PATHS == (
+        ("data", 0, "streaming"),
+        ("streaming",),
+    )
+
+
+def test_the_streaming_advert_reaches_meta_batching_block():
+    hints = {
+        URL: EndpointHints(
+            concurrency=1,
+            max_seq_len=32768,
+            ceiling_source="data.0.max_seq_len",
+            safe_window=28355,
+            safe_window_source="data.0.safe_prefix_chain.tokens",
+            stream_recommended=True,
+            keepalive_s=10.0,
+            streaming_source="data.0.streaming",
+            answered=True,
+        )
+    }
+    row = meta_batching_block(hints)[URL]
+    assert row["stream_recommended"] is True
+    assert row["keepalive_s"] == 10.0
+    assert row["streaming_source"] == "data.0.streaming"
+
+
+def test_meta_batching_block_carries_no_server_prose():
+    # meta.json's rows are numbers and a source, never a key -- and never the
+    # server's derived `reason` string either: nothing here consumes it.
+    body = {"data": [{"streaming": _streaming_block()}]}
+    hints = {URL: read_endpoint_hints(URL, timeout=2, _transport=ok(body))}
+    assert "heartbeat" not in json.dumps(meta_batching_block(hints))
