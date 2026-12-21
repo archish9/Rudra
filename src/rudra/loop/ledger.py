@@ -88,6 +88,14 @@ class Task:
     # field beside the note, whose second line says the same, because a note
     # is rewritten by every branch that finishes a task (CLAUDE.md 8a shape 4).
     convergence: str = ""
+    # How many times in a row an invocation on this task failed with a context
+    # overflow -- the local pre-send ceiling (PromptTooLong) or the server's
+    # ContextTooLong (item 1b). The first retries fresh; the second stops the
+    # task cleanly as BLOCKED. Reset by any invocation that did NOT overflow, so
+    # this counts a run of window refusals, not a lifetime total. A plain int
+    # like `attempts`; a fresh process (--continue) starts it at 0, the
+    # retry-once-again direction.
+    context_overflows: int = 0
     # The blocked task whose consult added this one, or "" (OPEN-158). Such a
     # task is queued NEXT rather than last, so ledger.json's order is no
     # longer the order tasks were declared in; this field is what says why.
@@ -330,6 +338,7 @@ class Ledger:
                 run_errors=tuple(entry.get("run_errors", ())),
                 dependency_gates=tuple(entry.get("dependency_gates", ())),
                 convergence=entry.get("convergence", ""),
+                context_overflows=entry.get("context_overflows", 0),
                 unblocks=entry.get("unblocks", ""),
                 # .get, not [...]: a ledger written by an older Rudra is a
                 # volatile file, but a run in flight during an upgrade

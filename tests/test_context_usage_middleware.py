@@ -98,6 +98,7 @@ def test_sync_hook_records_the_reported_counts():
         # every refusal above -- a key that appears only on runs that refused
         # one is a key every reader of usage.json has to guard.
         "summaries_refused": 0,
+        "context_overflows": 0,
         # Added by OPEN-104, zero for that reason again: a refused completion
         # file is a TOOL call FixWriteParamsMiddleware answered.
         "completion_files_refused": 0,

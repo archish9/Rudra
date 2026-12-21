@@ -223,6 +223,14 @@ class RoleUsage:
     # each, and one of them replaced the tester's verbatim task request with a
     # 250-token summary of it.
     summaries_refused: int = 0
+    # Invocations that failed with a context overflow -- the local pre-send
+    # ceiling (PromptTooLong) or the server's ContextTooLong (item 1b). The
+    # durable record of the window refusal: the invocation made no useful call,
+    # so without this number a run that overshot the window and one that did not
+    # read the same. Read it beside the `context-overflow` NOTICE, which names
+    # the counted size and the window. A climbing count on one run means the
+    # seed is too heavy for the window, not that the model misbehaved.
+    context_overflows: int = 0
     # Writes refused for being a file whose only content announces that the
     # work is finished -- `COMPLETION`, `DONE`, `task_complete.txt` at the
     # project root (OPEN-104, FixWriteParamsMiddleware). Writer roles only.
@@ -639,6 +647,16 @@ class RunUsage:
         """
         self._slot(role).summaries_refused += 1
 
+    def record_context_overflow(self, role: str) -> None:
+        """One invocation that failed because the prompt exceeded the window.
+
+        The local pre-send ceiling (PromptTooLong) or the server's
+        ContextTooLong (item 1b). The durable §8a record: the invocation made no
+        useful call, so a run that overshot the window would otherwise just look
+        smaller. Paired with the `context-overflow` NOTICE naming the size.
+        """
+        self._slot(role).context_overflows += 1
+
     def record_greenfield_read_answered(self, role: str) -> None:
         """One file read on a toolless greenfield stage, answered with the route.
 
@@ -771,6 +789,7 @@ class RunUsage:
                 "planner_writes_refused": tally.planner_writes_refused,
                 "tool_routes_answered": tally.tool_routes_answered,
                 "summaries_refused": tally.summaries_refused,
+                "context_overflows": tally.context_overflows,
                 "completion_files_refused": tally.completion_files_refused,
                 "scratch_writes_refused": tally.scratch_writes_refused,
                 "installs_refused": tally.installs_refused,

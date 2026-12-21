@@ -97,6 +97,7 @@ def test_recording_accumulates_per_role():
         # every refusal above -- a key that appears only on runs that refused
         # one is a key every reader of usage.json has to guard.
         "summaries_refused": 0,
+        "context_overflows": 0,
         # Added by OPEN-104: writes refused for being a file whose only
         # content announces the work is finished.
         "completion_files_refused": 0,
@@ -425,6 +426,7 @@ def test_seconds_per_call_is_never_stored() -> None:
         "planner_writes_refused",
         "tool_routes_answered",
         "summaries_refused",
+        "context_overflows",
         "completion_files_refused",
         "scratch_writes_refused",
         "installs_refused",

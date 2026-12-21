@@ -26,6 +26,7 @@ from rich.console import Console
 from rudra.compat.virtual_paths import virtual_to_relative
 from rudra.context.deadline import span_deadline
 from rudra.context.usage import model_time_of, model_wait_note
+from rudra.llm.retry import is_context_overflow
 from rudra.middleware.repeat_guard import NO_PROGRESS_READS
 from rudra.permissions.approval import run_with_approvals
 from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
@@ -478,6 +479,13 @@ class SubagentResult:
     halted_reason: str | None = None
     error: str | None = None
     tools: Mapping[str, int] | None = None
+    # True when `error` was a context overflow -- the local pre-send ceiling
+    # (PromptTooLong) or the server's ContextTooLong (item 1b). Set at the
+    # except sites where the exception object still exists, because `error` is
+    # `str(exc)` and the loop must not re-classify a string. The loop reads this
+    # to handle the window refusal deliberately (retry once, then BLOCKED)
+    # instead of the generic three-redo run-error path.
+    context_overflow: bool = False
 
 
 def _wants_token_stream(context: Any) -> bool:
@@ -912,7 +920,14 @@ async def run_subagent(
             nudge_outcome=nudge_outcome,
         )
         return SubagentResult(
-            name=name, text=last_text, ok=False, error=str(exc), tools=dict(tools_used)
+            name=name,
+            text=last_text,
+            ok=False,
+            error=str(exc),
+            tools=dict(tools_used),
+            # item 1b: the loop handles a window refusal deliberately; classify
+            # here where the exception still exists, not from the string later.
+            context_overflow=is_context_overflow(exc),
         )
 
     # Every exit is logged, including the ordinary one. A record that only

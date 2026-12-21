@@ -650,6 +650,61 @@ async def _verify(task: Task, context: LoopContext) -> Any:
 # network call (llm/factory.py), so three of those cost nothing.
 MAX_CONSECUTIVE_RUN_ERRORS = 3
 
+# How many window refusals in a row a task is given before it is stopped (item
+# 1b): the first retries fresh, the second is a BLOCK. Deliberately not shared
+# with MAX_CONSECUTIVE_RUN_ERRORS -- a window overshoot that recurs after a fresh
+# small-prompt retry is a task too heavy for the window, not a provider flap, so
+# churning three full redos buys nothing.
+MAX_CONTEXT_OVERFLOWS = 2
+
+# The NOTICE name a window refusal is announced under (CLAUDE.md §8a). Paired
+# with the per-role usage.json `context_overflows` counter.
+CONTEXT_OVERFLOW_NOTICE = "context-overflow"
+
+
+def _context_overflow_sentence(error: str) -> str:
+    """The one-line `run_errors` record of a window refusal (item 1b).
+
+    `error` already names the numbers -- the local PromptTooLong message carries
+    the size and ceiling, and the server's ContextTooLong body carries the
+    prompt and window -- so it is embedded verbatim rather than reparsed.
+    """
+    return f"the coder could not run: context overflow -- {error}"
+
+
+def _context_overflow_block_note(error: str) -> str:
+    """The BLOCKED note a window refusal leaves, read by the re-consult.
+
+    Unlike `run_errors`, `note` is interpolated into consult_planner's prompt,
+    so it says what a planner can act on: the task overshot the window twice, so
+    it is likely too heavy and wants splitting.
+    """
+    return (
+        f"context overflow: {error} Rudra retried once with a fresh prompt and it "
+        "overshot the model's context window again, so this task is likely too "
+        "heavy for the window and should be split into smaller tasks."
+    )
+
+
+def _notice_context_overflow(context: LoopContext, error: str) -> None:
+    """Announce a window refusal on the trace sink (CLAUDE.md §8a).
+
+    Defensive like every §8a writer: a run that did its work must not be
+    reported failed because a NOTICE could not be written, and a stand-in
+    context (several tests) carries no sink.
+    """
+    trace = getattr(context.subagents, "trace", None)
+    if trace is None:
+        return
+    try:
+        trace.notice(
+            f"context overflow: {error}",
+            role="coder",
+            name=CONTEXT_OVERFLOW_NOTICE,
+        )
+    except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+        _LOG.debug("context overflow not announced", exc_info=True)
+
 
 def _record_run_error(
     task: Task,
@@ -1169,6 +1224,35 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
 
+        if result.error and result.context_overflow:
+            # item 1b: a window refusal -- Rudra's own pre-send ceiling
+            # (PromptTooLong) or the server's ContextTooLong -- is NOT the
+            # generic run-error path. That path retries fresh up to
+            # MAX_CONSECUTIVE_RUN_ERRORS (three full redos) and names no window;
+            # a window refusal is deterministic about its cause, so it is
+            # retried ONCE (a fresh invocation rebuilds with a small prompt) and
+            # then this task is stopped cleanly as BLOCKED. The per-task counter
+            # is separate from `run_errors` so one overflow does not spend the
+            # run's generic error budget, and a served invocation resets it
+            # below. The attempt is given back for the generic path's reason:
+            # the coder's work never landed.
+            task.context_overflows += 1
+            _record_touched(task, changed_since(context, own))
+            carried = before
+            if context.usage is not None:
+                context.usage.record_context_overflow("coder")
+            _notice_context_overflow(context, result.error)
+            if task.context_overflows >= MAX_CONTEXT_OVERFLOWS:
+                task.note = _context_overflow_block_note(result.error)
+                task.run_errors = (*task.run_errors, _context_overflow_sentence(result.error))
+                task.status = TaskStatus.BLOCKED
+                return _stop(Outcome.BLOCKED)
+            task.run_errors = (*task.run_errors, _context_overflow_sentence(result.error))
+            task.note = _context_overflow_sentence(result.error)
+            task.attempts -= 1
+            ledger.save(context.paths.ledger_json)
+            continue
+
         if result.error:
             # The coder did not finish: a build failure, or an exception
             # mid-stream. `runner.py` reports both as `str(exc)` -- it catches
@@ -1232,6 +1316,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # provider is answering -- which is the only thing the counter above
         # is measuring.
         context.run_errors = 0
+        # ...and it was not a window refusal, so the per-task overflow run ends
+        # too (item 1b): the retry-once bound counts CONSECUTIVE overflows.
+        task.context_overflows = 0
 
         if result.halted_reason:
             # A guard fired. Recorded for the summary; the gate below is what
