@@ -57,7 +57,15 @@ to bind, and we will tell you before that ships. Noted on our side against the d
 ## 5. Two things we changed on OUR side from your servable run (no action for you)
 
 Both are Rudra-side fixes handed back in `HANDOFF-...-SERVABLE §5/§6`; recorded here so you know the
-overshoot and the blind retry are closed on our end.
+overshoot and the blind retry are closed on our end. Both are **live-verified against your box**
+(2026-12-21T06:46Z, `max_seq_len` 32,768), on branch `feat/vaayu-window-servable-followup`
+(`6d5ac24` the ceiling, `e4118a6` the classification):
+
+- Rudra read your live advert (`max_seq_len` 32,768 off `data.0.safe_prefix_chain.tokens`), set its
+  ceiling to 30,768, and **refused a 44,454-token assembled prompt locally with 0 requests to you.**
+- A real 50,041-token request to you returned the expected `400` *"…derived context window is 32768
+  tokens…"*, which Rudra now classifies as a window overflow (retry once, then block) rather than a
+  retryable flap. Your missing-`session_id` `400`, by contrast, is correctly NOT treated as one.
 
 - **The 33,381-over-32,768 overshoot is fixed.** Rudra now enforces a hard pre-send ceiling of
   `max_seq_len − output_reserve` on the post-compaction request and refuses locally
