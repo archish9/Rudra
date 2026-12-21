@@ -1,0 +1,72 @@
+{
+  "request": "Build a small Python package called `tempconv`. Put the code in `tempconv/convert.py` with two functions: `celsius_to_fahrenheit(c: float) -> float` and `fahrenheit_to_celsius(f: float) -> float`. Add pytest tests in `tests/test_convert.py` that check 0 C equals 32 F, 100 C equals 212 F, and that converting a value to Fahrenheit and back returns the original. Include a minimal `pyproject.toml` so the package imports and the tests run. Make the tests pass.",
+  "saved_at": "2026-12-20T17:14:56+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write tempconv/convert.py with celsius_to_fahrenheit and fahrenheit_to_celsius functions using the standard conversion formulas",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "tempconv/convert.py",
+        "tests/test_convert.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 488.7062658029972,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write tests/test_convert.py with pytest tests for 0C=32F, 100C=212F, and roundtrip conversion",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "tests/test_convert.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 183.7180101749982,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Create pyproject.toml with setuptools build system and pytest configuration for test discovery",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 122.77796593200037,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

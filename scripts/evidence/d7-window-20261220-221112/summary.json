@@ -1,0 +1,142 @@
+{
+  "label": "d7-window",
+  "timestamp": "20261220-221112",
+  "stable_prompt_head_requested": true,
+  "repeat": 1,
+  "request": "Build a small Python package called `tempconv`. Put the code in `tempconv/convert.py` with two functions: `celsius_to_fahrenheit(c: float) -> float` and `fahrenheit_to_celsius(f: float) -> float`. Add pytest tests in `tests/test_convert.py` that check 0 C equals 32 F, 100 C equals 212 F, and that converting a value to Fahrenheit and back returns the original. Include a minimal `pyproject.toml` so the package imports and the tests run. Make the tests pass.",
+  "runs": [
+    {
+      "run": {
+        "wall_seconds": 2247.434,
+        "suspended_seconds": 0.0,
+        "counted_seconds": 2247.434
+      },
+      "roles": {
+        "coder": {
+          "calls": 6,
+          "seconds": 501.73,
+          "input_tokens": 37578,
+          "output_tokens": 680,
+          "cached_input_tokens": 29671,
+          "cache_reads": 6,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        },
+        "planner": {
+          "calls": 7,
+          "seconds": 1282.06,
+          "input_tokens": 19641,
+          "output_tokens": 2105,
+          "cached_input_tokens": 7440,
+          "cache_reads": 7,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 3
+        },
+        "reviewer": {
+          "calls": 1,
+          "seconds": 43.966,
+          "input_tokens": 2671,
+          "output_tokens": 18,
+          "cached_input_tokens": 7,
+          "cache_reads": 1,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        },
+        "summariser": {
+          "calls": 0,
+          "seconds": 0.0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cached_input_tokens": null,
+          "cache_reads": null,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": null,
+          "distinct_system_digests": 1
+        },
+        "tester": {
+          "calls": 4,
+          "seconds": 288.125,
+          "input_tokens": 30770,
+          "output_tokens": 341,
+          "cached_input_tokens": 22861,
+          "cache_reads": 4,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        }
+      },
+      "batching": {
+        "https://a.taila2bfc0.ts.net/v1": {
+          "max_seq_len": 32768,
+          "ceiling_source": "data.0.max_seq_len",
+          "concurrency": 1
+        }
+      },
+      "flags": {
+        "stable_prompt_head": true,
+        "window_from_server": true
+      },
+      "models": {
+        "coder": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "default": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "reviewer": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "planner": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "tester": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        }
+      },
+      "ledger": {
+        "tasks_done": 3,
+        "tasks_blocked": 0,
+        "attempts": 3
+      },
+      "files_touched_empty_on_done": 0,
+      "archived": true,
+      "archive_path": "/home/a/.local/state/rudra/runs/d7-window-run0-4673e5d9/5c2f61157ef7",
+      "label": "d7-window",
+      "repeat_index": 0,
+      "stable_prompt_head_requested": true,
+      "return_code": 0,
+      "project_dir": "/tmp/rudra-baseline-cvtshkvu/d7-window-run0",
+      "console_log": "/home/a/code/ai-ml/agent/RudraAnvil/scripts/out/baseline-d7-window-20261220-221112-run0.console.log"
+    }
+  ],
+  "wall_seconds_spread": {
+    "n": 1,
+    "min": 2247.434,
+    "max": 2247.434,
+    "mean": 2247.434,
+    "range": 0.0
+  }
+}

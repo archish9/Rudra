@@ -1,0 +1,113 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-20T19:14:02+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write the core unitbox module with a registry mapping units to conversion factors/offsets relative to base units (celsius, meter, gram), and a convert() function that handles affine temperature conversions and raises clear errors for cross-category or unknown units.",
+      "status": "blocked",
+      "attempts": 2,
+      "files_touched": [
+        "pyproject.toml",
+        "src/unitbox/__init__.py",
+        "src/unitbox/__main__.py",
+        "src/unitbox/core.py",
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": "9f39ed23a0b0a5bd",
+      "note": "no progress: the same failure twice\n\ntest failed: 1 run, 1 failed, 0 skipped\n============================= test session starts ==============================\nplatform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0\nrootdir: /tmp/rudra-baseline-omw2t5d0/d7-window-unitbox-run0\nconfigfile: pyproject.toml\ncollected 0 items / 1 error\n\n==================================== ERRORS ====================================\n____________________ ERROR collecting tests/test_unitbox.py ____________________\nImportError while importing test module '/tmp/rudra-baseline-omw2t5d0/d7-window-unitbox-run0/tests/test_unitbox.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/usr/lib/python3.12/importlib/__init__.py:90: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_unitbox.py:4: in <module>\n    from unitbox import convert, ConversionError, UnknownUnitError, CrossCategoryError\nE   ModuleNotFoundError: No module named 'unitbox'\n=========================== short test summary info ============================\nERROR tests/test_unitbox.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n=============================== 1 error in 0.04s ===============================",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 2209.0817064669973,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "ModuleNotFoundError: No module named 'unitbox'",
+      "block_packages": []
+    },
+    {
+      "id": "t5",
+      "description": "Fix pyproject.toml to add a [build-system] section (e.g., requires = [\"setuptools>=61.0\"], backend-path = []) so the package can be installed and pytest can import it.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "passed: this task introduced no failure.\n\n2 failure(s) were already failing before it ran and still are:\n  /usr/lib/python3.12/importlib/__init__.py:90\n  tests/test_unitbox.py:4\n\nThey belong to whatever task owns those files, not to this one.",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "t1",
+      "seconds": 260.8857257839991,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write the CLI entry point that the unitbox console script invokes: parse VALUE FROM TO, call convert(), print result, exit non-zero on bad input.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and the gate is red for a reason this task did not cause: it was already failing before this task began.\n\n2 failure(s) were failing then and still are:\n  /usr/lib/python3.12/importlib/__init__.py:90\n  tests/test_unitbox.py:4",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 214.52343657700112,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write pyproject.toml with package metadata, [project.scripts] for the unitbox CLI, and pytest test configuration.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 283.35558604000107,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write pytest tests covering: a known conversion in each category, round-trip property, cross-category error, and unknown-unit error.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and nothing needed writing: this task's work was already in place, and the gate passes over the whole project with its tests run (17 run).",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "convergence": "",
+      "unblocks": "",
+      "seconds": 293.7484215889999,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

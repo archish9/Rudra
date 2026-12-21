@@ -1,0 +1,72 @@
+{
+  "meta_version": 1,
+  "run_id": "5c2f61157ef7",
+  "project_path": "/tmp/rudra-baseline-cvtshkvu/d7-window-run0",
+  "project_slug": "d7-window-run0-4673e5d9",
+  "rudra_version": "0.2.0",
+  "models": {
+    "coder": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "default": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "reviewer": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "planner": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "tester": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    }
+  },
+  "env": {
+    "mode": "auto",
+    "interactive": false,
+    "shell": true,
+    "shell_in_auto": true,
+    "verbose": false,
+    "debug_log": true,
+    "max_fix_attempts": 3,
+    "max_questions": 5,
+    "max_invocation_seconds": 3600,
+    "summary_max_tokens": 250,
+    "stable_prompt_head": true,
+    "window_from_server": true,
+    "python": "3.12.3",
+    "platform": "Linux 6.17.0-35-generic",
+    "deepagents": "0.7.4",
+    "executable": "/home/a/code/ai-ml/agent/RudraAnvil/.venv/bin/python3"
+  },
+  "batching": {
+    "https://a.taila2bfc0.ts.net/v1": {
+      "concurrency": 1,
+      "max_seq_len": 32768,
+      "ceiling_source": "data.0.max_seq_len",
+      "safe_window": 32768,
+      "safe_window_source": "data.0.safe_prefix_chain.tokens"
+    }
+  },
+  "archived_at": 1797787122.0796828,
+  "files": [
+    "usage.json",
+    "ledger.json",
+    "facts.json",
+    "verify.log",
+    "permissions.jsonl",
+    "tests.log",
+    "debug-5c2f61157ef7.jsonl",
+    "transcript.jsonl"
+  ]
+}
