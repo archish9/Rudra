@@ -673,7 +673,7 @@ def build_config(
             max_fix_attempts=int(merged.get("agent", {}).get("max_fix_attempts", 3)),
             max_questions=int(merged.get("agent", {}).get("max_questions", 5)),
             max_invocation_seconds=int(merged.get("agent", {}).get("max_invocation_seconds", 1200)),
-            stream_tokens=bool(merged.get("agent", {}).get("stream_tokens", False)),
+            stream_tokens=bool(merged.get("agent", {}).get("stream_tokens", True)),
             debug_log=bool(merged.get("agent", {}).get("debug_log", True)),
             prompt_log=bool(merged.get("agent", {}).get("prompt_log", True)),
             run_archive=bool(merged.get("agent", {}).get("run_archive", True)),

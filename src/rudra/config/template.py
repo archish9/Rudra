@@ -58,9 +58,13 @@ model = "qwen3-coder:32b"
 # errors only.
 verbose = false
 
-# Stream the model's prose token by token into the trace. Off until it has
-# been measured against a 32B (D6) -- `--stream` turns it on for one run.
-stream_tokens = false
+# Stream the model's prose token by token into the trace, and send
+# `stream: true` on the wire. ON by default -- a non-streamed reply is one JSON
+# body, so it cannot carry a server's keepalive heartbeat and the whole wall
+# time is wire-silent. `--no-stream` turns it off for one run. Left commented
+# out on purpose: a value written here pins this project to it, and the
+# default is what lets a server's own `streaming` advert decide.
+# stream_tokens = true
 
 # How many times the fix loop retries one task before giving up. It
 # usually stops sooner: two attempts that fail identically count as no

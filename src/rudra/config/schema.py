@@ -133,7 +133,13 @@ class AgentConfig:
     # 32B floor, accepted against the wire silence above. `--no-stream` is the
     # off arm, and a server's `streaming.recommended` advert decides for a user
     # who set nothing at all (llm/batching.py::resolve_stream_tokens).
-    stream_tokens: bool = False
+    # **ON since STREAM-ADVERT-T5** (2026-12-21), for the wire half above and
+    # not for the trace: the measured alternative is a socket that says nothing
+    # for the whole wall time. THREE sites carry this default -- here, DEFAULTS
+    # below, and config/template.py, where `rudra init` writes it into a user's
+    # project -- plus loader.py's `.get` fallback, which mirrors them. Flip one
+    # and they disagree; the scaffold is the one that silently wins.
+    stream_tokens: bool = True
     # Write the complete per-run record to .rudra/run/logs/debug-<id>.jsonl
     # (OPEN-7). On by default, unlike the `--debug` flag it replaces: the
     # run somebody needs a log of is never the run they remembered to pass
@@ -423,7 +429,7 @@ DEFAULTS: dict[str, Any] = {
         "max_fix_attempts": 3,
         "max_questions": 5,
         "max_invocation_seconds": 1200,
-        "stream_tokens": False,
+        "stream_tokens": True,
         "debug_log": True,
         "prompt_log": True,
         "run_archive": True,

@@ -263,7 +263,30 @@ async def test_the_flag_without_a_sink_is_harmless():
     assert _shape(await _drain(_graph(), stream_tokens=True)) == _shape(await _drain(_graph()))
 
 
-def test_stream_tokens_defaults_to_off_in_config():
-    from rudra.config.schema import DEFAULTS
+def test_stream_tokens_defaults_to_on_at_every_site():
+    """STREAM-ADVERT-T5. THREE sites, not one, and a fourth literal that
+    mirrors them: flip one and they disagree. The scaffold is the one that
+    bites -- `rudra init` writes a LIVE key, so a value left there pins every
+    new project to the old default whatever the dataclass says. Its default-ON
+    siblings are written commented out, and this one now is too.
+    """
+    from rudra.config.schema import DEFAULTS, AgentConfig
+    from rudra.config.template import CONFIG_TEMPLATE
 
-    assert DEFAULTS["agent"]["stream_tokens"] is False
+    assert AgentConfig(verbose=False).stream_tokens is True
+    assert DEFAULTS["agent"]["stream_tokens"] is True
+    assert "\nstream_tokens = " not in CONFIG_TEMPLATE
+    assert "# stream_tokens = true" in CONFIG_TEMPLATE
+
+
+def test_an_empty_config_resolves_the_flipped_default(tmp_path):
+    """The loader's own `.get(..., False)` fallback is a fourth literal. It is
+    unreachable while DEFAULTS is layer 1, which is exactly why a drifted copy
+    would be invisible -- so assert the resolved value, not the literal."""
+    from rudra.config.loader import build_config
+
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text("[agent]\n", encoding="utf-8")
+    cfg = build_config(project_root=tmp_path)
+    assert cfg.agent.stream_tokens is True
+    assert cfg.provenance.get("agent.stream_tokens") in (None, "builtin")

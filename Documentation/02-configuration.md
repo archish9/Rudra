@@ -66,7 +66,6 @@ model = "qwen3-coder:32b"
 
 [agent]
 verbose = false
-stream_tokens = false
 max_fix_attempts = 3
 max_questions = 5
 
@@ -429,7 +428,7 @@ this.
 | Key | Means |
 |---|---|
 | `verbose` | Add the model's prose and untruncated payloads to the run trace. Default `false` |
-| `stream_tokens` | Stream that prose token by token as it arrives. Default `false` |
+| `stream_tokens` | Stream that prose token by token as it arrives, and send `stream: true` on the wire. Default `true` — see below |
 | `max_fix_attempts` | How many times the fix loop retries one task before giving up, per run. Default 3 |
 | `max_questions` | How many clarifying questions the planner may ask across one whole run. Default 5; `0` never asks |
 | `run_archive` | Copy each run's evidence out of the project when it ends. Default `true` — see below |
@@ -460,9 +459,32 @@ to errors only. The levels are in the
 > untruncated output the day it started working, the default now matches what
 > people have actually been seeing. Set it `true` if you want the full stream.
 
-`stream_tokens` is off because it is unmeasured against the 32B models Rudra
-targets. `--stream` turns it on for one run and `--no-stream` turns it off
-for one run. It changes what the trace shows **and what goes on the wire**: a
+`stream_tokens` is **on by default**, and the reason is the wire and not the
+trace: a non-streaming reply is one JSON body, so it cannot carry a heartbeat,
+and a server's keepalive is inert on that traffic however long the answer takes.
+A measured engine boot served 65 of 71 requests non-streamed, the worst of them
+805.5 s of a wholly silent socket — which is what "the backend keeps dying"
+usually turns out to be. `--no-stream` turns it off for one run and
+`[agent] stream_tokens = false` for good; `--stream` also implies `--verbose`.
+
+> **This default changed from `false` to `true`** on 2026-12-21. Its decode cost
+> against a 32B model is **accepted rather than measured** — no run has priced
+> it — and it was accepted against the cost of the other arm above. Three things
+> are worth knowing before you leave it on. A model whose native tool call
+> carries no wrapper marker can leak that call into its message content when
+> streamed ([Providers](03-providers.md#vaayu)) — run such a role
+> `--no-stream`. An endpoint that rejects `stream_options.include_usage` fails
+> every streamed call with a `400` (below). And the debug log grows: streamed
+> prose is recorded one line at a time rather than one entry per message.
+
+> **A server can decide this for you, if you have not.** When `stream_tokens` is
+> left unset at every layer and the endpoint advertises a `streaming` block (a
+> `recommended` bool and its `keepalive_s` cadence, which Vaayu publishes on
+> `/v1/models` and `/health`), that recommendation decides, per role, for the
+> endpoint that role reaches. Anything you set yourself — in this file, in the
+> environment, or with `--stream` / `--no-stream` — wins over the advert. The
+> value the server offered is recorded in `meta.json` under
+> `batching.<url>.stream_recommended`. It changes what the trace shows **and what goes on the wire**: a
 streamed run sends `stream: true`, and with it on the model's prose is recorded
 in the debug log and transcript one line at a time, as it was written, rather
 than one entry per message.
