@@ -55,6 +55,8 @@ from rudra.middleware.content_paths import (
 from rudra.ponytail import left_out_line, says_nothing
 from rudra.subagents import SubagentContext, run_subagent
 from rudra.testing.project_env import ProjectEnvState, ensure_project_env
+from rudra.trace.debug import prune_debug_logs
+from rudra.trace.redact import redact
 from rudra.verify import verify_project
 from rudra.verify.stubs import is_build_output, project_files
 
@@ -1728,7 +1730,10 @@ async def review_once(context: LoopContext, ledger: Ledger) -> None:
     )
     if result.text.strip():
         context.console.print("\n[bold]Review[/bold] [dim](advisory)[/dim]")
-        context.console.print(result.text)
+        # OPEN-217: model-written, so escaped. Printed as markup, `[/usr/bin]`
+        # raised MarkupError after every task was done, and `dict[str, int]`
+        # printed as `dict`.
+        context.console.print(escape(result.text))
 
     # A guard fired, or the reviewer never produced a turn. Say so (OPEN-35).
     # `run_subagent` returns text="" when a guard fires before any prose, and
@@ -1740,6 +1745,37 @@ async def review_once(context: LoopContext, ledger: Ledger) -> None:
     reason = result.halted_reason or result.error
     if reason:
         context.console.print(f"\n[dim]Review incomplete: {escape(reason)}[/dim]")
+    _write_review(context, result.text, reason)
+
+
+REVIEW_GLOB = "review-*.md"
+
+
+def _write_review(context: LoopContext, text: str, reason: str | None) -> Path | None:
+    """Save the review where the archive will find it (OPEN-216, design §5.4).
+
+    Named per run for the reason `debug-<id>.jsonl` is: a fixed `review.md`
+    would still hold the previous run's review whenever a run never reaches
+    this stage, and the archive would file it under the new run. Redacted
+    because the folder this lands in is the one a user emails (§8a).
+    Bookkeeping, so every failure is swallowed and the run carries on.
+    """
+    paths = getattr(context, "paths", None)
+    if paths is None:
+        return None
+    body = text.strip()
+    if reason:
+        body = f"{body}\n\nReview incomplete: {reason}".strip()
+    if not body:
+        return None
+    logs = Path(paths.logs)
+    path = logs / f"review-{context.subagents.session_id}.md"
+    try:
+        path.write_text(redact(body) + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    prune_debug_logs(logs, pattern=REVIEW_GLOB)
+    return path
 
 
 _ARCHITECTURE_PROMPT = """You are updating a project's engineering memory.

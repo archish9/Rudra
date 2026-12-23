@@ -90,3 +90,21 @@ def test_a_real_run_context_renders_ponytail(tmp_path):
         project_path=tmp_path, backend=None, gate=None, console=Console(quiet=True), cfg=cfg
     )
     assert "never about the change itself" in _static_prompt_for(REGISTRY["coder"], ctx)
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_reviewer_puts_the_verdict_second_and_bounds_its_findings(level):
+    flat = " ".join(_head("reviewer", level).split())
+    assert flat.index("What this change does:") < flat.index("Verdict:") < flat.index("Must fix")
+    assert "at most 20 findings" in flat.lower()
+    for part in ("What this is:", "Problem:", "Fix:", "If we skip it:", "Not checked:"):
+        assert part in flat, part
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_reviewer_is_named_no_tool_it_lacks(level):
+    """Anti-goal A5: a prompt must not ask for what the agent has no tool for."""
+    p = _head("reviewer", level)
+    for tool in ("run_tests", "execute", "write_file", "edit_file"):
+        assert tool not in p, tool
+    assert REGISTRY["reviewer"].fs_tools == ("ls", "read_file", "glob", "grep")

@@ -238,7 +238,12 @@ _SELF_HOSTED_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
         "planner": 1500,
         "coder": 2000,
         "tester": 1500,
-        "reviewer": 800,
+        # OPEN-216 (design §5.4): 800 until the audit-style review. Its four-part
+        # findings run ~80-110 words each, so 800 ended after three or four; 4000
+        # fits its 20-finding bound. Replies under the old prompt were 35-90
+        # output tokens (archived runs ab-v2-A-m13-run0, ab-v2-B-m13-run2), so
+        # this does not bind at `ponytail = "off"` and the A/B stays one-variable.
+        "reviewer": 4000,
         "default": 4000,
     }
 )

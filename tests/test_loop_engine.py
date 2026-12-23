@@ -12,7 +12,7 @@ from rudra.loop.engine import LoopContext, Outcome, run_task
 from rudra.loop.engine import changed_since as real_changed_since
 from rudra.loop.engine import git_snapshot as real_git_snapshot
 from rudra.loop.ledger import Ledger, TaskStatus
-from rudra.state.paths import rudra_paths
+from rudra.state.paths import ensure_layout, rudra_paths
 from rudra.subagents import SubagentResult
 from rudra.verify.pipeline import _parse_findings, syntax_stage
 from rudra.verify.result import (
@@ -804,6 +804,49 @@ async def test_a_clean_review_prints_no_reason_line(monkeypatch, context):
     printed = console.export_text()
     assert "Findings: none." in printed
     assert "incomplete" not in printed
+
+
+def _returns(text, **extra):
+    async def fake(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text=text, ok=not extra, **extra)
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    "text", ["def f(x: dict[str, int]) -> list[str]: ...", "close [/] tag", "path [/usr/bin]"]
+)
+async def test_the_review_prints_verbatim_and_never_raises(monkeypatch, context, text):
+    """OPEN-217: the review was printed as Rich markup; `[/]` raised MarkupError
+    after every task was done, and `dict[str, int]` printed as `dict`."""
+    monkeypatch.setattr(engine, "run_subagent", _returns(text))
+    console = recording_console(context)
+    await engine.review_once(context, Ledger())
+    assert text in console.export_text()
+
+
+async def test_the_review_is_written_per_run(monkeypatch, context):
+    """OPEN-216 (design §5.4): the review survives on disk, named for this run."""
+    context.paths = ensure_layout(context.project_path)
+    monkeypatch.setattr(engine, "run_subagent", _returns("Verdict: Looks good."))
+    await engine.review_once(context, Ledger())
+    review = context.paths.logs / "review-s1.md"
+    assert "Verdict: Looks good." in review.read_text(encoding="utf-8")
+
+
+async def test_an_incomplete_review_records_why(monkeypatch, context):
+    context.paths = ensure_layout(context.project_path)
+    monkeypatch.setattr(engine, "run_subagent", _returns("", halted_reason="over the 1200s limit"))
+    await engine.review_once(context, Ledger())
+    review = (context.paths.logs / "review-s1.md").read_text(encoding="utf-8")
+    assert "Review incomplete: over the 1200s limit" in review
+
+
+async def test_a_review_that_cannot_be_written_does_not_end_the_run(monkeypatch, context):
+    """Bookkeeping never ends a run (§8a). The fixture's paths were never created."""
+    monkeypatch.setattr(engine, "run_subagent", _returns("Verdict: Looks good."))
+    await engine.review_once(context, Ledger())
+    assert not (context.paths.logs / "review-s1.md").exists()
 
 
 async def test_a_finished_task_records_how_long_it_took(monkeypatch, context):

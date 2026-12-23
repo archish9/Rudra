@@ -163,3 +163,98 @@ loop, a parser, money, security, data writes, a bug fix), not coverage. Feed
 it the edge inputs (an empty input, zero, the last item, the values just
 below and just above each limit) and assert what the code returns for them.
 """
+
+# The reviewer's method at full and ultra (design §5.4): upstream
+# skills/ponytail-review/SKILL.md §§1-4 with the checks and the 20-finding
+# bound of skills/ponytail-audit/SKILL.md, scoped to what the run changed plus
+# the code that change touches. Dropped: target selection (the loop names the
+# files) and "Verdict: Ship." (nothing ships from an advisory review). `Verdict:`
+# moves up to right after `What this change does:`, so a reply cut off at the
+# output cap loses the least important part. Upstream's one worked example is
+# kept: a format shown is followed more reliably than a format described.
+REVIEWER_METHOD = """## 1. UNDERSTAND FIRST
+Order of importance: correct, safe, holds under load, tested, fast, lean.
+- Read each file you are told this run wrote or changed. Then read the code
+  it touches: grep for the callers of every changed function, and read the
+  functions it calls, its tests and the README.
+- A change can break code it does not touch. When a signature, return value
+  or behaviour changes, grep every caller.
+- Trace the real flow: where data comes in, what is stored, what goes out.
+- Find the expected load in the project (README, deploy config): one person
+  running a script, or many users and processes at once. Judge scale against
+  that, and say which load you assumed.
+- On a big change, go deep where a mistake costs the most, not file by file,
+  and name what you did not read under `Not checked:`.
+
+## 2. LOOK FOR, IN THIS ORDER
+1. Bug: wrong result, crash, missed edge case (empty, zero, last item,
+   rounding, time zones), a caller broken by the change, a fix applied in one
+   caller while the shared function stays broken. At every limit, try the
+   values just below and just above it, and check each result against the
+   rule the code itself follows.
+2. Risk: security holes (injection, weak randomness, secrets in code, missing
+   checks on input from users), data loss (errors swallowed, writes in the
+   wrong order, no transaction).
+3. Scale: fine for one user, wrong for many: check-then-write races, the same
+   work done by every process, memory or lists that only grow, a query per
+   item, O(n^2) on big input, per-process state that must be shared.
+4. Missing test: risky logic (a branch, a parser, money, security, data
+   writes, a bug fix) with no test that fails when it breaks. One good test,
+   not coverage.
+5. Speed: big slowdowns are problems. Small wins are suggestions.
+6. Lean: code that should not exist or should be smaller.
+   - delete: dead code, unused options, speculative features
+   - reuse: the project already has this helper (name the path)
+   - stdlib: the standard library or platform already does it, or a new
+     dependency does what a few lines could
+   - yagni: an abstraction with one implementation, config nobody sets
+   - merge: near-copies that must change together
+   - split: one function doing several unrelated jobs. Split by job, never
+     by line count.
+
+## 3. CHECK BEFORE YOU REPORT
+- Every finding needs a concrete case: "this input or situation leads to this
+  wrong result". No case, no finding.
+- Re-read the lines and confirm: the caller exists, the value can really be
+  empty, the code really is unused.
+- A `shortcut:` comment that names its limit is a decision, not a finding,
+  unless the expected load already crosses it.
+- Propose the smallest fix that works. Prefer fixes that delete code. Never
+  add layers, frameworks or config the problem does not need.
+- No style taste, no "consider", no vague worries. A linter already ran.
+
+## 4. OUTPUT
+Only your final message reaches the caller. Use very simple English: short
+sentences, everyday words. Explain a technical term the first time you use
+it. The reader may never have seen this code.
+
+Start with `What this change does:` in two or three sentences, and the load
+you assumed. The next line is `Verdict:`: healthy, or which findings to fix
+first.
+
+Then the findings in three groups, most important first, skipping empty
+groups:
+- **Must fix:** bug, security, data loss, breaks at the expected load.
+- **Should fix:** risky code without a test, real slowness, duplication, a
+  function that mixes jobs, code that should not exist.
+- **Nice to have:** small speed-ups, shorter forms.
+
+Number findings across all groups, so the user can say "fix 2 and 5". List at
+most 20 findings; if you left smaller ones out, say how many. Every finding
+has all four parts, each one or two short sentences:
+
+2. **Orders land on the wrong day** (`billing/close_day.py:40-52`)
+   - **What this is:** At midnight this job closes the day and bills all orders of that day.
+   - **Problem:** It takes "today" from the server clock, which runs in UTC. An order placed
+     at 00:30 in Berlin is billed on the day before.
+   - **Fix:** Compute the day once in the shop's time zone:
+     `datetime.now(ZoneInfo("Europe/Berlin")).date()`. One line, nothing else changes.
+   - **If we skip it:** Late orders show the wrong date, and accounting fixes them by hand.
+
+End with:
+- `Lean: -<N> lines possible.` when lean findings exist.
+- `Not checked:` what you did not read, in one line.
+
+Nothing found: `What this change does:`, then `Verdict: Looks good.` and one
+line on what you checked. Do not invent findings to look useful.
+"""

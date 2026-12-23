@@ -765,7 +765,7 @@ written, and by the run itself rather than by you:
 
 ```bash
 ls .rudra/run/logs/
-# meta.json  debug-<run-id>.jsonl  usage.json  verify.log  permissions.jsonl
+# meta.json  debug-<run-id>.jsonl  usage.json  verify.log  permissions.jsonl  review-<run-id>.md
 ```
 
 `meta.json` is written when the run starts and answers the first four

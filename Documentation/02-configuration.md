@@ -555,11 +555,13 @@ applies to **two providers only**:
 | `planner` | 1,500 |
 | `coder` | 2,000 |
 | `tester` | 1,500 |
-| `reviewer` | 800 |
+| `reviewer` | 4,000 |
 | `default` | 4,000 |
 
 These numbers were **measured against the Vaayu engine** and ride on the
-`vaayu` and `openai_compatible` provider entries alone. An Anthropic, OpenAI,
+`vaayu` and `openai_compatible` provider entries alone. The reviewer's was 800
+until its end-of-run review grew to up to 20 findings of four parts each
+(`[agent] ponytail`), which 800 cut off after three or four. An Anthropic, OpenAI,
 Google or Ollama role **inherits none of them** — a value tuned for one engine
 must not become every provider's ceiling. (Ollama keeps its own
 `num_predict` default, which is the provider's, not Rudra's.)

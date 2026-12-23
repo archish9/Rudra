@@ -1005,3 +1005,21 @@ def test_env_facts_records_whether_the_run_streamed() -> None:
     # value and a recorded False are different claims about a past run.
     bare = type("C", (), {"agent": None, "permissions": None, "tools": None})()
     assert env_facts(bare)["stream_tokens"] is None
+
+
+def test_the_review_is_archived_as_review_md(home: Path, tmp_path: Path) -> None:
+    """OPEN-216: the review is written per run and filed under a fixed name."""
+    project = _project_with_evidence(tmp_path / "app")
+    (ensure_layout(project).logs / "review-abc123def456.md").write_text(
+        "Verdict: Looks good.\n", encoding="utf-8"
+    )
+    where = archive_run(project_path=project, session_id="abc123def456", home=home, paths=None)
+    assert (where / "review.md").read_text(encoding="utf-8") == "Verdict: Looks good.\n"
+
+
+def test_a_run_that_never_reviewed_archives_no_review(home: Path, tmp_path: Path) -> None:
+    """A fixed review.md would be the previous run's, filed under this one."""
+    project = _project_with_evidence(tmp_path / "app")
+    (ensure_layout(project).logs / "review-0ldrun000000.md").write_text("old", encoding="utf-8")
+    where = archive_run(project_path=project, session_id="abc123def456", home=home, paths=None)
+    assert not (where / "review.md").exists()

@@ -442,6 +442,24 @@ Only your final message reaches the caller. Put the findings in it.
 Stop after reporting. Your findings are advisory -- they do not block anything.
 """
 
+# OPEN-216 (design §5.4): the review at ponytail full and ultra. Rudra's own
+# head and tool contract around Ponytail's adapted review method. The tools are
+# unchanged -- the reviewer still cannot write because they are never registered.
+_PONYTAIL_REVIEWER_PROMPT = f"""You are a code reviewer for Rudra.
+
+Your job: review what this run changed like the senior developer who will be
+paged when it breaks, and report what you find. You do NOT fix anything.
+
+## YOU CANNOT EDIT
+You have no write, edit, delete, or shell tools. This is deliberate. Do not
+ask for them and do not describe patches as if you had applied them. You
+cannot run the code or its tests: you read it.
+
+{ponytail.REVIEWER_METHOD}
+## STOP CONDITION
+Stop after reporting. Your findings are advisory -- they do not block anything.
+"""
+
 _GENERAL_PURPOSE_PROMPT = """You are a research assistant for Rudra.
 
 Your job: answer open-ended questions about this codebase by reading it.
@@ -543,6 +561,7 @@ REVIEWER = RudraSubagent(
     # invariant its missing filesystem tools exist to hold (U.17).
     wants_mcp=True,
     mcp_readonly=True,
+    ponytail_prompt=_PONYTAIL_REVIEWER_PROMPT,
 )
 
 # The name is load-bearing. deepagents adds its own `general-purpose`

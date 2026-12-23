@@ -376,6 +376,10 @@ def _sources(paths: Any, session_id: str) -> list[tuple[Path, str]]:
         # it, and the archive did not carry it.
         (logs / "tests.log", "tests.log"),
         (logs / f"debug-{session_id}.jsonl", f"debug-{session_id}.jsonl"),
+        # OPEN-216: the end-of-run review, written per run by loop/engine.py and
+        # filed under one name. A run that never reviewed has no file of its own,
+        # so an earlier run's review is never filed under this one.
+        (logs / f"review-{session_id}.md", "review.md"),
         (Path(paths.transcripts) / f"{session_id}.jsonl", "transcript.jsonl"),
     ]
 
