@@ -108,3 +108,12 @@ def test_the_reviewer_is_named_no_tool_it_lacks(level):
     for tool in ("run_tests", "execute", "write_file", "edit_file"):
         assert tool not in p, tool
     assert REGISTRY["reviewer"].fs_tools == ("ls", "read_file", "glob", "grep")
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_coder_is_shown_the_left_out_line_unquoted_and_on_its_own(level):
+    """OPEN-220: a quoted `"nothing"` in the prompt came back quoted, and
+    says_nothing read it as a real omission on every task."""
+    flat = " ".join(_head("coder", level).split())
+    assert "`Left out: nothing`" in flat and "on its own line" in flat
+    assert '"nothing"' not in flat

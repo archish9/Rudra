@@ -1007,14 +1007,21 @@ def test_a_long_final_sentence_is_a_summary_not_a_hand_off():
         "Left out: nothing.\nLet me check the project structure.",
         "**Left out:** nothing\nI wrote app.py. I'll also update database.py.",
         "I'll also update database.py.\nLeft out: nothing",  # the line placed LAST
+        # OPEN-220: one line, and markup around the colon.
+        "Left out: nothing. Let me check the project structure.",
+        "**Left out**: nothing\nLet me check the project structure.",
+        "## Left out: nothing\nLet me check the project structure.",
     ],
 )
 def test_a_left_out_line_never_hides_a_continuation(text):
     assert runner.announces_continuation(text) is True
 
 
-def test_a_left_out_line_does_not_make_a_report_a_continuation():
-    assert runner.announces_continuation("Left out: nothing\nI wrote app.py.") is False
+@pytest.mark.parametrize(
+    "text", ["Left out: nothing\nI wrote app.py.", "Left out: nothing. I created app.py."]
+)
+def test_a_left_out_line_does_not_make_a_report_a_continuation(text):
+    assert runner.announces_continuation(text) is False
 
 
 def test_the_common_hand_off_shapes_fire():

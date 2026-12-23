@@ -25,15 +25,19 @@ read these helpers, so this module stays at the bottom of the import graph.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 _ON = ("full", "ultra")
 
-LEFT_OUT_PREFIX = "Left out:"
-
-# Markup a model may wrap the line in: `**Left out:**`, `- Left out:`, `> Left out:`.
-_LEAD_MARKUP = "*_->` \t"
-_VALUE_MARKUP = "*_` \t"
+# OPEN-220: markup a model may put AROUND the prefix -- `**Left out:**`,
+# `**Left out**:`, `## Left out:`, `- Left out:`, `> Left out:`, `1. Left out:`.
+# Anchored at the line's start, so prose such as "Nothing was left out: all
+# done." is not one. The value after it is kept verbatim: stripping markup from
+# it turned `__repr__` into `repr`, and a wrong record is worse than none.
+_LEFT_OUT_RE = re.compile(r"^([\s>#*_`+\-\d.]*)left\s+out[*_`]*\s*:[*_`]*\s*(.*)$", re.IGNORECASE)
+# What says_nothing looks through: markup, and the quotes a model copies.
+_NOTHING_WRAP = "*_`\"' \t"
 
 
 def level_of(cfg: Any) -> str:
@@ -53,10 +57,16 @@ def is_on(level: str) -> bool:
 
 
 def _value_after_prefix(line: str) -> str | None:
-    bare = line.strip().lstrip(_LEAD_MARKUP)
-    if not bare.lower().startswith(LEFT_OUT_PREFIX.lower()):
+    match = _LEFT_OUT_RE.match(line)
+    if match is None:
         return None
-    return bare[len(LEFT_OUT_PREFIX) :].strip(_VALUE_MARKUP)
+    lead, value = match.group(1), match.group(2).strip()
+    # `**Left out: nothing**`: drop only the closing half of markup opened before
+    # the prefix, never markup that belongs to the value.
+    wrap = "".join(c for c in lead if c in "*_")
+    if wrap and value.endswith(wrap) and not value.startswith(wrap):
+        value = value[: -len(wrap)].rstrip()
+    return value
 
 
 def left_out_line(text: str) -> str | None:
@@ -73,18 +83,37 @@ def left_out_line(text: str) -> str | None:
 
 
 def without_left_out_lines(text: str) -> str:
-    """`text` with every `Left out:` line removed.
+    """`text` with every `Left out:` line's value removed.
 
     The continuation nudge judges a reply's last sentence and joins lines with a
     space, so `Left out: nothing` with no full stop would run into the sentence
     after it and hide a real hand-off (measured 2026-12-23; design §5.3).
+
+    OPEN-220: on a one-line reply -- "Left out: nothing. Let me check the project
+    structure." -- the value is the first sentence and the rest is the reply's
+    own prose, which is kept for the nudge to judge. Split on ". ", the rule
+    runner._final_sentence uses. The cost: a value that runs on ("retries. I'll
+    leave them for later.") is nudged once.
     """
-    return "\n".join(line for line in text.splitlines() if _value_after_prefix(line) is None)
+    kept: list[str] = []
+    for line in text.splitlines():
+        value = _value_after_prefix(line)
+        if value is None:
+            kept.append(line)
+        elif ". " in value:
+            kept.append(value.split(". ", 1)[1])
+    return "\n".join(kept)
 
 
 def says_nothing(value: str) -> bool:
-    """Does a `Left out:` value say nothing was left out?"""
-    return value.strip().rstrip(".").strip().lower() in ("", "nothing", "none")
+    """Does a `Left out:` value say nothing was left out?
+
+    Judged on its first sentence, through markup and quotes (OPEN-220):
+    `"nothing"` and "nothing. I created app.py." both say nothing.
+    """
+    first = value.strip().split(". ", 1)[0]
+    word = first.strip(_NOTHING_WRAP).rstrip(".!").strip(_NOTHING_WRAP).lower()
+    return word in ("", "nothing", "none")
 
 
 # The coder's method at full and ultra (design §5.2, §5.3). Replaces
@@ -145,9 +174,9 @@ When the verification gate hands you a failure, do not patch the symptom:
      reconsider it rather than re-patching the same spot.
 
 ## YOUR REPLY
-When you finish (see HOW TO FINISH below), the FIRST line of your reply is
-`Left out: <what you deliberately did not build, or "nothing">`.
-The one or two lines saying what you did come after it.
+When you finish (see HOW TO FINISH below), put this FIRST in your reply, on
+its own line: `Left out: <what you deliberately did not build>`, or
+`Left out: nothing`. The one or two lines saying what you did come after it.
 """
 
 # Appended to subagents/registry.py::_TESTER_METHOD at full and ultra (design
@@ -278,14 +307,17 @@ for.
 
 # Ultra only, when clarify can ask: upstream ultra's "question the request",
 # placed where an agent can reach the user. Inside the run's existing
-# max_questions budget; no new one.
+# max_questions budget; no new one. OPEN-221: silence is never a cut. ask_user
+# answers a skipped question `(no answer)` and one past the budget `not asked`,
+# and the block offers its cut "as a guess", so only the user's own answer cuts.
 CLARIFY_PUSHBACK = """
 **Question the request.** For each part of it, ask whether the purpose you
 recorded justifies it. Where a smaller version would do the job, offer it as
 a guess the user can correct ("I'd build X without Y, because Z -- right?"),
 in the same single ask_user() call as your other questions. These come out
-of the same question budget. A part the user confirms stays in scope. Record
-the answer as a fact.
+of the same question budget. A part stays in scope unless the user's own
+answer cuts it. No answer, or a question the budget did not reach, keeps it.
+ask_user records each answer for you.
 """
 
 # Ultra only, when clarify cannot ask. Nobody can confirm a cut, so nothing is

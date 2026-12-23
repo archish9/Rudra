@@ -41,6 +41,15 @@ def test_is_on():
         ("- Left out: retries\nDone.", "retries"),
         ("left out: nothing.\nDone.", "nothing."),
         ("I wrote app.py.\nLeft out: a\nLeft out: b", "a"),  # the FIRST line
+        # OPEN-220: markup around the prefix, not only before it.
+        ("**Left out**: nothing\nDone.", "nothing"),
+        ("## Left out: nothing\nDone.", "nothing"),
+        ("**Left out: nothing**\nDone.", "nothing"),
+        ("1. Left out: retries", "retries"),
+        # OPEN-220: the value is kept verbatim -- never stripped into a different word.
+        ("Left out: `__repr__`", "`__repr__`"),
+        ("Left out: **bold** and *x*", "**bold** and *x*"),
+        ("Left out: nothing. I created app.py.", "nothing. I created app.py."),
     ],
 )
 def test_left_out_line_reads_the_first_matching_line(text, value):
@@ -57,6 +66,22 @@ def test_without_left_out_lines_drops_every_one():
 
 
 @pytest.mark.parametrize(
+    "text, kept",
+    [
+        # OPEN-220: a one-line reply keeps what follows its first sentence.
+        (
+            "Left out: nothing. Let me check the project structure.",
+            "Let me check the project structure.",
+        ),
+        ("**Left out**: x\nI wrote it.", "I wrote it."),
+        ("## Left out: x\nI wrote it.", "I wrote it."),
+    ],
+)
+def test_without_left_out_lines_keeps_the_rest_of_a_one_line_reply(text, kept):
+    assert without_left_out_lines(text) == kept
+
+
+@pytest.mark.parametrize(
     "value, nothing",
     [
         ("nothing", True),
@@ -64,6 +89,12 @@ def test_without_left_out_lines_drops_every_one():
         ("none", True),
         ("", True),
         ("the CSV export", False),
+        # OPEN-220: quotes and markup around the word, and prose after it.
+        ('"nothing"', True),
+        ("*nothing*", True),
+        ("`none`", True),
+        ("nothing. I created app.py.", True),
+        ("retries, e.g. on 502.", False),
     ],
 )
 def test_says_nothing(value, nothing):

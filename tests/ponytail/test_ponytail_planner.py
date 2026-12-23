@@ -91,3 +91,19 @@ def test_create_planner_agent_applies_the_shipped_default(
         turn_blocks_out=[],
     )
     assert phrase in captured["system_prompt"]
+
+
+def test_ultra_pushback_keeps_a_part_nobody_answered():
+    """OPEN-221 (anti-goal A2): ask_user returns `(no answer)` for a skipped
+    question and `not asked` past the budget; neither may read as a cut."""
+    flat = " ".join(_p("clarify", "ultra", can_ask=True).split())
+    assert "stays in scope unless the user's own answer cuts it" in flat
+    assert "No answer, or a question the budget did not reach, keeps it" in flat
+
+
+def test_ultra_pushback_does_not_contradict_ask_user():
+    """ask_user's description: every answer is recorded as a fact automatically --
+    do not call record_fact for it (tools/interaction_tools.py)."""
+    flat = " ".join(_p("clarify", "ultra", can_ask=True).split())
+    assert "Record the answer as a fact" not in flat
+    assert "ask_user records each answer for you" in flat
