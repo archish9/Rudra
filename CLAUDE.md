@@ -60,7 +60,7 @@ work, run history and bug reports live in the `TODO*` files, never here.
 order to work it. It opens with a **Fix next** queue whose `Next:` line names the
 item to work.
 
-**`TODO.md` is the only ledger** (gitignored). A finished row is removed, not
+**`TODO.md` is the only ledger** (tracked in git). A finished row is removed, not
 struck; row numbers are permanent IDs. There is no separate closed or historical
 ledger: a closed item's row is deleted, not moved. Older references elsewhere in
 this file to `TODO-closed.md` or `TODO-old.md` (and to its §0 / §F / U.7 / A1.46
