@@ -84,6 +84,11 @@ class RudraSubagent:
             The coder and tester retry and read pytest transcripts; the
             planner stages are short and the reviewer runs once, so they
             are simply not given the tool (S12.8, on S9b.3's precedent).
+        ponytail_prompt: The system prompt used when the run's `[agent]
+            ponytail` is "full" or "ultra" (OPEN-216); empty means the spec
+            runs `system_prompt` at every level. A second rendered prompt, not
+            a flag, so `off` is `system_prompt` byte for byte and the switch
+            is chosen in one place, `subagents/build.py::_static_prompt_for`.
     """
 
     name: str
@@ -99,6 +104,7 @@ class RudraSubagent:
     wants_memory: bool = False
     wants_mcp: bool = False
     mcp_readonly: bool = False
+    ponytail_prompt: str = ""
 
     @property
     def can_write(self) -> bool:

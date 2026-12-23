@@ -11,6 +11,7 @@ something it cannot do.
 
 from __future__ import annotations
 
+from rudra import ponytail
 from rudra.subagents.spec import RudraSubagent
 
 _READ_ONLY_FS: tuple[str, ...] = ("ls", "read_file", "glob", "grep")
@@ -495,6 +496,14 @@ CODER = RudraSubagent(
     # The one agent that both writes code and might need an outside service
     # while writing it (Step 13, S13.5).
     wants_mcp=True,
+    # OPEN-216: Ponytail's method in place of _CODER_METHOD at full and ultra.
+    # Everything else in the prompt is the same template, so the two can only
+    # differ in the method block.
+    ponytail_prompt=_CODER_PROMPT.format(
+        path_rules=_rules_for(_WRITER_FS),
+        coder_method=ponytail.CODER_METHOD,
+        finish_rules=_FINISH_RULES,
+    ),
 )
 
 TESTER = RudraSubagent(
@@ -514,6 +523,12 @@ TESTER = RudraSubagent(
     wants_tree=True,
     wants_compaction=True,
     wants_memory=True,
+    # OPEN-216: the test-quality rule appended to the method at full and ultra.
+    ponytail_prompt=_TESTER_PROMPT.format(
+        path_rules=_rules_for(_TESTER_FS),
+        tester_method=_TESTER_METHOD + ponytail.TESTER_RULE,
+        finish_rules=_FINISH_RULES,
+    ),
 )
 
 REVIEWER = RudraSubagent(
