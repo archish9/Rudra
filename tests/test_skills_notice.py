@@ -38,6 +38,18 @@ def test_committed_notice_matches_the_registry() -> None:
     assert (REPO_ROOT / "NOTICE").read_text(encoding="utf-8") == render_notice(BUNDLES)
 
 
+def test_the_notice_credits_ponytail() -> None:
+    """OPEN-216: the prompts carry methodology adapted from Ponytail (MIT)."""
+    text = render_notice(BUNDLES)
+    for needle in (
+        "Ponytail",
+        "Copyright (c) 2026 DietrichGebert",
+        "src/rudra/ponytail/LICENSE",
+        "c01848810e995f356b91dfcf5d1d24fa8c5dda67",
+    ):
+        assert needle in text, needle
+
+
 def test_built_wheel_carries_the_vendored_corpus(tmp_path: Path) -> None:
     """472K of non-Python data must survive packaging.
 
@@ -62,3 +74,6 @@ def test_built_wheel_carries_the_vendored_corpus(tmp_path: Path) -> None:
     assert "rudra/skills/bundles/superpowers/LICENSE" in names
     assert "rudra/skills/bundles/superpowers/MANIFEST.sha256" in names
     assert "rudra/skills/bundles/superpowers/BUNDLE.toml" in names
+    # OPEN-216: Ponytail is adapted, not vendored, and its licence is the one file of it
+    # Rudra distributes.
+    assert "rudra/ponytail/LICENSE" in names

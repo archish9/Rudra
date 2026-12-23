@@ -34,6 +34,14 @@ Rudra's own planning prompts (src/rudra/agent/planner_agent.py) additionally
 contain methodology adapted from the "brainstorming" document listed below,
 used under its MIT licence.
 
+Rudra's coder, tester, reviewer and planning prompts (src/rudra/ponytail/,
+used by src/rudra/subagents/registry.py and src/rudra/agent/planner_agent.py)
+additionally contain methodology adapted from Ponytail 5.4.0
+(https://github.com/DietrichGebert/ponytail, commit
+c01848810e995f356b91dfcf5d1d24fa8c5dda67), Copyright (c) 2026 DietrichGebert,
+used under its MIT licence. Ponytail is not vendored: no file of it is
+distributed except its licence text, at src/rudra/ponytail/LICENSE.
+
 --------------------------------------------------------------------------------
 superpowers 6.3.0
 --------------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,3 +77,12 @@ def test_the_module_imports_nothing_from_rudra():
             assert not (node.module or "").startswith("rudra")
         if isinstance(node, ast.Import):
             assert not any(alias.name.startswith("rudra") for alias in node.names)
+
+
+LICENCE_SHA256 = "fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab"
+
+
+def test_the_licence_ships_verbatim():
+    """MIT requires the copyright and permission notice to travel with the copy."""
+    path = Path(rudra.ponytail.__file__).parent / "LICENSE"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == LICENCE_SHA256
