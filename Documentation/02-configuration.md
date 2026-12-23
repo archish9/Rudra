@@ -435,6 +435,7 @@ this.
 | `output_caps` | Send Rudra's per-role output caps on the `vaayu` / `openai_compatible` providers. Default `true` — see below |
 | `summary_max_tokens` | Cap the compaction summary's output length. Default 250; `0` disables the cap — see below |
 | `window_from_server` | Derive each role's context window from the server's advertised safe window, clamping `context_tokens` down to it. Default `true` — see [the advertised context window](#the-advertised-context-window) |
+| `ponytail` | How lean the agents write and how deeply the end-of-run review checks: `ultra` (default), `full` or `off`. At `ultra` the coder writes the smallest change that fully does the task and never cuts validation, error handling, security or accessibility, the reviewer audits what the run changed, and the planner questions the request when it can ask you. `full` is the same without the questioning; `off` is Rudra's prompts from before this setting |
 
 `run_archive` exists because everything Rudra records about a run —
 `usage.json`, the ledger, the transcript and `debug-<id>.jsonl` — is written

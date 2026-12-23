@@ -299,6 +299,11 @@ def env_facts(cfg: Any) -> dict[str, Any]:
         # (OPEN-204), and the filename is gone.
         "stable_prompt_head": getattr(agent, "stable_prompt_head", None),
         "window_from_server": getattr(agent, "window_from_server", None),
+        # OPEN-216, OPEN-205's argument once more: `ponytail` (default "ultra")
+        # decides which coder, tester, reviewer and planner prompts ran, so no
+        # line count, review or task outcome in this folder is readable without
+        # it. Absent means an archive older than OPEN-216, not "off".
+        "ponytail": getattr(agent, "ponytail", None),
         # STREAM-ADVERT-T5b, same argument again and now a third shape-deciding
         # flag: `stream_tokens` (default True since 2026-12-21) decides the WIRE
         # mode, makes the trace one `ai_text` record per LINE rather than one per

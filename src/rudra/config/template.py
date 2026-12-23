@@ -148,6 +148,14 @@ run_archive = true
 # prompt back in the system message (byte-for-byte the old behaviour).
 # stable_prompt_head = true
 
+# How lean the agents write, and how deeply the end-of-run review checks.
+# "ultra" (default): the coder writes the smallest change that fully does the
+# task and never cuts validation, error handling, security or accessibility; the
+# reviewer audits what the run changed; and the planner questions the request
+# when it can ask you. "full" is the same without the questioning. "off" is
+# Rudra's prompts from before this setting existed.
+# ponytail = "ultra"
+
 [permissions]
 # ask | auto | plan
 #
