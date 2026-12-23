@@ -31,6 +31,7 @@ from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import is_context_overflow
 from rudra.middleware.repeat_guard import NO_PROGRESS_READS
 from rudra.permissions.approval import run_with_approvals
+from rudra.ponytail import without_left_out_lines
 from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
 from rudra.subagents.registry import REGISTRY
 from rudra.trace.stream import StreamState
@@ -307,7 +308,11 @@ def announces_continuation(text: str) -> bool:
     already correct" is a report, and this rule's failure mode is calling a
     report a hand-off.
     """
-    last = _final_sentence(text)
+    # OPEN-216 (design §5.3): the coder opens its reply with `Left out: ...`.
+    # _final_sentence joins lines with a space, so that line with no full stop
+    # ran into the sentence after it, and a trailing one became the last
+    # sentence. Either way it hid a real hand-off; it is not part of either.
+    last = _final_sentence(without_left_out_lines(text))
     if not last or len(last) > _MAX_HANDOFF_CHARS:
         return False
 

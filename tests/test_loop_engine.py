@@ -132,6 +132,17 @@ async def run_one(context, description="write the parser"):
     return outcome, task, ledger
 
 
+async def test_the_coder_s_left_out_line_is_recorded(monkeypatch, context):
+    """OPEN-216 (design §5.3): the first `Left out:` line of each coder reply."""
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text="Left out: retries\nWrote a.py.", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    _, task, _ = await run_one(context)
+    assert task.left_out[0] == "retries"
+
+
 async def test_a_passing_gate_marks_the_task_done(monkeypatch, context):
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
     outcome, task, _ = await run_one(context)

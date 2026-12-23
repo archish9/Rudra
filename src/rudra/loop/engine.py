@@ -52,6 +52,7 @@ from rudra.middleware.content_paths import (
     find_project_absolute_mentions,
     project_top_level,
 )
+from rudra.ponytail import left_out_line, says_nothing
 from rudra.subagents import SubagentContext, run_subagent
 from rudra.testing.project_env import ProjectEnvState, ensure_project_env
 from rudra.verify import verify_project
@@ -319,6 +320,17 @@ def _record_touched(task: Task, touched: tuple[str, ...]) -> tuple[str, ...]:
     """
     task.files_touched = tuple(sorted({*task.files_touched, *touched}))
     return touched
+
+
+def _record_left_out(task: Task, text: str) -> None:
+    """Append what a coder reply's `Left out:` line names (OPEN-216, design §5.3).
+
+    Every reply is read, whatever the level: at `off` the coder is never asked
+    for the line, so nothing is found and nothing is recorded.
+    """
+    value = left_out_line(text or "")
+    if value is not None:
+        task.left_out = (*task.left_out, value)
 
 
 def _coder_prompt(task: Task, blocker_text: str = "") -> str:
@@ -1223,6 +1235,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             context=context.subagents,
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
+        _record_left_out(task, result.text)
 
         if result.error and result.context_overflow:
             # item 1b: a window refusal -- Rudra's own pre-send ceiling
@@ -2181,6 +2194,10 @@ def summarise(ledger: Ledger, console: Console, usage: Any = None, cancelled: bo
         console.print(f"  {_STATUS_MARK[task.status]} {task.id}  {escape(task.description)}{took}")
         if note:
             console.print(f"      [dim]{escape(str(note))}[/dim]")
+        # OPEN-216: the coder's own account of what it chose not to build, from
+        # its last invocation on this task. Model-written, so escaped.
+        if task.left_out and not says_nothing(task.left_out[-1]):
+            console.print(f"      [dim]Left out: {escape(task.left_out[-1])}[/dim]")
 
     files: list[str] = []
     for task in ledger.tasks:

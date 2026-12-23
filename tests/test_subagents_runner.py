@@ -997,6 +997,26 @@ def test_a_long_final_sentence_is_a_summary_not_a_hand_off():
     assert runner.announces_continuation(long_tail) is False
 
 
+# OPEN-216 (design §5.3): the coder opens its reply with `Left out: ...`. With no
+# full stop that line ran into the next sentence, because _final_sentence joins
+# lines with a space: the first case below judged False on 2026-12-23.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Left out: nothing\nLet me check the project structure.",
+        "Left out: nothing.\nLet me check the project structure.",
+        "**Left out:** nothing\nI wrote app.py. I'll also update database.py.",
+        "I'll also update database.py.\nLeft out: nothing",  # the line placed LAST
+    ],
+)
+def test_a_left_out_line_never_hides_a_continuation(text):
+    assert runner.announces_continuation(text) is True
+
+
+def test_a_left_out_line_does_not_make_a_report_a_continuation():
+    assert runner.announces_continuation("Left out: nothing\nI wrote app.py.") is False
+
+
 def test_the_common_hand_off_shapes_fire():
     for text in (
         "I'll check the project structure now.",

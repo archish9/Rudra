@@ -314,3 +314,17 @@ def test_a_task_only_a_failed_invocation_touched_is_unfinished_too():
 
     assert "never attempted" not in text
     assert "not finished — the run stopped after 0 attempt(s)" in text
+
+
+def test_the_summary_prints_what_was_left_out_verbatim():
+    """OPEN-216: model-written, so escaped like the description (OPEN-217's class)."""
+    ledger = ledger_with(TaskStatus.DONE)
+    ledger.tasks[0].left_out = ("nothing", "a [/] tag and [bold]x")
+    _, text = render(ledger)
+    assert "Left out: a [/] tag and [bold]x" in text
+
+
+def test_the_summary_is_silent_when_nothing_was_left_out():
+    ledger = ledger_with(TaskStatus.DONE)
+    ledger.tasks[0].left_out = ("Nothing.",)
+    assert "Left out" not in render(ledger)[1]
