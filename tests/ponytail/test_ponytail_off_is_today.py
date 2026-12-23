@@ -39,6 +39,7 @@ def render(level: str) -> dict[str, str]:
                     max_questions=5,
                     can_read=can_read,
                     stable_head=True,
+                    ponytail=level,
                 )
     return out
 

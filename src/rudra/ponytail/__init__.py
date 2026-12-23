@@ -258,3 +258,41 @@ End with:
 Nothing found: `What this change does:`, then `Verdict: Looks good.` and one
 line on what you checked. Do not invent findings to look useful.
 """
+
+# The planner's blocks (design §5.6-§5.7). Each starts with a newline, as the
+# stage blocks they follow in agent/planner_agent.py do.
+#
+# Full and ultra, after the architect body. That body already says "Cut
+# ruthlessly"; with no never-cut list it could cut validation or error handling.
+ARCHITECT_RULES = """
+**Cutting has limits.** A vague request gets the smallest version that does
+the core job. Build from, in this order: what the project already has; the
+standard library or the platform; a dependency already installed; only then
+a new dependency. Never add a dependency for a few lines. Record that choice
+and why.
+
+Never cut from the design: validation at trust boundaries, error handling
+that prevents data loss, security, accessibility, or anything the user asked
+for.
+"""
+
+# Ultra only, when clarify can ask: upstream ultra's "question the request",
+# placed where an agent can reach the user. Inside the run's existing
+# max_questions budget; no new one.
+CLARIFY_PUSHBACK = """
+**Question the request.** For each part of it, ask whether the purpose you
+recorded justifies it. Where a smaller version would do the job, offer it as
+a guess the user can correct ("I'd build X without Y, because Z -- right?"),
+in the same single ask_user() call as your other questions. These come out
+of the same question budget. A part the user confirms stays in scope. Record
+the answer as a fact.
+"""
+
+# Ultra only, when clarify cannot ask. Nobody can confirm a cut, so nothing is
+# cut: the doubt is recorded and the part stays (anti-goal A2).
+CLARIFY_IN_SCOPE = """
+**Every part of the request stays in scope.** Nobody can confirm a cut, so
+every part the request names gets built. Where a part seems more than the
+purpose needs, record that doubt with record_fact(), and say in its value
+that the part stays in scope. Never drop a part of the request.
+"""
