@@ -463,7 +463,12 @@ def test_the_summary_carries_the_prompt_shape_the_run_recorded():
     meta = {"env": {"stable_prompt_head": False, "window_from_server": True}}
     out = summarise(_usage({}), {}, meta, [])
 
-    assert out["flags"] == {"stable_prompt_head": False, "window_from_server": True}
+    # `ponytail` is None: this meta predates OPEN-216, and absent is unknown, not "off".
+    assert out["flags"] == {
+        "stable_prompt_head": False,
+        "window_from_server": True,
+        "ponytail": None,
+    }
 
 
 def test_a_pre_open_205_archive_reports_the_flags_as_unknown_not_as_off():
@@ -472,7 +477,11 @@ def test_a_pre_open_205_archive_reports_the_flags_as_unknown_not_as_off():
     (§8a's cache_reads rule, one block over)."""
     out = summarise(_usage({}), {}, {"env": {}}, [])
 
-    assert out["flags"] == {"stable_prompt_head": None, "window_from_server": None}
+    assert out["flags"] == {
+        "stable_prompt_head": None,
+        "window_from_server": None,
+        "ponytail": None,
+    }
 
 
 def test_the_summary_records_the_arm_the_harness_asked_for_too(tmp_path, monkeypatch):
@@ -497,3 +506,52 @@ def test_the_harness_default_arm_IS_the_product_default_not_a_copy_of_it():
 
     shipped = {f.name: f.default for f in dataclasses.fields(AgentConfig)}["stable_prompt_head"]
     assert stable_prompt_head_arm() is shipped
+
+
+# --- OPEN-216: the ponytail arm ----------------------------------------------
+
+
+def test_ponytail_arm_defaults_to_the_product_default(monkeypatch):
+    from scripts import measure_baseline as mb
+
+    monkeypatch.delenv("RUDRA_BASELINE_PONYTAIL", raising=False)
+    assert mb.ponytail_arm() == "ultra"
+
+
+def test_ponytail_arm_rejects_an_unknown_level(monkeypatch):
+    import pytest
+
+    from scripts import measure_baseline as mb
+
+    monkeypatch.setenv("RUDRA_BASELINE_PONYTAIL", "max")
+    with pytest.raises(ValueError):
+        mb.ponytail_arm()
+
+
+def test_scaffold_renders_the_ponytail_arm(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUDRA_BASELINE_PONYTAIL", "off")
+    assert 'ponytail = "off"' in scaffold(tmp_path).read_text(encoding="utf-8")
+
+
+def test_summarise_reports_the_recorded_ponytail_level():
+    assert summarise({}, {}, {"env": {"ponytail": "ultra"}}, [])["flags"]["ponytail"] == "ultra"
+
+
+def test_project_lines_counts_only_the_project(tmp_path):
+    from scripts import measure_baseline as mb
+
+    (tmp_path / "app.py").write_text("a\nb\nc\n", encoding="utf-8")
+    (tmp_path / ".rudra").mkdir()
+    (tmp_path / ".rudra" / "config.toml").write_text("x\n" * 50, encoding="utf-8")
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv" / "y.py").write_text("x\n" * 50, encoding="utf-8")
+    assert mb.project_lines(tmp_path) == 3
+
+
+def test_the_review_is_curated_into_evidence(tmp_path):
+    from scripts import measure_baseline as mb
+
+    source = tmp_path / "archive"
+    source.mkdir()
+    (source / "review.md").write_text("Verdict: Looks good.\n", encoding="utf-8")
+    assert "review.md" in mb.curate_evidence(source, tmp_path / "out")

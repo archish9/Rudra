@@ -30,6 +30,9 @@ timeout        = {timeout}
 # OPEN-194 A/B knob (RUDRA_BASELINE_STABLE_PROMPT_HEAD). Off is byte-for-byte
 # the pre-OPEN-194 prompt; on moves the mutable blocks onto the turn message.
 stable_prompt_head = {stable_prompt_head}
+# OPEN-216 A/B knob (RUDRA_BASELINE_PONYTAIL): off | full | ultra. Off is
+# byte-for-byte the pre-OPEN-216 prompts; unset is the product default.
+ponytail = "{ponytail}"
 # OPEN-208: richer seeds (e.g. unitbox) have longer coder invocations than
 # tempconv; raised from the 1200 s default so a slow concurrency-1 Vaayu
 # invocation does not trip the per-invocation span deadline and yield a

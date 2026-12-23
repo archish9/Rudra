@@ -134,6 +134,12 @@ baseline that forgot the variable silently measured the non-default product.
 An unrecognised spelling **raises before the first model call** rather than
 becoming an arm.
 
+`RUDRA_BASELINE_PONYTAIL=off|full|ultra` picks OPEN-216's `[agent] ponytail`
+arm the same way: unset is the product default (`ultra`), and anything else
+raises. Each run's report carries `ponytail_requested` beside `flags.ponytail`
+(what the run recorded), and `project_lines`, the lines the run left in the
+project outside `.rudra/` and `.venv/`.
+
 ## What voids a baseline
 
 - **Any Vaayu config change between the two arms.** `prefix_compress`,

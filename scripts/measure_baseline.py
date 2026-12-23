@@ -52,6 +52,9 @@ _ARM_ENV = "RUDRA_BASELINE_STABLE_PROMPT_HEAD"
 _ARM_TRUE = ("1", "true", "yes", "on")
 _ARM_FALSE = ("0", "false", "no", "off")
 
+# OPEN-216's A/B knob: which `[agent] ponytail` level the seed project runs.
+_PONYTAIL_ENV = "RUDRA_BASELINE_PONYTAIL"
+
 
 def stable_prompt_head_arm() -> bool:
     """Which OPEN-194 arm this baseline runs. Defaults to the PRODUCT default.
@@ -83,6 +86,51 @@ def stable_prompt_head_arm() -> bool:
         f"{_ARM_ENV}={raw!r} is not an arm: say one of "
         f"{', '.join(_ARM_TRUE + _ARM_FALSE)}, or unset it for the product default"
     )
+
+
+def ponytail_arm() -> str:
+    """Which OPEN-216 arm this baseline runs. Defaults to the PRODUCT default.
+
+    `stable_prompt_head_arm`'s rules, for the same reasons (OPEN-205): an unset
+    variable reads the AgentConfig field default rather than a copied literal,
+    and an unrecognised level RAISES before the first model call.
+    """
+    import dataclasses
+
+    from rudra.config import AgentConfig
+    from rudra.config.schema import VALID_PONYTAIL_LEVELS
+
+    raw = os.environ.get(_PONYTAIL_ENV, "").strip().lower()
+    if not raw:
+        shipped = {f.name: f.default for f in dataclasses.fields(AgentConfig)}
+        return str(shipped["ponytail"])
+    if raw in VALID_PONYTAIL_LEVELS:
+        return raw
+    raise ValueError(
+        f"{_PONYTAIL_ENV}={raw!r} is not a level: say one of "
+        f"{', '.join(VALID_PONYTAIL_LEVELS)}, or unset it for the product default"
+    )
+
+
+def project_lines(project_dir: Path) -> int:
+    """Lines the run left in the project: OPEN-216's "lines added" (design §8).
+
+    Every file Rudra's own walk lists (build output pruned), minus Rudra's state
+    and the project's venv. The seed projects start empty, so this is what the
+    run wrote. A file that is not UTF-8 text is skipped, not counted as zero.
+    """
+    from rudra.verify.stubs import project_files
+
+    total = 0
+    for name in project_files(Path(project_dir)):
+        if Path(name).parts[:1] in ((".rudra",), (".venv",)):
+            continue
+        try:
+            text = (Path(project_dir) / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        total += text.count("\n")
+    return total
 
 
 def _int(value: object, default: int = 0) -> int:
@@ -171,6 +219,8 @@ def _flags(meta: dict) -> dict:
     return {
         "stable_prompt_head": env.get("stable_prompt_head"),
         "window_from_server": env.get("window_from_server"),
+        # OPEN-216: which prompts ran. Absent on an archive older than it.
+        "ponytail": env.get("ponytail"),
     }
 
 
@@ -278,6 +328,8 @@ def scaffold(project_dir: Path) -> Path:
         # OPEN-194's A/B knob: render [agent] stable_prompt_head per arm. A TOML
         # bool is lowercase, so the arm is spelled true/false here.
         "stable_prompt_head": "true" if stable_prompt_head_arm() else "false",
+        # OPEN-216's A/B knob, rendered as a TOML string.
+        "ponytail": ponytail_arm(),
     }
     template = (_SEED / "config.toml.template").read_text(encoding="utf-8")
     rendered = template.format(**values)
@@ -389,6 +441,9 @@ def build_report(project_dir: Path, archive_dir: Path | None, *, extra: dict | N
 # The artefacts every past row actually cited. Small, and complete enough that
 # `summarise` can be re-run against the folder to re-derive every number in it.
 _CURATED_JSON = ("meta.json", "usage.json", "ledger.json")
+# OPEN-216: the end-of-run review, archived as review.md. Small, and the only
+# record of whether the reviewer followed its format.
+_CURATED_TEXT = ("review.md",)
 
 # The debug-log kinds a row cites: the two measurements (`model_call`,
 # OPEN-201's `summary: true` among them; `notice`, every guard halt and retry)
@@ -462,7 +517,7 @@ def curate_evidence(source: Path, destination: Path) -> list[str]:
         destination.mkdir(parents=True, exist_ok=True)
     except OSError:
         return []
-    for name in _CURATED_JSON:
+    for name in (*_CURATED_JSON, *_CURATED_TEXT):
         found = _find_file(source, name)
         if found is None:
             continue
@@ -588,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
     # not a measurement, and an unrecognised spelling must stop here rather than
     # after the first model call.
     requested_arm = stable_prompt_head_arm()
+    requested_ponytail = ponytail_arm()
 
     reports: list[dict] = []
     for index in range(args.repeat):
@@ -613,6 +669,8 @@ def main(argv: list[str] | None = None) -> int:
                 # RUN recorded. Two sources on purpose: a disagreement means the
                 # flag never reached the product (OPEN-207's class of defect).
                 "stable_prompt_head_requested": requested_arm,
+                "ponytail_requested": requested_ponytail,
+                "project_lines": project_lines(project_dir),
                 "return_code": return_code,
                 "project_dir": str(project_dir),
                 "console_log": str(console_log),
