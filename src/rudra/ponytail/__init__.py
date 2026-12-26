@@ -201,6 +201,25 @@ below and just above each limit) and assert what the code returns for them.
 # moves up to right after `What this change does:`, so a reply cut off at the
 # output cap loses the least important part. Upstream's one worked example is
 # kept: a format shown is followed more reliably than a format described.
+#
+# OPEN-224 adds five rules (four in §3, the verdict rule in §4), one per
+# wrong verdict on the OPEN-216 A/B
+# (scripts/evidence/ponytail-ab-2026-12-23/README.md §3): install-time claims
+# filed as Must fix (ultra-r1, ultra-r2), an entry point naming a missing
+# module passed as "Looks good" (ia-ultra), inverted unit factors called
+# correct (ultra-r0), and a finding withdrawn mid-text under a Must fix
+# verdict (ultra-r2). The clean form gains `Not checked:` for the same reason
+# as the first rule.
+#
+# Round 2, from replaying the review step ten times on those five projects
+# (scripts/evidence/open224-review-replay-2026-12-26/README.md): "work one
+# case by hand" still passed ultra-r0 twice -- one replay computed 5 km as
+# 0.0000031 miles and checked only that the round trip came back -- so the
+# numbers rule names the steps and says a round trip proves nothing. Its
+# examples are units the A/B task does not use, so a pass is the procedure and
+# not a copied answer. Two replays re-checked the same findings until the
+# 4,000-token cap, so the settle rule says one check each, and that what one
+# check cannot settle is not checked.
 REVIEWER_METHOD = """## 1. UNDERSTAND FIRST
 Order of importance: correct, safe, holds under load, tested, fast, lean.
 - Read each file you are told this run wrote or changed. Then read the code
@@ -251,6 +270,26 @@ Order of importance: correct, safe, holds under load, tested, fast, lean.
 - Propose the smallest fix that works. Prefer fixes that delete code. Never
   add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries. A linter already ran.
+- You cannot run, install or import anything: you read. A claim that only
+  running could settle (whether a package installs, whether an import or a
+  command works once installed, how a build tool finds files) is never a
+  finding: name it under `Not checked:`.
+- Check every name a file points at against the files you read: an import,
+  a registered entry point (`[project.scripts]`, `console_scripts`), a path
+  in a config file. Look for it anywhere in the project, `src/` included. A
+  name that points at no file or function in the project is a bug you can
+  see without running anything.
+- Check numbers, not only the formula. For each entry in a table the code
+  relies on (factors, offsets, rates, limits), put 1 of that unit through the
+  code's own formula, step by step, and write down what comes out. Compare it
+  with the value you already know from outside the code: an hour is 3600
+  seconds, a 20% tax on 100 is 20. If they differ, the code gives wrong
+  answers: that is a bug. A round trip proves nothing: a wrong number used
+  both ways still returns where it started.
+- Settle each finding once: check it one time, keep it or drop it, and do not
+  come back to it. A finding one check cannot settle goes under
+  `Not checked:`. Then write the report once, and never list your findings
+  twice. The report holds conclusions, never your working.
 
 ## 4. OUTPUT
 Only your final message reaches the caller. Use very simple English: short
@@ -268,6 +307,9 @@ groups:
   function that mixes jobs, code that should not exist.
 - **Nice to have:** small speed-ups, shorter forms.
 
+The verdict follows from what is left: `Must fix` only when a Must fix
+finding remains.
+
 Number findings across all groups, so the user can say "fix 2 and 5". List at
 most 20 findings; if you left smaller ones out, say how many. Every finding
 has all four parts, each one or two short sentences:
@@ -282,10 +324,11 @@ has all four parts, each one or two short sentences:
 
 End with:
 - `Lean: -<N> lines possible.` when lean findings exist.
-- `Not checked:` what you did not read, in one line.
+- `Not checked:` what you did not read or could not check, in one line.
 
-Nothing found: `What this change does:`, then `Verdict: Looks good.` and one
-line on what you checked. Do not invent findings to look useful.
+Nothing found: `What this change does:`, then `Verdict: Looks good.`, one
+line on what you checked, and `Not checked:`. Do not invent findings to look
+useful.
 """
 
 # The planner's blocks (design §5.6-§5.7). Each starts with a newline, as the

@@ -45,18 +45,20 @@ walls include the owner's answering and approval time.
 | run | planner s/calls | coder s/calls | tester s/calls | reviewer s/calls | reviewer truncations | longest reviewer call s (ok) | review format |
 |---|---|---|---|---|---|---|---|
 | off-r0 | 2665/12 | 2110/18 | 824/7 | 275/3 | 0 | 129.07 (true) | old (off) prompt |
-| ultra-r0 | 1687/7 | 1111/11 | 958/11 | 336/3 | 0 | 147.09 (true) | in order; no `Lean:` |
+| ultra-r0 | 1687/7 | 1111/11 | 958/11 | 336/3 | 0 | 147.09 (true) | in order (no lean findings, so no `Lean:`) |
 | off-r1 | 1999/6 | 2115/10 | 687/6 | 318/4 | 0 | 108.3 (true) | old (off) prompt |
 | ultra-r1 | 1936/6 | 1977/11 | 1169/12 | 917/5 | 0 | 540.74 (true) | all seven headings, in order |
 | off-r2 | 2244/6 | 2330/13 | 896/6 | 40/1 | 0 | 40.42 (true) | old (off) prompt |
 | ultra-r2 | 2037/6 | 1886/17 | 1578/7 | 999/4 | 0 | 779.11 (true) | all seven headings, in order |
-| ia-ultra | 2754/8 | 1570/10 | 1374/16 | 443/4 | 0 | 189.72 (true) | in order; no `Lean:`, no `Not checked:` |
-| ia-full | 2178/7 | 851/4 | 653/7 | 308/2 | 0 | 186.97 (true) | in order; no `Lean:`, no `Not checked:` |
+| ia-ultra | 2754/8 | 1570/10 | 1374/16 | 443/4 | 0 | 189.72 (true) | in order, the nothing-found form |
+| ia-full | 2178/7 | 851/4 | 653/7 | 308/2 | 0 | 186.97 (true) | in order, the nothing-found form |
 
 "In order" means `What this change does:` came before `Verdict:`. An empty
 `Must fix` / `Should fix` / `Nice to have` group is skipped by design
-(`ponytail.REVIEWER_METHOD`). `Lean:` and `Not checked:` are required, and three
-of the five reviews left out one or both of them.
+(`ponytail.REVIEWER_METHOD`). So is `Lean:` when there are no lean findings, and
+a "Looks good" review asks only for one line on what was checked. All five
+reviews follow the format. (Corrected 2026-12-26: a first draft of this file
+called three of them non-conforming.)
 
 **`Left out:` in `ledger.json`:**
 - **`off` runs:** recorded none, as expected, since the `off` coder is not asked
@@ -137,7 +139,9 @@ The false Must-fix findings in `ultra-r1` and `ultra-r2` are claims about
 install-time behaviour that the reviewer cannot test, since it holds no shell,
 and both reviews say so under `Not checked:`. The reviewer prompt does not tell
 it that a claim it could not check belongs under `Not checked:` rather than in a
-finding. Filed as OPEN-224.
+finding. Filed as OPEN-224. The review step alone was then replayed on these
+five projects with revised instructions:
+`../open224-review-replay-2026-12-26/README.md`.
 
 On the `off` side, the old reviewer said "No problems found" for `off-r0` and
 `off-r1`, which is right about their code. For `off-r2` it said "No changes were

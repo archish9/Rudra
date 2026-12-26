@@ -110,6 +110,39 @@ async def test_the_last_non_empty_message_wins(monkeypatch, patched):
     assert result.text == "the answer"
 
 
+def cut(text, finish_reason="length"):
+    """A reply an output cap cut off, as the provider reports it (OPEN-190)."""
+    return AIMessage(content=text, response_metadata={"finish_reason": finish_reason})
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
+async def test_a_final_reply_cut_off_by_the_output_cap_is_marked(
+    monkeypatch, patched, finish_reason
+):
+    """OPEN-227: a reply cut at the cap ends the invocation normally, so
+    nothing but this flag tells the caller its text stops mid-sentence."""
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of({"messages": [ai("reading"), cut("The tests pass", finish_reason)]}),
+    )
+    result = await run_subagent("reviewer", "go", context=patched)
+    assert result.text == "The tests pass"
+    assert result.truncated is True
+
+
+async def test_a_cut_reply_followed_by_a_finished_one_is_not_marked(monkeypatch, patched):
+    """The flag is about the text the result carries, not about any call."""
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of({"messages": [cut("half a thought"), ai("Verdict: Looks good.")]}),
+    )
+    result = await run_subagent("reviewer", "go", context=patched)
+    assert result.text == "Verdict: Looks good."
+    assert result.truncated is False
+
+
 async def test_a_build_failure_is_reported_not_raised(monkeypatch, patched):
     def boom(spec, context, task="", **kw):
         raise RuntimeError("no provider package installed")

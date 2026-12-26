@@ -842,6 +842,24 @@ async def test_an_incomplete_review_records_why(monkeypatch, context):
     assert "Review incomplete: over the 1200s limit" in review
 
 
+async def test_a_review_cut_off_at_the_output_cap_says_so(monkeypatch, context):
+    """OPEN-227: replay rv-new1-ia-ultra saved 21,117 characters of one
+    paragraph, cut mid-sentence at the 4,000-token cap, with no incomplete
+    line -- it read as a finished review."""
+    context.paths = ensure_layout(context.project_path)
+
+    async def cut(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text="The tests pass", ok=True, truncated=True)
+
+    monkeypatch.setattr(engine, "run_subagent", cut)
+    console = recording_console(context)
+    await engine.review_once(context, Ledger())
+    review = (context.paths.logs / "review-s1.md").read_text(encoding="utf-8")
+    for shown in (console.export_text(), review):
+        assert "Review incomplete:" in shown
+        assert "output cap" in shown
+
+
 async def test_a_review_that_cannot_be_written_does_not_end_the_run(monkeypatch, context):
     """Bookkeeping never ends a run (§8a). The fixture's paths were never created."""
     monkeypatch.setattr(engine, "run_subagent", _returns("Verdict: Looks good."))

@@ -101,6 +101,72 @@ def test_the_reviewer_puts_the_verdict_second_and_bounds_its_findings(level):
         assert part in flat, part
 
 
+def _review_rules(level):
+    return " ".join(_head("reviewer", level).split())
+
+
+@pytest.mark.parametrize("level", ON)
+def test_a_claim_only_running_could_settle_goes_under_not_checked(level):
+    """OPEN-224: ultra-r1 and ultra-r2 filed "will crash after install" as
+    Must fix. It installs and runs; the reviewer cannot run anything."""
+    flat = _review_rules(level)
+    assert "You cannot run, install or import anything" in flat
+    assert "is never a finding: name it under `Not checked:`" in flat
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_reviewer_checks_every_name_a_file_points_at(level):
+    """OPEN-224: ia-ultra registered `unitbox.cli:main` with no cli.py; the
+    review listed both facts and said "Looks good"."""
+    flat = _review_rules(level)
+    assert "Check every name a file points at" in flat
+    assert "`[project.scripts]`" in flat
+    assert "points at no file or function in the project" in flat
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_reviewer_works_a_known_case_for_every_table_entry(level):
+    """OPEN-224: ultra-r0 inverted two factors; the review called the
+    formula correct. Round 2: told only to "work one case", both replays still
+    passed it -- one computed 5 km as 0.0000031 miles and checked only that
+    the round trip came back. The examples are deliberately units the A/B
+    task does not have, so a pass is the procedure, not a copied answer."""
+    flat = _review_rules(level)
+    assert "Check numbers, not only the formula" in flat
+    assert "put 1 of that unit through the code's own formula" in flat
+    assert "an hour is 3600 seconds" in flat
+    assert "A round trip proves nothing" in flat
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_report_holds_conclusions_and_the_verdict_follows_them(level):
+    """OPEN-224: ultra-r2 wrote "I was wrong" inside a Must fix finding and
+    kept the Must fix verdict."""
+    flat = _review_rules(level)
+    assert "never your working" in flat
+    assert "`Must fix` only when a Must fix finding remains" in flat
+
+
+@pytest.mark.parametrize("level", ON)
+def test_the_reviewer_settles_each_finding_once(level):
+    """OPEN-224 round 2: two replays re-checked the same findings until the
+    4,000-token cap (2,167 s and 2,198 s, one reply each) and gave no verdict.
+    A check gets one pass; what one pass cannot settle is not checked."""
+    flat = _review_rules(level)
+    assert "Settle each finding once" in flat
+    assert "do not come back to it" in flat
+    assert "one check cannot settle goes under `Not checked:`" in flat
+    assert "never list your findings twice" in flat
+
+
+@pytest.mark.parametrize("level", ON)
+def test_a_clean_review_still_says_what_it_could_not_check(level):
+    flat = _review_rules(level)
+    clean = flat[flat.index("Nothing found:") :]
+    assert "`Verdict: Looks good.`" in clean
+    assert "`Not checked:`" in clean
+
+
 @pytest.mark.parametrize("level", ON)
 def test_the_reviewer_is_named_no_tool_it_lacks(level):
     """Anti-goal A5: a prompt must not ask for what the agent has no tool for."""

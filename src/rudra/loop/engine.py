@@ -1742,7 +1742,16 @@ async def review_once(context: LoopContext, ledger: Ledger) -> None:
     # recorded this since 9c (`result.halted_reason` -> task.note); this is
     # the same report, on the one path that had none. Still advisory: it
     # gates nothing and changes no exit code.
+    #
+    # OPEN-227: a last reply cut off at the output cap ends the invocation
+    # normally, so it carries neither reason, and replay rv-new1-ia-ultra
+    # saved 21,117 characters cut mid-sentence as a finished review.
     reason = result.halted_reason or result.error
+    if not reason and result.truncated:
+        reason = (
+            "the reviewer's last reply hit its output cap and was cut off "
+            "([model.reviewer] max_output_tokens)"
+        )
     if reason:
         context.console.print(f"\n[dim]Review incomplete: {escape(reason)}[/dim]")
     _write_review(context, result.text, reason)
