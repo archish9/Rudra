@@ -1,0 +1,105 @@
+{
+  "meta_version": 1,
+  "run_id": "517723a1524d",
+  "project_path": "/Users/archishpatel/rudra-ab/ponytail-ia-full",
+  "project_slug": "ponytail-ia-full-cd1381c3",
+  "rudra_version": "0.2.0",
+  "models": {
+    "reviewer": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "default": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "coder": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "tester": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    },
+    "planner": {
+      "provider": "vaayu",
+      "model": "vaayu",
+      "base_url": "https://a.taila2bfc0.ts.net/v1"
+    }
+  },
+  "env": {
+    "mode": "ask",
+    "interactive": true,
+    "shell": true,
+    "shell_in_auto": true,
+    "verbose": false,
+    "debug_log": true,
+    "max_fix_attempts": 3,
+    "max_questions": 5,
+    "max_invocation_seconds": 3600,
+    "summary_max_tokens": 250,
+    "stable_prompt_head": true,
+    "window_from_server": true,
+    "ponytail": "full",
+    "stream_tokens": true,
+    "python": "3.12.13",
+    "platform": "Darwin 25.6.0",
+    "deepagents": "0.7.4",
+    "executable": "/Users/archishpatel/Documents/ai-ml/God's-Stack/Rudra/.venv/bin/python"
+  },
+  "batching": {
+    "https://a.taila2bfc0.ts.net/v1": {
+      "concurrency": 1,
+      "max_seq_len": 32768,
+      "ceiling_source": "data.0.max_seq_len",
+      "safe_window": 32768,
+      "safe_window_source": "data.0.safe_prefix_chain.tokens",
+      "stream_recommended": true,
+      "keepalive_s": 10.0,
+      "streaming_source": "data.0.streaming"
+    }
+  },
+  "windows": {
+    "reviewer": {
+      "declared_context_tokens": 16384,
+      "effective_context_tokens": 16384,
+      "window_source": "user"
+    },
+    "default": {
+      "declared_context_tokens": 16384,
+      "effective_context_tokens": 16384,
+      "window_source": "user"
+    },
+    "coder": {
+      "declared_context_tokens": 16384,
+      "effective_context_tokens": 16384,
+      "window_source": "user"
+    },
+    "tester": {
+      "declared_context_tokens": 16384,
+      "effective_context_tokens": 16384,
+      "window_source": "user"
+    },
+    "planner": {
+      "declared_context_tokens": 16384,
+      "effective_context_tokens": 16384,
+      "window_source": "user"
+    }
+  },
+  "archived_at": 1798290577.658836,
+  "files": [
+    "usage.json",
+    "ledger.json",
+    "facts.json",
+    "verify.log",
+    "permissions.jsonl",
+    "tests.log",
+    "debug-517723a1524d.jsonl",
+    "review.md",
+    "transcript.jsonl"
+  ]
+}

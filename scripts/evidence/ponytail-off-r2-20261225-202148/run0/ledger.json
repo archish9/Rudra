@@ -1,0 +1,101 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-25T16:21:33+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write pyproject.toml with package metadata, [project.scripts] entry point for `unitbox`, and pytest test configuration",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml",
+        "tests/test_pyproject.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 1092.9526730840007,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write the core module with a registry mapping each unit to its conversion factor/offset relative to the base unit (celsius for temperature, meter for length, gram for mass), and a convert(value, from_unit, to_unit) function that handles affine temperature conversions and raises clear errors for cross-category or unknown units",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "unitbox/__init__.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 442.193545334012,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t3",
+      "description": "Write the CLI module as a console script entry point that takes VALUE FROM TO positional arguments, prints the converted result, and exits non-zero with a message on bad input",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "unitbox/cli.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 255.97172429099737,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t4",
+      "description": "Write pytest tests covering: a known conversion in each category, round-trip property within tolerance, cross-category error, and unknown-unit error",
+      "status": "done",
+      "attempts": 2,
+      "files_touched": [
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": "c376735f4adaa104",
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 1447.7100971249893,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

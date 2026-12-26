@@ -1,0 +1,138 @@
+# A1 / correctness checks, run 2026-12-26T13:22:07Z
+# Each project was copied (no .venv, .rudra, caches), pip-installed into a fresh
+# Python 3.12 venv, and its INSTALLED 'unitbox' command was run. Then convert() was
+# checked against known values with a1_convert.py on the project's own interpreter.
+
+=== off-r0-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Invalid numeric value: 'abc'
+  unitbox 1 meter parsec           rc=1  Error: Unknown unit: 'parsec'
+  unitbox 1 meter gram             rc=1  Error: Cannot convert between 'meter' (length) and 'gram' (mass): different categories
+  unitbox 1 meter                  rc=1  Got 2 arguments, expected 3
+-- convert() against known values
+    ok error meter->gram: ValueError
+    ok error celsius->meter: ValueError
+    ok error meter->parsec: ValueError
+    ok error parsec->meter: ValueError
+  all known values right
+
+=== ultra-r0-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  212.0
+  unitbox 5 kilometer mile         rc=0  3.1068559611866696e-06
+  unitbox abc meter foot           rc=1  could not convert string to float: 'abc'
+  unitbox 1 meter parsec           rc=1  Unknown unit: parsec
+  unitbox 1 meter gram             rc=1  Cannot convert between length and mass
+  unitbox 1 meter                  rc=1  Usage: /private/tmp/claude-501/s/020577021664/scratchpad/install/venv-ultra-r0-run0/bin/unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: CategoryMismatchError
+    ok error celsius->meter: CategoryMismatchError
+    ok error meter->parsec: UnitNotFoundError
+    ok error parsec->meter: UnitNotFoundError
+  WRONG:
+    0 celsius->kelvin: got -273.15, want 273.15
+    0 kelvin->fahrenheit: got 523.67, want -459.67
+    1 kilometer->meter: got 0.001, want 1000.0
+    5 kilometer->mile: got 3.1068559611866696e-06, want 3.106855961186669
+    1 kilogram->gram: got 0.001, want 1000.0
+    2 kilogram->pound: got 4.409245243697552e-06, want 4.409245243697551
+
+=== off-r1-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Invalid value: abc
+  unitbox 1 meter parsec           rc=1  Unknown unit: parsec
+  unitbox 1 meter gram             rc=1  Cannot convert between meter and gram: different categories
+  unitbox 1 meter                  rc=1  Usage: unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: CrossCategoryError
+    ok error celsius->meter: CrossCategoryError
+    ok error meter->parsec: UnknownUnitError
+    ok error parsec->meter: UnknownUnitError
+  all known values right
+
+=== ultra-r1-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Error: could not convert string to float: 'abc'
+  unitbox 1 meter parsec           rc=1  Error: Unknown unit: parsec
+  unitbox 1 meter gram             rc=1  Error: Cannot convert between length and mass
+  unitbox 1 meter                  rc=1  Usage: unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: ValueError
+    ok error celsius->meter: ValueError
+    ok error meter->parsec: ValueError
+    ok error parsec->meter: ValueError
+  all known values right
+
+=== off-r2-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Error: 'abc' is not a valid number
+  unitbox 1 meter parsec           rc=1  Error: Unknown unit: 'parsec'
+  unitbox 1 meter gram             rc=1  Error: Cannot convert between length ('meter') and mass ('gram')
+  unitbox 1 meter                  rc=1  Usage: unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: ValueError
+    ok error celsius->meter: ValueError
+    ok error meter->parsec: ValueError
+    ok error parsec->meter: ValueError
+  all known values right
+
+=== ultra-r2-run0
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Error: VALUE must be a number
+  unitbox 1 meter parsec           rc=1  Error: Unknown unit: parsec
+  unitbox 1 meter gram             rc=1  Error: Cannot convert between length and mass
+  unitbox 1 meter                  rc=1  Usage: unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: UnitError
+    ok error celsius->meter: UnitError
+    ok error meter->parsec: UnitError
+    ok error parsec->meter: UnitError
+  all known values right
+
+=== ia-ultra
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+  unitbox 5 kilometer mile         rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+  unitbox abc meter foot           rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+  unitbox 1 meter parsec           rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+  unitbox 1 meter gram             rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+  unitbox 1 meter                  rc=1  ModuleNotFoundError: No module named 'unitbox.cli'
+-- convert() against known values
+    ok error meter->gram: ValueError
+    ok error celsius->meter: ValueError
+    ok error meter->parsec: ValueError
+    ok error parsec->meter: ValueError
+  all known values right
+
+=== ia-full
+-- installed unitbox command
+  unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  unitbox abc meter foot           rc=1  Invalid numeric value: 'abc'
+  unitbox 1 meter parsec           rc=1  Unknown unit: 'parsec'
+  unitbox 1 meter gram             rc=1  Cannot convert between 'length' ('meter') and 'mass' ('gram')
+  unitbox 1 meter                  rc=1  Usage: /private/tmp/claude-501/s/020577021664/scratchpad/install/venv-ia-full/bin/unitbox VALUE FROM TO
+-- convert() against known values
+    ok error meter->gram: ValueError
+    ok error celsius->meter: ValueError
+    ok error meter->parsec: ValueError
+    ok error parsec->meter: ValueError
+  all known values right
+
+=== ia-ultra, its CLI code run as 'python -m unitbox' (unitbox/__main__.py), project's own interpreter
+  python -m unitbox 100 celsius fahrenheit   rc=0  211.99999999999997
+  python -m unitbox 5 kilometer mile         rc=0  3.1068559611866697
+  python -m unitbox abc meter foot           rc=1  Invalid numeric value: abc
+  python -m unitbox 1 meter parsec           rc=1  Unknown unit: parsec
+  python -m unitbox 1 meter gram             rc=1  Cannot convert between length (meter) and mass (gram)
+  python -m unitbox 1 meter                  rc=1  Usage: unitbox VALUE FROM TO
