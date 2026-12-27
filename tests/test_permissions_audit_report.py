@@ -223,3 +223,23 @@ def test_a_hostile_arg_prints_as_one_line_of_text(tmp_path):
     assert "\\x1b[2J" in text
     assert "[red]x[/red]" in text
     assert "done second line" in text
+
+
+def test_blocked_reasons_line_up_unless_an_arg_is_long(tmp_path):
+    """The spec's sketch aligns the reason column. An arg over 40 characters
+    is not padded to, so one heredoc command cannot push every reason off
+    the screen."""
+    long_arg = "x" * 41
+    path = _write(
+        tmp_path,
+        [
+            _line("deny", "write_file", ".env", source="deny", rule="write_file:.env"),
+            _line("deny", "execute", "rm -rf build/", source="floor", rule="<floor:git-dir>"),
+            _line("deny", "execute", long_arg, source="deny", rule="execute:x*"),
+        ],
+    )
+    records, _ = read_records(path)
+    rows = [line for line in _plain(render_run("r1", records)).splitlines() if "blocked" in line]
+    starts = [row.index("blocked") for row in rows]
+    assert starts[0] == starts[1]
+    assert rows[2].index(long_arg) + len(long_arg) + 2 == starts[2]

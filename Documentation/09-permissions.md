@@ -335,15 +335,21 @@ mode:
 
 ```json
 {"ts":"2026-08-10T14:22:01Z","tool":"execute","arg":"pytest -q",
- "rule":null,"mode":"ask","decision":"approve","source":"prompt"}
+ "rule":null,"mode":"ask","decision":"approve","source":"prompt","run":"450541f6cf10"}
 {"ts":"...","tool":"write_file","arg":"../../../etc/hosts",
- "rule":"<floor:outside-root>","mode":"auto","decision":"deny","source":"floor"}
+ "rule":"<floor:outside-root>","mode":"auto","decision":"deny","source":"floor",
+ "run":"450541f6cf10"}
 ```
 
 Recorded: everything denied, everything you approved or rejected, session
 grants, and every mutation under `--auto`. Not recorded: reads that were
 allowed by default, which would otherwise bury the signal under hundreds of
 `read_file` lines.
+
+`run` is the id of the run that made the call, the same id `rudra log` lists.
+Lines written by `rudra verify`, and lines from before Rudra recorded run ids,
+have none. Read the log with `rudra audit`: it shows the last run, `--run <id>`
+one run, and `--all` every line.
 
 The `source` field says *why*: `prompt`, `floor`, `deny`, `allow`,
 `session-grant`, `session-grant-all` (you pressed `!`), `auto-shell`, `auto-mcp`,

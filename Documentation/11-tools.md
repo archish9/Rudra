@@ -489,13 +489,14 @@ A stage cannot do another stage's job because it has no tool for it. Absence is 
 
 ## Reading the audit log
 
-Every gated decision, in every mode, lands one line in `.rudra/run/logs/permissions.jsonl`:
+Every gated decision, in every mode, lands one line in `.rudra/run/logs/permissions.jsonl`, and
+`rudra audit` reads it back by run:
 
 ```json
-{"ts": "…", "tool": "execute", "arg": "pytest test_add.py", "rule": "<auto:shell-not-opted-in>", "mode": "auto", "decision": "deny", "source": "auto-shell"}
-{"ts": "…", "tool": "run_tests", "arg": null, "rule": null, "mode": "auto", "decision": "allow", "source": "wrapped-execute"}
-{"ts": "…", "tool": "execute", "arg": "/home/you/todo/.venv/bin/python -m pytest", "rule": null, "mode": "auto", "decision": "allow", "source": "mode-default"}
-{"ts": "…", "tool": "write_file", "arg": "wordcount.py", "rule": null, "mode": "ask", "decision": "approve", "source": "prompt"}
+{"ts": "…", "tool": "execute", "arg": "pytest test_add.py", "rule": "<auto:shell-not-opted-in>", "mode": "auto", "decision": "deny", "source": "auto-shell", "run": "450541f6cf10"}
+{"ts": "…", "tool": "run_tests", "arg": null, "rule": null, "mode": "auto", "decision": "allow", "source": "wrapped-execute", "run": "450541f6cf10"}
+{"ts": "…", "tool": "execute", "arg": "/home/you/todo/.venv/bin/python -m pytest", "rule": null, "mode": "auto", "decision": "allow", "source": "mode-default", "run": "450541f6cf10"}
+{"ts": "…", "tool": "write_file", "arg": "wordcount.py", "rule": null, "mode": "ask", "decision": "approve", "source": "prompt", "run": "450541f6cf10"}
 ```
 
 `arg` is the path for a write, or the real command string for anything that shells out. `run_tests`

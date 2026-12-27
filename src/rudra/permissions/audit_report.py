@@ -34,6 +34,10 @@ DECISIONS: frozenset[str] = frozenset({"allow", "deny", "approve", "reject"})
 
 _NONE = "—"
 _FLOOR_PREFIX = "<floor:"
+_ALIGN_ARG_CHARS = 40
+"""Blocked rows pad `arg` to the longest one up to this, so the reasons line
+up as the spec's sketch shows. A longer arg is never padded to: one heredoc
+command would push every reason off the screen."""
 
 
 @dataclass(frozen=True)
@@ -179,13 +183,24 @@ def _decisions(n: int) -> str:
     return f"{n} decision" if n == 1 else f"{n} decisions"
 
 
+def _arg_cell(arg: str | None) -> str:
+    return _NONE if arg is None else _one_line(arg)
+
+
 def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[str]:
     width = max(len(_one_line(r.tool)) for r in records)
+    arg_width = max(
+        (n for n in (len(_arg_cell(r.arg)) for r in records) if n <= _ALIGN_ARG_CHARS),
+        default=0,
+    )
     lines = []
     for r in records:
-        line = f"  {_hhmm(r.ts)}  {escape(_one_line(r.tool).ljust(width))}  {_field(r.arg)}"
+        tool = escape(_one_line(r.tool).ljust(width))
         if reason:
-            line += f"  [dim]{blocked_reason(r)}[/dim]"
+            arg = escape(_arg_cell(r.arg).ljust(arg_width))
+            line = f"  {_hhmm(r.ts)}  {tool}  {arg}  [dim]{blocked_reason(r)}[/dim]"
+        else:
+            line = f"  {_hhmm(r.ts)}  {tool}  {_field(r.arg)}"
         lines.append(line)
     return lines
 

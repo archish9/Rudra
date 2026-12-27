@@ -1110,6 +1110,82 @@ def log_command(
             console.print(line)
 
 
+@app.command("audit")
+def audit_command(
+    project_dir: Optional[Path] = typer.Option(
+        None, "--project-dir", "-d", help="Project directory (defaults to current directory)"
+    ),
+    run: Optional[str] = typer.Option(
+        None, "--run", help="One run by id (the id `rudra log` lists)"
+    ),
+    all_: bool = typer.Option(False, "--all", help="Every recorded decision, grouped by run"),
+) -> None:
+    """Show what the permission gate blocked, what you rejected, and what it allowed.
+
+    Reads .rudra/run/logs/permissions.jsonl (OPEN-215). Bare, it shows the
+    last run; lines with no run id (from `rudra verify`, or from before Rudra
+    recorded one) appear only under --all. Read-only: creates nothing.
+    """
+    from rudra.permissions.audit_report import last_run_id, read_records, render_run, run_ids
+    from rudra.state.paths import rudra_paths
+
+    if run is not None and all_:
+        raise typer.BadParameter("use --run or --all, not both")
+
+    log = rudra_paths(get_project_path(project_dir)).logs / "permissions.jsonl"
+    shown = escape(str(log))
+    try:
+        records, unreadable = read_records(log)
+    except OSError as exc:
+        console.print(f"[red]Could not read[/red] {shown}: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+
+    def footer() -> None:
+        if unreadable:
+            noun = "line could not" if unreadable == 1 else "lines could not"
+            console.print(f"[yellow]{unreadable} {noun} be read[/yellow]")
+
+    def print_lines(lines: list[str]) -> None:
+        for line in lines:
+            console.print(line)
+
+    runless = [record for record in records if record.run is None]
+    if not records:
+        console.print(f"No permission decisions recorded in {shown}")
+    elif all_:
+        groups: list[str | None] = [*run_ids(records)]
+        if runless:
+            groups.append(None)
+        for index, group in enumerate(groups):
+            if index:
+                console.print()
+            print_lines(render_run(group, [r for r in records if r.run == group]))
+    elif run is not None:
+        chosen = [record for record in records if record.run == run]
+        if not chosen:
+            # An error, not an empty report: silence would read as "that run
+            # was allowed everything" rather than "there is no such run".
+            recent = list(reversed(run_ids(records)))[:10]
+            console.print(f"[red]No decisions recorded for run[/red] {escape(run)}")
+            console.print(f"[dim]Recent runs: {escape(', '.join(recent)) or 'none'}[/dim]")
+            footer()
+            raise typer.Exit(1)
+        print_lines(render_run(run, chosen))
+    else:
+        last = last_run_id(records)
+        if last is None:
+            console.print(f"No decision in {shown} is tied to a run yet.")
+        else:
+            print_lines(render_run(last, [r for r in records if r.run == last], last=True))
+        if runless:
+            noun = "decision" if len(runless) == 1 else "decisions"
+            console.print(
+                f"[dim]{len(runless)} {noun} not tied to a run (rudra verify, or written "
+                "before run ids): rudra audit --all[/dim]"
+            )
+    footer()
+
+
 @app.command("verify")
 def verify_command(
     project_dir: Optional[Path] = typer.Option(None, "--project-dir", "-d"),
