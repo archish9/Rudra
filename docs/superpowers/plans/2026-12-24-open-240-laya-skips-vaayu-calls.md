@@ -1,8 +1,8 @@
-# OPEN-226 — laya skips whole Vaayu calls in `--auto` runs
+# OPEN-240 — laya skips whole Vaayu calls in `--auto` runs
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let laya remove whole Vaayu calls that a run does not need: the clarify stage, the final "is anything missing?" planner call, and the AGENTS.md summary. Each skip happens only when laya is confident, and the fallback is always today's path. Also record the training labels for these questions and for two existing ones, so OPEN-227 can train laya on them.
+**Goal:** Let laya remove whole Vaayu calls that a run does not need: the clarify stage, the final "is anything missing?" planner call, and the AGENTS.md summary. Each skip happens only when laya is confident, and the fallback is always today's path. Also record the training labels for these questions and for two existing ones, so OPEN-241 can train laya on them.
 
 **Architecture:** Each skip is one new laya question and one gate function in `decide/gates.py`, called at the existing call site in `loop/engine.py` and `loop/parallel.py`. Each sits behind its own `[decide]` switch, shipped off, and writes a skip record, a NOTICE and a `usage.json` counter. Each records its label through the existing `decide/log.py::record_label` at the moment the outcome is knowable.
 
@@ -14,17 +14,17 @@
 
 ## 0. Read this first
 
-- **Independent of OPEN-225** in code, except for one thing: Task 5's labels read the `task_id` key from OPEN-225 Task 1 (`context/dispatch.py::current_keys`). Land OPEN-225 Task 1 first, or give this project its own copy of that ContextVar module and reconcile when both land.
-- **Branch:** from `main`, named `open-226-skip-vaayu-calls`. Not from `open-216-ponytail`, which rewrites the reviewer (OPEN-217, OPEN-218); that is why Task 6 waits for it.
+- **Independent of OPEN-239** in code, except for one thing: Task 5's labels read the `task_id` key from OPEN-239 Task 1 (`context/dispatch.py::current_keys`). Land OPEN-239 Task 1 first, or give this project its own copy of that ContextVar module and reconcile when both land.
+- **Branch:** from `main`, named `open-240-skip-vaayu-calls`. Not from `open-216-ponytail`, which rewrites the reviewer (OPEN-217, OPEN-218); that is why Task 6 waits for it.
 - **Line numbers** are on `main` @ `211bb95`. Re-check each one before use (CLAUDE.md's first rule).
-- **Expect few skips until OPEN-227 trains laya.** Today laya is zero-shot and rarely confident. This project builds the gates, the switches and the labels, and measures what a skip saves and risks with a forced arm (Task 7). The savings arrive when a trained laya starts acting.
+- **Expect few skips until OPEN-241 trains laya.** Today laya is zero-shot and rarely confident. This project builds the gates, the switches and the labels, and measures what a skip saves and risks with a forced arm (Task 7). The savings arrive when a trained laya starts acting.
 - **Confirm the owner decisions in §5 before the task that needs each.**
 - **Live runs are Vaayu only.** If Vaayu is down, wait.
 - **Tests:** `PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q`. Never `uv run pytest`; never a bare `uv sync` (both uninstall laya).
 
 ## 1. What we are doing, and why
 
-On Vaayu, the cost of a run is mostly model calls, and most of a call's time is Vaayu writing output. Removing a whole call removes its input *and* its output, which is far more than trimming a prompt can save (OPEN-225 is worth up to ~2 minutes per run).
+On Vaayu, the cost of a run is mostly model calls, and most of a call's time is Vaayu writing output. Removing a whole call removes its input *and* its output, which is far more than trimming a prompt can save (OPEN-239 is worth up to ~2 minutes per run).
 
 laya already has gates that remove a call when it is confident: clarify in interactive runs, the tester, and the planner re-consult after a block. But in the runs the owner actually does, `--auto` with small projects, those gates are never asked or have nothing to act on (§2). This project adds the gates that fit those runs, and the labels a trained laya needs.
 
@@ -91,7 +91,7 @@ laya already has gates that remove a call when it is confident: clarify in inter
 - laya can only remove a call. Never cause one.
 - Unsure, unavailable or malformed means today's path.
 - Act only when `should_act(d)` is true *and* the answer clears a margin in the skip direction (P ≥ 0.75, like `AMBIGUITY_MARGIN`, `gates.py:45`).
-- **Before asking, check the state fits laya's budget** with `decide/catalog.py::fits_budget` (`:157-170`). If it does not fit, don't ask: take today's path. This closes OPEN-224's risk for these three gates. G2's state is a request plus a task list and can be long.
+- **Before asking, check the state fits laya's budget** with `decide/catalog.py::fits_budget` (`:157-170`). If it does not fit, don't ask: take today's path. This closes OPEN-238's risk for these three gates. G2's state is a request plus a task list and can be long.
 
 ### G1 — clarify in `--auto`
 
@@ -148,17 +148,17 @@ The design is deferred to Task 6, which waits for OPEN-216. OPEN-216 rewrites th
   - Precedent: the clarify-gate NOTICE at `loop/engine.py:2337-2343`.
 - **`usage.json` `run` block counters:** `stages_skipped`, `consults_skipped`, `summaries_skipped`, `reviews_skipped`.
 
-**Labels:** `decide/log.py::record_label` (`:49`, `kind = "decision_label"`). It takes `question_id`, `stage`, `features` (scalars only) and `label`. It must never carry raw request or task text; OPEN-227's exporter rebuilds the state text from the ledger and the `prompt` records.
+**Labels:** `decide/log.py::record_label` (`:49`, `kind = "decision_label"`). It takes `question_id`, `stage`, `features` (scalars only) and `label`. It must never carry raw request or task text; OPEN-241's exporter rebuilds the state text from the ledger and the `prompt` records.
 
 | Question | When the outcome is knowable | `features` | `label` |
 |---|---|---|---|
-| `request_complete` | run end, beside `_record_clarify_label` (`agent/main_agent.py:282`) | `skipped`, `forced`, `clarify_facts_n`, `architect_facts_n`, `tasks_n`, `attempts_total`, `run_converged` | `None`, `pending=True`: the gold comes from OPEN-227's teacher labelling. No archive field says whether a request was complete. |
+| `request_complete` | run end, beside `_record_clarify_label` (`agent/main_agent.py:282`) | `skipped`, `forced`, `clarify_facts_n`, `architect_facts_n`, `tasks_n`, `attempts_total`, `run_converged` | `None`, `pending=True`: the gold comes from OPEN-241's teacher labelling. No archive field says whether a request was complete. |
 | `work_complete` | after a final consult that ran | `done_n`, `tasks_added` | `tasks_added == 0` |
-| `architecture_changed` | after a summary that ran | `notes_chars_before`, `notes_chars_after`, `similarity` (`difflib.SequenceMatcher(None, before, after).ratio()`) | `similarity < 0.9` (proposed cut; keep the raw ratio so OPEN-227 can re-cut it) |
-| `needs_tests` (existing gate) | task end, in `run_task` (`loop/engine.py:1072`) | `tester_ran`, `tests_in_gate` (the gate made a test judgement, i.e. `not tests_produced_no_judgement(report)`), `code_files_touched_n`, `doc_only` (every touched file is `.md`/`.txt`/`.rst` or under `docs/`) | `not doc_only` (a proxy; the raw features let OPEN-227 re-derive it). `LABEL-SOURCES.md` §#3 asked for exactly these signals. |
+| `architecture_changed` | after a summary that ran | `notes_chars_before`, `notes_chars_after`, `similarity` (`difflib.SequenceMatcher(None, before, after).ratio()`) | `similarity < 0.9` (proposed cut; keep the raw ratio so OPEN-241 can re-cut it) |
+| `needs_tests` (existing gate) | task end, in `run_task` (`loop/engine.py:1072`) | `tester_ran`, `tests_in_gate` (the gate made a test judgement, i.e. `not tests_produced_no_judgement(report)`), `code_files_touched_n`, `doc_only` (every touched file is `.md`/`.txt`/`.rst` or under `docs/`) | `not doc_only` (a proxy; the raw features let OPEN-241 re-derive it). `LABEL-SOURCES.md` §#3 asked for exactly these signals. |
 | `failure_class` (existing gate) | when a blocked task's recovery resolves (its `unblocks` task finishes and the blocked task is retried) or at run end, whichever first | `recovery` (`rerun_gate` / `add_dep_task` / `reconsult`), `converged`, `missing_packages_n` | `converged` (`LABEL-SOURCES.md` §#1) |
 
-Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
+Each label row also carries `task_id` when known (OPEN-239 Task 1 keys).
 
 ## 5. Owner decisions — confirm before the task that needs each
 
@@ -166,7 +166,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
 |---|---|---|---|
 | D1 | When clarify is skipped in `--auto`: (a) the architect is told to record the base facts (`CLARIFY_SKIPPED_NOTE`, wording yours); (b) no facts at all | **(a).** The coder's facts block and the single-file decomposition guard (`loop/decomposition.py`, reads fact values) depend on facts | Task 2 |
 | D2 | Allow G2 at all. In 37 runs that call never added a task, but it is the last check that the plan covered the request | **Yes, behind its switch** | Task 3 |
-| D3 | Add `[decide] force_skip` as a measurement aid | **Yes.** Without it, no skip can be priced until OPEN-227 | Task 1 |
+| D3 | Add `[decide] force_skip` as a measurement aid | **Yes.** Without it, no skip can be priced until OPEN-241 | Task 1 |
 | D4 | Build G4 (skip the reviewer) | **Not until OPEN-216 lands;** then decide with the audit report in hand | Task 6 |
 | D5 | Switch defaults after Task 7 | **Each stays `false` until its forced arm shows no quality loss and its zero-shot arm shows no wrong skip** | after Task 7 |
 
@@ -207,7 +207,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
   - `test_record_skip_never_raises`: a broken `trace` and `usage` still return None.
   - `test_meta_env_records_skip_switches`
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(decide): skip switches, force_skip and the skip record (OPEN-226)`.
+- [ ] **Step 5: Commit.** Message: `feat(decide): skip switches, force_skip and the skip record (OPEN-240)`.
 
 ## Task 2: G1 — skip clarify in `--auto`
 
@@ -239,7 +239,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
   - `test_initial_message_unchanged_without_feedback`: byte equality with `_STAGE_MESSAGES[stage].format(request=...)`.
   - `test_request_complete_label_written_at_run_end` (features only, `pending=True`, no request text)
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the clarify stage in --auto runs (OPEN-226)`.
+- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the clarify stage in --auto runs (OPEN-240)`.
 
 ## Task 3: G2 — skip the final "anything missing?" consult
 
@@ -262,7 +262,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
   - `test_parallel_loop_uses_the_same_gate`
   - `test_work_complete_label_counts_tasks_added`: a consult that adds 1 task writes `label False`, `tasks_added 1`.
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the final coverage consult (OPEN-226)`.
+- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the final coverage consult (OPEN-240)`.
 
 ## Task 4: G3 — skip the AGENTS.md summary when nothing structural changed
 
@@ -283,7 +283,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
   - `test_architecture_label_uses_similarity` (a ratio below 0.9 gives `label True`, and the raw ratio is recorded)
   - `test_skip_writes_record_and_notice`
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the AGENTS.md summary when nothing structural changed (OPEN-226)`.
+- [ ] **Step 5: Commit.** Message: `feat(decide): laya may skip the AGENTS.md summary when nothing structural changed (OPEN-240)`.
 
 ## Task 5: Outcome labels for the two existing gates
 
@@ -302,7 +302,7 @@ Each label row also carries `task_id` when known (OPEN-225 Task 1 keys).
   - `test_failure_class_resolved_row_when_unblocked_task_passes`
   - `test_no_label_row_contains_task_text`: scan every emitted row's values for the task description string.
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(decide): outcome labels for needs_tests and failure_class (OPEN-226)`.
+- [ ] **Step 5: Commit.** Message: `feat(decide): outcome labels for needs_tests and failure_class (OPEN-240)`.
 
 ## Task 6: G4 — skip the reviewer (only if D4 is yes; after OPEN-216 merges)
 
@@ -328,14 +328,14 @@ Read every run's full debug log, `usage.json`, `ledger.json` and `facts.json`:
   - G2: whether the deliverable covers the request, by reading the reviewer's output.
   - G3: Architecture Notes text, before and after.
 
-Record the numbers in `TODO.md`'s OPEN-226 row, then ask the owner for D5.
+Record the numbers in `TODO.md`'s OPEN-240 row, then ask the owner for D5.
 
 ## Not in scope
 
-- Training laya, and choosing per-question thresholds from measured accuracy. That is OPEN-227, which consumes this project's labels.
-- Trimming prompts: OPEN-225.
+- Training laya, and choosing per-question thresholds from measured accuracy. That is OPEN-241, which consumes this project's labels.
+- Trimming prompts: OPEN-239.
 - The interactive clarify gate's threshold or question; unchanged.
 
 ## Closing the row
 
-Delete OPEN-226 from `TODO.md` in the same commit as the last change, once Task 7's numbers are recorded and the owner has decided D5. Update the *Fix next* queue in the same edit.
+Delete OPEN-240 from `TODO.md` in the same commit as the last change, once Task 7's numbers are recorded and the owner has decided D5. Update the *Fix next* queue in the same edit.

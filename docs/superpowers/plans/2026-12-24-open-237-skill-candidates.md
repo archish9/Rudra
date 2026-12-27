@@ -1,4 +1,4 @@
-# OPEN-223 — laya's skill pre-selection never runs: Implementation Plan
+# OPEN-237 — laya's skill pre-selection never runs: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, deepagents `0.7.4` (pinned exactly, `pyproject.toml:30`), pytest, laya-mlx `0.8.1` (installed out-of-band).
 
-**Spec:** There is no separate design doc. This file is self-contained: the bug, its evidence, and the fix decisions are below. Ledger row: `TODO.md` → **OPEN-223**.
+**Spec:** There is no separate design doc. This file is self-contained: the bug, its evidence, and the fix decisions are below. Ledger row: `TODO.md` → **OPEN-237**.
 
 ---
 
@@ -76,7 +76,7 @@ Read this before shipping. It is a behaviour change, not only a repair.
 
 ## 3. Where to work
 
-- **Branch from `main`:** `git checkout main && git checkout -b open-223-skill-candidates`. Do **not** build this on `open-216-ponytail`. That branch's Task 9 live A/B has not run yet (it waits for Vaayu), and this fix adds a block to every coder and tester dispatch. Landing it there would put two changes in one measured run (`TODO.md` rule 6).
+- **Branch from `main`:** `git checkout main && git checkout -b open-237-skill-candidates`. Do **not** build this on `open-216-ponytail`. That branch's Task 9 live A/B has not run yet (it waits for Vaayu), and this fix adds a block to every coder and tester dispatch. Landing it there would put two changes in one measured run (`TODO.md` rule 6).
 - `docs/*` is gitignored (`.gitignore:227`). This plan is force-added (`git add -f`), as the other plan files are.
 - OPEN-216 also edits `subagents/build.py`, but only its imports and `_static_prompt_for`. It does not touch lines 116-198, so the two branches merge without conflict there.
 
@@ -236,8 +236,8 @@ Read this before shipping. It is a behaviour change, not only a repair.
 
   ```bash
   git add src/rudra/subagents/build.py tests/decide/test_skill_candidates.py tests/decide/test_preselect_wiring.py
-  git add -f docs/superpowers/plans/2026-12-24-open-223-skill-candidates.md
-  git commit -m "fix(decide): list skill candidates through the backend (OPEN-223)"
+  git add -f docs/superpowers/plans/2026-12-24-open-237-skill-candidates.md
+  git commit -m "fix(decide): list skill candidates through the backend (OPEN-237)"
   ```
 
 ### Task 3: Live verification on Vaayu, then close the row
@@ -245,8 +245,8 @@ Read this before shipping. It is a behaviour change, not only a repair.
 Nothing is done on unit tests alone (`TODO.md` rule 4).
 
 **Files:**
-- Create: `scripts/evidence/open223-<timestamp>/` (written by the harness).
-- Modify: `TODO.md` (delete the OPEN-223 row and its queue line).
+- Create: `scripts/evidence/open237-<timestamp>/` (written by the harness).
+- Modify: `TODO.md` (delete the OPEN-237 row and its queue line).
 
 - [ ] **Step 1: Check that Vaayu answers.** In a project configured for Vaayu (for example `~/rudra-ab/probe`, whose `.rudra/config.toml` uses `provider = "vaayu"`, `base_url = "https://a.taila2bfc0.ts.net/v1"`, `model = "vaayu"`), run `<repo>/.venv/bin/rudra models test`. If it fails, stop and wait. Do not use another provider.
 
@@ -254,26 +254,26 @@ Nothing is done on unit tests alone (`TODO.md` rule 4).
 
   ```bash
   RUDRA_BASELINE_BASE_URL="https://a.taila2bfc0.ts.net/v1" \
-    .venv/bin/python scripts/measure_baseline.py --label open223 --repeat 1 \
+    .venv/bin/python scripts/measure_baseline.py --label open237 --repeat 1 \
     --rudra-bin "$PWD/.venv/bin/rudra"
   ```
   The harness defaults `base_url` to `http://localhost:8000/v1` (`scripts/measure_baseline.py`, `RUDRA_BASELINE_BASE_URL`), hence the variable. Leave `RUDRA_BASELINE_STABLE_PROMPT_HEAD` unset: the harness then renders the shipped default (OPEN-205).
 
-- [ ] **Step 3: Read the FULL debug log, not the evidence slice.** The slice in `scripts/evidence/` keeps only `model_call`, `notice` and `prompt` rows (`scripts/README-baseline.md`), so decision records are only in `scripts/out/baseline-open223-<ts>-run0-archive/debug-*.jsonl`. Pass if all of these hold:
+- [ ] **Step 3: Read the FULL debug log, not the evidence slice.** The slice in `scripts/evidence/` keeps only `model_call`, `notice` and `prompt` rows (`scripts/README-baseline.md`), so decision records are only in `scripts/out/baseline-open237-<ts>-run0-archive/debug-*.jsonl`. Pass if all of these hold:
   - `grep -c '"question_id": "skills_topk"'` equals the number of `"kind": "subagent_done"` records whose `"role"` is `coder` or `tester`.
   - The first `"kind": "prompt"` record of each coder and tester invocation has `## MOST RELEVANT SKILLS` in its `tail_text`.
   - `grep -c skill_candidates_empty` is `0`.
 - [ ] **Step 4: Record, don't gate:** the number of `tool_call` records for `read_file` whose path starts with `/skills/`, by role. That is Review Focus item 5. Write it into the commit message.
 
-- [ ] **Step 5: Close the row.** Delete the OPEN-223 row and its line under "Filed, not yet ordered" in `TODO.md`. Commit with the evidence directory and the three numbers from Step 3:
+- [ ] **Step 5: Close the row.** Delete the OPEN-237 row and its line under "Filed, not yet ordered" in `TODO.md`. Commit with the evidence directory and the three numbers from Step 3:
 
   ```bash
-  git add TODO.md scripts/evidence/open223-*
-  git commit -m "docs(todo): close OPEN-223 with live evidence"
+  git add TODO.md scripts/evidence/open237-*
+  git commit -m "docs(todo): close OPEN-237 with live evidence"
   ```
 
 ## Not in scope
 
-- **OPEN-224**: no laya gate checks that its input fits laya's budget. That is a separate row.
+- **OPEN-238**: no laya gate checks that its input fits laya's budget. That is a separate row.
 - **Changing which skill, tool or MCP definitions the prompt carries.** A separate design is in progress; this plan only makes the existing hint path work. That design needs a correct candidate list too, so this fix comes first either way.
 - The stale docstring at `subagents/build.py::_turn_message_for`, which says `stable_prompt_head` is off "(default)". The shipped default is `True` (`config/schema.py:222`). Leave it unless a task touches it.

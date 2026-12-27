@@ -1,4 +1,4 @@
-# OPEN-227 — train laya on Rudra's run history, outside Rudra
+# OPEN-241 — train laya on Rudra's run history, outside Rudra
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -32,12 +32,12 @@
 - **Training happens outside Rudra.** The owner decided this on 2026-12-24: "i have to move out side of rudra".
   - **Never install torch or upstream `laya` into Rudra's `.venv`.** Rudra pins core torch-free (`tests/decide/test_no_torch_in_core.py`). `laya-mlx` pins `numpy<2`, and `laya[onnx]` pulls torch (CLAUDE.md §3 `decide/`).
   - Use the separate workspace in Task 2.
-- **Rudra-side work** (Tasks 3 and 9) is one branch from `main`: `open-227-laya-dataset-and-thresholds`.
+- **Rudra-side work** (Tasks 3 and 9) is one branch from `main`: `open-241-laya-dataset-and-thresholds`.
 - **What can start now, and what waits.**
   - Tasks 1, 2, 3 (for the questions that already have labels) and 5 can start at once.
-  - The questions OPEN-225 and OPEN-226 add join the dataset only after those projects land their label records:
-    - OPEN-225 Task 1: `task_id` and `invocation` keys; `skills_read` and `mcp_called`.
-    - OPEN-226 Tasks 2–5: `decision_label` rows.
+  - The questions OPEN-239 and OPEN-240 add join the dataset only after those projects land their label records:
+    - OPEN-239 Task 1: `task_id` and `invocation` keys; `skills_read` and `mcp_called`.
+    - OPEN-240 Tasks 2–5: `decision_label` rows.
 - **Upstream facts in §3 were read on 2026-12-24 from the upstream repository and docs** by a fetch of the pages listed there. Several are marked **inferred** or **unverified**. Task 2 confirms them by reading upstream's source at the pinned version, before any data is written in that shape.
 - **Line numbers** are on Rudra `main` @ `211bb95`. Re-check each one before use.
 - **Live runs are Vaayu only.** If Vaayu is down, wait.
@@ -56,7 +56,7 @@
 
 Zero-shot confidence on the pick questions is far below the act bar: 0.09–0.13 for skills, ~0.025 for MCP (`docs/superpowers/plans/2026-11-19-laya-decision-integration/07a-mcp-skill-preselect-amendment.md:91-95`).
 
-Every gate in OPEN-225 and OPEN-226 removes Vaayu work only when laya acts. A laya that abstains leaves all the Vaayu time on the table. A laya that acts wrongly removes work that was needed. Training is how to get confident *and* right.
+Every gate in OPEN-239 and OPEN-240 removes Vaayu work only when laya acts. A laya that abstains leaves all the Vaayu time on the table. A laya that acts wrongly removes work that was needed. Training is how to get confident *and* right.
 
 **Calibration is not training.** `rudra decide fit` (`decide/fit.py`) fits temperatures and abstention thresholds (`:268-270`). Temperature scaling changes how sure laya says it is, never which option it ranks first. It covers only `complexity` and `domain` (`:44`), and it cannot run on this Mac because it needs torch (`:341-347`; no calibration folder exists).
 
@@ -83,19 +83,19 @@ The upstream typed-decisions notebook fine-tunes on "1,200 training cases (6,000
 |---|---|---|---|---|
 | `complexity` (score, 3 levels) | `run_task` triage (`loop/engine.py:1169`) | `{"task": task.description}` | `decide/fit.py::_complexity_level` (status, attempts, seconds) | 58 finished tasks |
 | `domain` (choice over stack profiles + `other`) | same | same | `decide/fit.py::_domain_label` (the first stack-ish fact) | tasks in runs with a stack fact |
-| `needs_tests` (noul) | same | same | OPEN-226 Task 5 label rows; before that, a proxy: not every touched file is docs | 0 label rows; 47 tasks have `files_touched` |
-| `failure_class` (choice, 4) | `recover_or_consult` (`loop/engine.py:1550`) | `{"gate_output": <masked blocker>}` | OPEN-226 Task 5 (`converged`); for `missing_dependency`, also `loop/dependencies.py::missing_packages` deterministically | 0 (no blocked task) |
+| `needs_tests` (noul) | same | same | OPEN-240 Task 5 label rows; before that, a proxy: not every touched file is docs | 0 label rows; 47 tasks have `files_touched` |
+| `failure_class` (choice, 4) | `recover_or_consult` (`loop/engine.py:1550`) | `{"gate_output": <masked blocker>}` | OPEN-240 Task 5 (`converged`); for `missing_dependency`, also `loop/dependencies.py::missing_packages` deterministically | 0 (no blocked task) |
 | `needs_clarification` (noul) | `plan()` (interactive only) | the request | `decision_label` rows (the `asked` proxy, `decide/gates.py::clarify_label_row`) | 34, all from `--auto` runs |
-| `mcp_tool` (choice) | dispatch (`subagents/runner.py:662`) | `{"task": <dispatch prompt>}` | `subagent_done.mcp_called` (OPEN-225 Task 1) | 1 invocation used MCP |
-| `skills_topk` (choice) | dispatch | same | `subagent_done.skills_read` (OPEN-225 Task 1) | 0 positives (no coder/tester read a skill) |
-| `needs_tool:<name>` (noul per tool; OPEN-225) | dispatch | same | the `subagent_done.tools` histogram: true if the tool was called | 84 invocations |
-| `request_complete`, `work_complete`, `architecture_changed` (noul; OPEN-226) | `plan()`, the final consult, the summary | see OPEN-226 §3 | OPEN-226 label rows; `request_complete` needs teacher labels (Task 4) | 0 |
+| `mcp_tool` (choice) | dispatch (`subagents/runner.py:662`) | `{"task": <dispatch prompt>}` | `subagent_done.mcp_called` (OPEN-239 Task 1) | 1 invocation used MCP |
+| `skills_topk` (choice) | dispatch | same | `subagent_done.skills_read` (OPEN-239 Task 1) | 0 positives (no coder/tester read a skill) |
+| `needs_tool:<name>` (noul per tool; OPEN-239) | dispatch | same | the `subagent_done.tools` histogram: true if the tool was called | 84 invocations |
+| `request_complete`, `work_complete`, `architecture_changed` (noul; OPEN-240) | `plan()`, the final consult, the summary | see OPEN-240 §3 | OPEN-240 label rows; `request_complete` needs teacher labels (Task 4) | 0 |
 
 **Joining state to label.** Old runs have no shared key between the `prompt` record (which holds the state text) and `subagent_done` (which holds the label). The exporter pairs them by order within a run:
 
 - Pair the first `prompt` record of an invocation with the next `subagent_done` of the same role.
 - Refuse a pair when two invocations of one role overlap (the parallel loop).
-- Runs from after OPEN-225 Task 1 join on `invocation` exactly.
+- Runs from after OPEN-239 Task 1 join on `invocation` exactly.
 
 **Class balance.** Several questions have only one class in the archive:
 
@@ -168,7 +168,7 @@ Nothing is documented for this Mac; Task 6 records it.
 - Load: `laya.load("./models/laya", dtype="float32", batch_size=32)`. Rudra calls `laya_mlx.load(repo)` (`decide/backends.py:92-96`), and `load` takes `model_id_or_path` (`laya_mlx/agent.py:433-434`).
 - Convert: `laya-mlx convert --model convaiinnovations/laya --dtype float16 --output models/laya-mlx-fp16`. Conversion "renames parameters and casts dtype only; it does not quantize or retrain", and "never overwrites an existing directory". Its code is `laya_mlx/convert.py:14-50`: it loads an upstream checkpoint through `Agent` and writes MLX names.
 - **Whether a locally fine-tuned directory loads or converts is not documented** (Task 8 checks).
-- laya-mlx reads `max_len` and `head_max_len` from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). So a checkpoint trained at 1024/256 would give Rudra's questions more room, which is OPEN-224's problem.
+- laya-mlx reads `max_len` and `head_max_len` from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). So a checkpoint trained at 1024/256 would give Rudra's questions more room, which is OPEN-238's problem.
 
 **The base checkpoint** is the cached snapshot `ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5` under `~/.cache/huggingface/hub/models--convaiinnovations--laya/`. Its `rl_agent_config.json`:
 
@@ -282,8 +282,8 @@ Nothing is documented for this Mac; Task 6 records it.
   - `test_rows_never_contain_api_key_patterns`
   - `test_questions_text_is_the_catalog_text`: identity with `rudra.decide.catalog`.
 - [ ] **Step 3: They fail. Step 4: Implement. Step 5: Pass; the full Rudra suite does not go down; ruff clean.**
-- [ ] **Step 6: Run it on the Task 1 store.** Copy `manifest.json`'s per-question counts into `TODO.md`'s OPEN-227 row.
-- [ ] **Step 7: Commit on the Rudra branch.** `feat(decide): export the run archive as laya training rows (OPEN-227)`.
+- [ ] **Step 6: Run it on the Task 1 store.** Copy `manifest.json`'s per-question counts into `TODO.md`'s OPEN-241 row.
+- [ ] **Step 7: Commit on the Rudra branch.** `feat(decide): export the run archive as laya training rows (OPEN-241)`.
 
 ## Task 4: Make enough data
 
@@ -305,7 +305,7 @@ Each source writes JSONL in Task 3's row shape, with `meta.label_source` set, un
   - Upstream ships a teacher, per the v0.5.2 release note "learn: laya.Escalator and laya.vllm_teacher, a teacher for what the learner is unsure of". Read its source before deciding to use it; this plan does not depend on it.
 - [ ] **Step 3: Hand-written rows** for the missing classes (§2, class balance), in `extra/hand.jsonl`. At least 30 per missing class per question to start. `VegaAgent.min_rows` is "35" for upstream's fit path; that is the only row-count figure upstream documents.
 - [ ] **Step 4: The upstream mix.** Export `LocalLLaMA/typed-decisions` train rows into the same shape (the MPS script's own reader shows how), in the ratio D3 picks.
-- [ ] **Step 5: Report.** Rows per question per class per source, in `manifest.json` and in `TODO.md`'s OPEN-227 row.
+- [ ] **Step 5: Report.** Rows per question per class per source, in `manifest.json` and in `TODO.md`'s OPEN-241 row.
 
 ## Task 5: Measure the base model first
 
@@ -369,22 +369,22 @@ Each source writes JSONL in Task 3's row shape, with `meta.label_source` set, un
   - `test_hub_repo_id_records_no_hash`
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite; ruff clean.**
 - [ ] **Step 5: Choose thresholds.** From `eval/<run-name>.json`, pick per question the lowest threshold whose selective accuracy meets D5's bar. Write them as the user-layer `[decide] thresholds` table, and keep the table in `out/<run-name>/THRESHOLDS.toml` beside the checkpoint.
-  - For OPEN-225's `needs_tool:` questions, use OPEN-225 §4.5's cost rule (P(needed) × fetch-turn cost against schema cost per call) with the probabilities this eval shows are calibrated.
-- [ ] **Step 6: Commit.** `feat(decide): per-question thresholds from config; laya model identity in meta.json (OPEN-227)`.
+  - For OPEN-239's `needs_tool:` questions, use OPEN-239 §4.5's cost rule (P(needed) × fetch-turn cost against schema cost per call) with the probabilities this eval shows are calibrated.
+- [ ] **Step 6: Commit.** `feat(decide): per-question thresholds from config; laya model identity in meta.json (OPEN-241)`.
 
 ## Task 10: Live A/B on Vaayu
 
 - **Arms:**
   - base: `mlx_repo` unset
   - fine-tuned: `mlx_repo` set, plus Task 9's thresholds
-- **Run with:** OPEN-225's and OPEN-226's switches on, `--repeat 3`, the baseline seed plus two Task 4 seeds the model never trained on.
+- **Run with:** OPEN-239's and OPEN-240's switches on, `--repeat 3`, the baseline seed plus two Task 4 seeds the model never trained on.
 - **Read every run's full debug log, `usage.json`, `ledger.json` and `facts.json`.**
 - **Per question:**
   - `decision` records: act rate and confidence
   - for each act, whether it was right, judged from the outcome: did a skipped tester's task pass the gate later; did a skipped clarify's coder lack a fact the off arm recorded
 - **Per run:** `run.wall_seconds`, the planner/coder/tester/summariser seconds, task outcomes and `files_touched_empty_on_done`.
 - **Check `meta.json`:** `env.decide_model` differs between the arms.
-- **Record the numbers in `TODO.md`'s OPEN-227 row.** The owner decides whether the fine-tune becomes this machine's default.
+- **Record the numbers in `TODO.md`'s OPEN-241 row.** The owner decides whether the fine-tune becomes this machine's default.
 
 ## Task 11: Keep it improving
 
@@ -395,10 +395,10 @@ Each source writes JSONL in Task 3's row shape, with `meta.label_source` set, un
 
 ## Not in scope
 
-- Changing what a gate does; that is OPEN-225 and OPEN-226. This project only makes laya's answers better and sets thresholds.
+- Changing what a gate does; that is OPEN-239 and OPEN-240. This project only makes laya's answers better and sets thresholds.
 - ONNX. `laya[onnx]` is unverified on this machine (`decide/backends.py` TODO S3).
 - Shipping a fine-tuned checkpoint with Rudra. Calibration and checkpoints are per-machine state (CLAUDE.md §3 `decide/`). Publishing one would need the weights' license checked and the owner's decision.
 
 ## Closing the row
 
-OPEN-227 closes when a fine-tuned checkpoint has passed D5's bar, Task 10 is recorded, and the owner has decided about the default. Task 11's loop continues after the row is deleted. Delete the row in the same commit as the last Rudra-side change, and update the *Fix next* queue in the same edit.
+OPEN-241 closes when a fine-tuned checkpoint has passed D5's bar, Task 10 is recorded, and the owner has decided about the default. Task 11's loop continues after the row is deleted. Delete the row in the same commit as the last Rudra-side change, and update the *Fix next* queue in the same edit.

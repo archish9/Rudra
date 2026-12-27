@@ -1,10 +1,10 @@
-# OPEN-225 — laya chooses which tool, MCP and skill definitions a coder or tester dispatch sends
+# OPEN-239 — laya chooses which tool, MCP and skill definitions a coder or tester dispatch sends
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Every coder and tester dispatch sends a small core set of tool definitions plus what laya says this task needs. The skills index is cut to what laya picked. Everything else stays reachable through one small `load_tool` tool. The aim is to shrink the fixed prompt Vaayu re-reads on every call.
 
-**Architecture:** One selection per dispatch, fixed for that invocation. A new middleware filters `request.tools` the same way `DelegationGuardMiddleware` already hides `task`. Hidden tools stay registered, so a call to one still runs and still passes the permission gate. A `SkillsMiddleware` subclass replaces deepagents' own by name and lists only the picked skills in full. laya answers one yes/no question per optional tool; until laya is trained (OPEN-227) it mostly abstains, and the core set alone applies.
+**Architecture:** One selection per dispatch, fixed for that invocation. A new middleware filters `request.tools` the same way `DelegationGuardMiddleware` already hides `task`. Hidden tools stay registered, so a call to one still runs and still passes the permission gate. A `SkillsMiddleware` subclass replaces deepagents' own by name and lists only the picked skills in full. laya answers one yes/no question per optional tool; until laya is trained (OPEN-241) it mostly abstains, and the core set alone applies.
 
 **Tech stack:** Python 3.12, deepagents 0.7.4 (pinned), langchain `AgentMiddleware` / `ModelRequest.override`, laya-mlx 0.8.1 through `rudra.decide`.
 
@@ -14,8 +14,8 @@
 
 ## 0. Read this first
 
-- **Depends on OPEN-223** (`docs/superpowers/plans/2026-12-24-open-223-skill-candidates.md`). Until it lands, laya's skill pick never runs in a real run, so this project's skill half has nothing to work with. Land OPEN-223 on `main` first.
-- **Branch:** from `main` after OPEN-223 merges, named `open-225-definition-selection`. Not from `open-216-ponytail`. OPEN-216 also edits `subagents/build.py` (imports and `_static_prompt_for`) and the prompts in `subagents/registry.py`, so whichever of the two lands second rebases.
+- **Depends on OPEN-237** (`docs/superpowers/plans/2026-12-24-open-237-skill-candidates.md`). Until it lands, laya's skill pick never runs in a real run, so this project's skill half has nothing to work with. Land OPEN-237 on `main` first.
+- **Branch:** from `main` after OPEN-237 merges, named `open-239-definition-selection`. Not from `open-216-ponytail`. OPEN-216 also edits `subagents/build.py` (imports and `_static_prompt_for`) and the prompts in `subagents/registry.py`, so whichever of the two lands second rebases.
 - **Line numbers** below are on `main` @ `211bb95` unless marked. CLAUDE.md's first rule applies: open the file and re-check every one before you use it.
 - **The four owner decisions in §6 must be confirmed before Task 2 starts.** Each has a recommended default. Ask the owner; do not assume.
 - **Live runs are Vaayu only.** If Vaayu is down, wait. Never test on another provider.
@@ -67,7 +67,7 @@ So cutting ~2,500 head tokens saves roughly 18 s on every call that has to re-re
 
 **Prefix cache.** On the local Qwen3 chat template, tool schemas render inside the system block, before the conversation. The template is `~/Documents/ai-ml/models/mlx-community--Qwen3-Next-80B-A3B-Instruct-4bit/chat_template.jinja`, and Vaayu passes `tools=` to `apply_chat_template` (`Vaayu/vaayu/server/chat.py:76-77, :142` @ `d4bcca1`). So changing the tool set mid-invocation changes the prefix and forces a re-read. Which template Vaayu serves today is not verified.
 
-**What laya can see.** laya-mlx reads `max_len` (512) and `head_max_len` (192) from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). The question text and options share the 192-token head, and the state is cut to whatever room is left without an error (OPEN-224). Zero-shot confidence on Rudra's pick questions is low: 0.09–0.13 for the skill pick over 14 skills, and ~0.025 for MCP over 40 tools (`docs/superpowers/plans/2026-11-19-laya-decision-integration/07a-mcp-skill-preselect-amendment.md:91-95`).
+**What laya can see.** laya-mlx reads `max_len` (512) and `head_max_len` (192) from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). The question text and options share the 192-token head, and the state is cut to whatever room is left without an error (OPEN-238). Zero-shot confidence on Rudra's pick questions is low: 0.09–0.13 for the skill pick over 14 skills, and ~0.025 for MCP over 40 tools (`docs/superpowers/plans/2026-11-19-laya-decision-integration/07a-mcp-skill-preselect-amendment.md:91-95`).
 
 ## 3. Approaches considered
 
@@ -77,7 +77,7 @@ So cutting ~2,500 head tokens saves roughly 18 s on every call that has to re-re
 | **B (recommended)** | A per-role core set, plus `load_tool` to fetch anything else | Saves from the first run. Costs one extra turn, plus one cache re-read, when the core falls short: 1 of 61 coder invocations in the sample |
 | C | Only what laya picks, nothing to fall back on | Breaks tasks whenever laya is wrong; rejected |
 
-B was recommended in the 2026-12-24 session. The owner said "do both" (this and OPEN-226) but did not explicitly pick B, so it is decision D1 in §6.
+B was recommended in the 2026-12-24 session. The owner said "do both" (this and OPEN-240) but did not explicitly pick B, so it is decision D1 in §6.
 
 ## 4. Design
 
@@ -122,8 +122,8 @@ A tool contributed by `ToolSelectionMiddleware` itself, through `AgentMiddleware
 - **State** is `{"task": <the dispatch prompt>}`, the same state `mcp_hint` and `skill_topk` already get (`decide/gates.py:255`, `:323`).
 - **Adding a tool is the safe direction.** It costs tokens, never correctness, so laya only ever adds to the core.
   - Rule: add tool X when `should_act(d)` (`decide/engine.py`) and `d.value >= TOOL_ADD_MIN`.
-  - `TOOL_ADD_MIN = 0.75` until OPEN-227 delivers a trained laya with trustworthy probabilities.
-  - **After OPEN-227, the right threshold is a cost ratio, not a confidence bar.** Include X when P(needed) × (cost of a fetch turn) > (cost of carrying X's schema on every call). With the §2 numbers that is P > ~6% for `grep`. OPEN-227 Task 9 sets it.
+  - `TOOL_ADD_MIN = 0.75` until OPEN-241 delivers a trained laya with trustworthy probabilities.
+  - **After OPEN-241, the right threshold is a cost ratio, not a confidence bar.** Include X when P(needed) × (cost of a fetch turn) > (cost of carrying X's schema on every call). With the §2 numbers that is P > ~6% for `grep`. OPEN-241 Task 9 sets it.
 - **Unverified: how many questions laya takes per call.** The checkpoint config has `"max_prefixes": 6` (`~/.cache/huggingface/hub/models--convaiinnovations--laya/snapshots/ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5/rl_agent_config.json`). The coder has 7 loadable tools. Task 4 step 1 checks this against the installed laya-mlx and splits into two calls if needed.
 
 ### 4.6 Prompt prose follows the sent set
@@ -145,11 +145,11 @@ Precedent for a placeholder rendered per dispatch: `registry.py:36-38`.
   - It overrides `name` to return `"SkillsMiddleware"`. Passed in `middleware=`, it then replaces deepagents' own instance by name (`deepagents/graph.py:883`, `_apply_custom_middleware`).
   - Without that override, the subclass's class name would join the stack as a second skills section. `middleware/summary_cutoff.py` had to do the same.
   - It only changes formatting; skills still load into `state["skills_metadata"]` as before.
-- **The picked skills are listed in full:** name, description, path. These are the names laya's `skill_topk` returns when it acts (after OPEN-223).
+- **The picked skills are listed in full:** name, description, path. These are the names laya's `skill_topk` returns when it acts (after OPEN-237).
 - **Every other enabled skill gets one line with names only:** "Other skills: a, b, c — read `/skills/active/<name>/SKILL.md` to use one." Confirm the exact path shape against `skills/sources.py:45-52`.
 - **The 1,833-char boilerplate** is replaced with a short Rudra template carrying the three required slots `{skills_locations}`, `{skills_load_warnings}` and `{skills_list}` (`deepagents/middleware/skills.py:833-842`).
 - **When laya abstains:** decision D3 in §6.
-- **OPEN-223's `## MOST RELEVANT SKILLS` hint block is dropped** when selection is on. The index now carries laya's pick, so the block would repeat it.
+- **OPEN-237's `## MOST RELEVANT SKILLS` hint block is dropped** when selection is on. The index now carries laya's pick, so the block would repeat it.
 
 ### 4.8 MCP (coder only; `wants_mcp`, `registry.py:497`)
 
@@ -174,7 +174,7 @@ All records go through the `rudra.*` logger with `extra={"event": {...}}` and ar
   - `tools_loaded`: successful `load_tool` calls.
   - `hidden_tool_calls`: a call to a hidden tool made without loading it. The middleware's `wrap_tool_call` sees it.
 
-### 4.10 Join keys, so OPEN-227 can learn from these runs
+### 4.10 Join keys, so OPEN-241 can learn from these runs
 
 Today `prompt`, `model_call`, `subagent_done` and `decision` records carry no shared key. `subagent_done` has no task id (`LABEL-SOURCES.md` §#3), so "which task asked for which tools" can only be guessed from record order.
 
@@ -281,7 +281,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - Print to stdout; it is a developer instrument, not a run diagnostic.
 - [ ] **Step 6: Run it on this branch for both roles.** Paste the output into the PR description, and replace §2's numbers if they differ.
 - [ ] **Step 7: Commit.**
-  `git add src/rudra/context/dispatch.py src/rudra/subagents/runner.py src/rudra/loop/engine.py src/rudra/loop/parallel.py src/rudra/context/middleware.py src/rudra/decide/log.py scripts/measure_dispatch_head.py tests/context/test_dispatch_keys.py tests/subagents/test_invocation_labels.py && git commit -m "feat(trace): task and invocation keys on every dispatch record (OPEN-225)"`
+  `git add src/rudra/context/dispatch.py src/rudra/subagents/runner.py src/rudra/loop/engine.py src/rudra/loop/parallel.py src/rudra/context/middleware.py src/rudra/decide/log.py scripts/measure_dispatch_head.py tests/context/test_dispatch_keys.py tests/subagents/test_invocation_labels.py && git commit -m "feat(trace): task and invocation keys on every dispatch record (OPEN-239)"`
 
 ## Task 2: `ToolSelectionMiddleware` and `load_tool`
 
@@ -323,7 +323,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - The `sent` set is instance state. `build_agent` runs once per invocation (`registry.py`'s coder comment: "build_agent runs once per invocation with an empty conversation"), so each invocation gets its own instance.
   - The `load_tool` description is built in `__init__` from `summaries`, one line per loadable tool.
 - [ ] **Step 5: Tests pass; the full suite does not go down.**
-- [ ] **Step 6: Commit.** Message: `feat(subagents): send a per-role core tool set; load_tool fetches the rest (OPEN-225)`.
+- [ ] **Step 6: Commit.** Message: `feat(subagents): send a per-role core tool set; load_tool fetches the rest (OPEN-239)`.
 
 ## Task 3: Prompt prose follows the sent set
 
@@ -344,7 +344,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - `test_loading_delete_returns_its_rules`: the `load_tool("delete")` result contains `"## DELETING FILES"`.
   - `test_tester_hidden_execute_drops_command_rules`.
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass, and the existing `tests/test_subagents_registry.py` parity tests still pass,** updated only where they assert the prompt is formatted at import.
-- [ ] **Step 5: Commit.** Message: `feat(subagents): tool-tied prompt rules follow the tools actually sent (OPEN-225)`.
+- [ ] **Step 5: Commit.** Message: `feat(subagents): tool-tied prompt rules follow the tools actually sent (OPEN-239)`.
 
 ## Task 4: laya adds the optional tools a task needs
 
@@ -376,7 +376,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - `test_resolve_prompt_hints_carries_tools_added`, in `test_preselect_wiring.py`
   - `test_resolve_never_raises_on_a_broken_context`, extended to `tools_added == frozenset()`
 - [ ] **Step 3: They fail. Step 4: Implement. Step 5: Pass; full suite.**
-- [ ] **Step 6: Commit.** Message: `feat(decide): laya adds the optional tools a dispatch needs (OPEN-225)`.
+- [ ] **Step 6: Commit.** Message: `feat(decide): laya adds the optional tools a dispatch needs (OPEN-239)`.
 
 ## Task 5: The skills index lists only laya's pick in full
 
@@ -388,7 +388,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
 - Test: `tests/skills/test_selected_skills.py` (create `tests/skills/` if absent), `tests/subagents/test_skills_selection_wiring.py`
 
 **Interfaces:**
-- Consumes: `PromptHints.skills` (OPEN-223 / `_resolve_skill_hint`).
+- Consumes: `PromptHints.skills` (OPEN-237 / `_resolve_skill_hint`).
 - Produces:
   - `RUDRA_SKILLS_PROMPT: str`, containing the three required slots.
   - `class SelectedSkillsMiddleware(SkillsMiddleware)` with `name` → `"SkillsMiddleware"`, `__init__(self, *, backend, sources, described: frozenset[str])`, and `_format_skills_list` overridden.
@@ -402,7 +402,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - `test_selection_off_skills_section_is_deepagents_default`: byte-identical to today.
   - `test_most_relevant_block_dropped_when_selection_on`
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(skills): list only laya's skill pick in full when selection is on (OPEN-225)`.
+- [ ] **Step 5: Commit.** Message: `feat(skills): list only laya's skill pick in full when selection is on (OPEN-239)`.
 
 ## Task 6: MCP meta-tools become loadable
 
@@ -419,7 +419,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - `test_no_mcp_config_changes_nothing`
   - `test_selection_off_mcp_unchanged`
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite.**
-- [ ] **Step 5: Commit.** Message: `feat(mcp): MCP meta-tools are loaded on demand under selection (OPEN-225)`.
+- [ ] **Step 5: Commit.** Message: `feat(mcp): MCP meta-tools are loaded on demand under selection (OPEN-239)`.
 
 ## Task 7: The switch, the selection record, counters, docs
 
@@ -445,7 +445,7 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
   - `test_unknown_arm_spelling_raises` (measure_baseline)
 - [ ] **Step 2: They fail. Step 3: Implement. Step 4: Pass; full suite; ruff check and format clean.**
 - [ ] **Step 5: Run `scripts/measure_dispatch_head.py --role coder --select off` and `--select on`, and the same for tester.** The on/off difference is this project's offline saving. Put it in the PR description.
-- [ ] **Step 6: Commit.** Message: `feat(config): [agent] select_definitions, its record, counters and docs (OPEN-225)`.
+- [ ] **Step 6: Commit.** Message: `feat(config): [agent] select_definitions, its record, counters and docs (OPEN-239)`.
 
 ## Task 8: Live A/B on Vaayu
 
@@ -453,9 +453,9 @@ At ~7.3 ms per uncached token that is ~18 s per call that re-reads the head. Wit
 
 ```bash
 RUDRA_BASELINE_BASE_URL=<vaayu base url> RUDRA_BASELINE_SELECT_DEFINITIONS=off \
-  .venv/bin/python scripts/measure_baseline.py --label open225-off --repeat 3 --rudra-bin "$PWD/.venv/bin/rudra"
+  .venv/bin/python scripts/measure_baseline.py --label open239-off --repeat 3 --rudra-bin "$PWD/.venv/bin/rudra"
 RUDRA_BASELINE_BASE_URL=<vaayu base url> RUDRA_BASELINE_SELECT_DEFINITIONS=on \
-  .venv/bin/python scripts/measure_baseline.py --label open225-on --repeat 3 --rudra-bin "$PWD/.venv/bin/rudra"
+  .venv/bin/python scripts/measure_baseline.py --label open239-on --repeat 3 --rudra-bin "$PWD/.venv/bin/rudra"
 ```
 
 Read the full debug log and `usage.json` of every run; the evidence summary drops decision rows.
@@ -469,15 +469,15 @@ Read the full debug log and `usage.json` of every run; the evidence summary drop
 | `roles.coder.seconds` and `roles.tester.seconds`, `run.wall_seconds` | `usage.json` | report; no pass line (variance is high) |
 | `meta.json` `env.select_definitions` | `meta.json` | true on on-runs, false on off-runs |
 
-Then: record the numbers in `TODO.md`'s OPEN-225 row and ask the owner for D4. If the owner flips the default, make that a one-line commit with its own test update.
+Then: record the numbers in `TODO.md`'s OPEN-239 row and ask the owner for D4. If the owner flips the default, make that a one-line commit with its own test update.
 
 ## Not in scope
 
 - Selection for the planner (it already gets one tool set per stage, `agent/planner_agent.py::_tools_for_stage`) and for the reviewer.
-- Lowering `TOOL_ADD_MIN` below 0.75. That needs a trained, calibrated laya (OPEN-227 Task 9).
-- Skipping whole Vaayu calls: that is OPEN-226.
-- OPEN-224 (laya's silent clipping). This project's state is the same dispatch prompt `mcp_hint` and `skill_topk` already pass, so it inherits that risk and does not widen it.
+- Lowering `TOOL_ADD_MIN` below 0.75. That needs a trained, calibrated laya (OPEN-241 Task 9).
+- Skipping whole Vaayu calls: that is OPEN-240.
+- OPEN-238 (laya's silent clipping). This project's state is the same dispatch prompt `mcp_hint` and `skill_topk` already pass, so it inherits that risk and does not widen it.
 
 ## Closing the row
 
-Delete OPEN-225 from `TODO.md` in the same commit as the last code change once Task 8's numbers are recorded and the owner has decided D4. Update the *Fix next* queue in the same edit (CLAUDE.md §2.1, §2.6).
+Delete OPEN-239 from `TODO.md` in the same commit as the last code change once Task 8's numbers are recorded and the owner has decided D4. Update the *Fix next* queue in the same edit (CLAUDE.md §2.1, §2.6).
