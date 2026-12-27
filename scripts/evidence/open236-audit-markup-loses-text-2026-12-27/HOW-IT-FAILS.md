@@ -1,7 +1,8 @@
 # OPEN-236: `rudra audit` passes recorded text through Rich markup, and markup loses text
 
-Written 2026-12-27, after the OPEN-215 fix pass (`91a7d3a`, branch
-`open-215-rudra-audit`). Line numbers were read there and in the installed
+Written 2026-12-27, after the OPEN-215 fix pass (`91a7d3a`). `rudra audit`
+merged into `main` in `07489d6` with this bug known, which left `src/`
+unchanged. Line numbers were read at `91a7d3a` and in the installed
 Rich 14.3.3 (`.venv/lib/python3.12/site-packages/rich/markup.py`). Re-check
 them before editing.
 

@@ -10,6 +10,8 @@
 
 **Spec:** this document. It carries the design and the plan together, at the owner's direction (2026-12-24).
 
+> **Update 2026-12-27:** OPEN-216 (`open-216-ponytail`) and OPEN-215 merged into `main` in `07489d6`, after OPEN-216's live A/B was recorded (`878914e`); both branches are deleted. The reviewer on `main` is OPEN-216's audit reviewer, so Task 6 no longer waits for a merge; D4 is still the owner's. Line numbers and measurements below were taken before that merge: re-check each one on `main`.
+
 ---
 
 ## 0. Read this first

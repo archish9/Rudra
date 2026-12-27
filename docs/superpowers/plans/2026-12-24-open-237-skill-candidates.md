@@ -10,6 +10,8 @@
 
 **Spec:** There is no separate design doc. This file is self-contained: the bug, its evidence, and the fix decisions are below. Ledger row: `TODO.md` → **OPEN-237**.
 
+> **Update 2026-12-27:** OPEN-216 (`open-216-ponytail`) and OPEN-215 merged into `main` in `07489d6`, after OPEN-216's live A/B was recorded (`878914e`); both branches are deleted. Branch from `main` as §Branch says; its warnings about `open-216-ponytail` (the unrun A/B, two changes in one measured run) no longer apply, and `subagents/build.py` now carries OPEN-216's edits. Line numbers and measurements below were taken before that merge: re-check each one on `main`.
+
 ---
 
 ## 1. The bug

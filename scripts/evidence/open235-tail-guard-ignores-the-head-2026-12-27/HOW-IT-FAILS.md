@@ -1,18 +1,14 @@
 # OPEN-235: the tail guard measures the tail, the ceiling measures the whole request
 
-Written 2026-12-27, after checking the OPEN-222 fix (`a68bb3a`, branch
-`open-216-ponytail`). Line numbers were read at `91a7d3a`
-(`open-215-rudra-audit`, which carries the same `summary_cutoff.py`) and in
-the installed packages. Re-check them before editing. Third-party paths
+Written 2026-12-27, after checking the OPEN-222 fix (`a68bb3a`). Line
+numbers were read at `91a7d3a` and in the installed packages; the `07489d6`
+merge into `main` left `src/` unchanged. Re-check them before editing. Third-party paths
 below are under `.venv/lib/python3.12/site-packages/` (deepagents 0.7.4,
 pinned).
 
-**Where things live.** The code is identical on `open-216-ponytail` and
-`open-215-rudra-audit`, but this folder and the OPEN-235 `TODO.md` row exist
-only on `open-215-rudra-audit` (commit `bd5bbd5`). To work on
-`open-216-ponytail`, bring them over with
-`git checkout open-215-rudra-audit -- scripts/evidence/open235-tail-guard-ignores-the-head-2026-12-27`
-and copy the row into that branch's `TODO.md`.
+**Where things live.** The code, this folder and the OPEN-235 `TODO.md` row
+are all on `main` since the `07489d6` merge (2026-12-27). Fix it on a branch
+off `main`.
 
 **Words used here.** *Ceiling*: `max_seq_len − output_reserve`, the largest
 request Rudra will send. *Trigger*: the token count at which compaction

@@ -10,6 +10,8 @@
 
 **Spec:** this document. It carries the design and the plan together, at the owner's direction (2026-12-24: "self contained documents ... all the information for their tasks").
 
+> **Update 2026-12-27:** OPEN-216 (`open-216-ponytail`) and OPEN-215 merged into `main` in `07489d6`, after OPEN-216's live A/B was recorded (`878914e`); both branches are deleted. OPEN-216 landed first, so `subagents/build.py` and `subagents/registry.py` on `main` already carry its edits; the §2 head was measured on `open-216-ponytail` @ `b1b13fd`, and Task 1 re-measures it on `main`. Line numbers and measurements below were taken before that merge: re-check each one on `main`.
+
 ---
 
 ## 0. Read this first
