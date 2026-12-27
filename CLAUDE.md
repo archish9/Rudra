@@ -535,7 +535,16 @@ src/rudra/
 │                             `build_summarizer` restates no upstream default —
 │                             every one comes from compute_summarization_
 │                             defaults, pinned field-by-field against a
-│                             factory-built instance. Does NOT pin the task
+│                             factory-built instance. ONE addition (OPEN-222):
+│                             given a `max_seq_len` (subagent stacks; the
+│                             planner passes none), the constructor OR-s
+│                             `("tokens", ceiling + 1)` onto the trigger, the
+│                             ceiling being the pre-send `max_seq_len −
+│                             output_reserve` that raises `PromptTooLong`. A
+│                             reserve over 0.15 × window put that ceiling under
+│                             the 0.85 trigger, so a request between the two was
+│                             refused uncompacted. It also lowers the bar the
+│                             tail rule above judges against. Does NOT pin the task
 │                             prompt against a compaction that sheds real
 │                             content too; that needs OPEN-202's two summarizer
 │                             paths unified first (boundary pinned by a test).

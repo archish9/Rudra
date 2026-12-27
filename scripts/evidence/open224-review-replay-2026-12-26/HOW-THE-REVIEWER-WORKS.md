@@ -655,7 +655,7 @@ says how they were run: copy the project, pip-install it into a fresh Python
 | OPEN-228 | one batch of guessed paths trips the 3-failure stop | PENDING |
 | OPEN-229 | a read deduped after compaction shed its answer, then halted | PENDING |
 | OPEN-230 | an agent's glob from the root lists `.venv` | PENDING |
-| OPEN-222 | the reviewer's pre-send ceiling can sit below its compaction trigger | PENDING; to settle before the OPEN-216 merge |
+| OPEN-222 | the reviewer's pre-send ceiling can sit below its compaction trigger | done on the OPEN-216 branch: the ceiling is now also a compaction trigger (`middleware/summary_cutoff.py`) |
 | OPEN-227 | a cap-cut review is marked incomplete | done in `d77bfea` |
 
 ---

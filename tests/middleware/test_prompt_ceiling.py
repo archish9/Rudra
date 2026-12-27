@@ -14,9 +14,13 @@ call. The reserve is the output the role will ask for (handoff §2:
 `prompt_len <= max_seq_len - N`), so a 2,000-token coder cap leaves the server
 room to generate.
 
-A successful compaction lands the tail under the 0.85 trigger, which is below the
-ceiling, so the guard can only bite a prompt compaction could NOT fix -- never a
-fixable one (`test_a_compaction_that_fits_is_not_refused`).
+The trigger is the LOWER of the 0.85 line and the ceiling itself (OPEN-222: the
+ceiling is OR-ed in as a trigger clause, because a reserve over 0.15 x window
+puts it below 0.85). So a request over the ceiling always compacts first, a
+successful compaction lands the tail under both, and the guard can only bite a
+prompt compaction could NOT fix -- never a fixable one
+(`test_a_compaction_that_fits_leaves_a_tail_under_the_ceiling`,
+`test_a_request_between_the_ceiling_and_the_trigger_compacts_instead_of_raising`).
 """
 
 from __future__ import annotations
@@ -213,9 +217,9 @@ def test_a_compaction_that_fits_leaves_a_tail_under_the_ceiling(tmp_path: Path) 
     """The guard runs AFTER compaction, so it can only bite a prompt compaction
     could NOT fix. When a compaction IS possible (two batches, each batch-1
     result over the keep budget so the cutoff lands cleanly at the second
-    batch), the preserved tail is under the trigger -- which is below the
-    ceiling -- so the post-compaction request `_enforce_ceiling` sees never
-    raises. Proven without a summary model call (the model points at a dead
+    batch), the preserved tail is under the trigger -- which here, on the
+    Vaayu shape, is the 0.85 line, below the ceiling -- so the
+    post-compaction request `_enforce_ceiling` sees never raises. Proven without a summary model call (the model points at a dead
     localhost): the tail is what compaction would send."""
     mw = _guarded(tmp_path)
     # Each batch-1 result exceeds keep (0.10 x 32,768 = 3,276 tokens), so the
@@ -263,6 +267,130 @@ async def test_no_max_seq_len_leaves_the_handler_untouched(tmp_path: Path) -> No
     )
     assert await mw.awrap_model_call(request, handler) == "ok"
     assert called["n"] == 1
+
+
+# --- OPEN-222: compaction fires before the ceiling would refuse ------------
+#
+# The ceiling is `max_seq_len - output_reserve`, the trigger is 0.85 x window.
+# A reserve over 0.15 x window puts the ceiling BELOW the trigger, and a request
+# between the two used to skip compaction (under the trigger) and then raise
+# PromptTooLong (over the ceiling) -- "Review incomplete" on a prompt compaction
+# could have fixed. OPEN-216 raised the reviewer's cap 800 -> 4000, which makes
+# the reviewer the first role to reach it at a common window.
+
+SMALL_WINDOW = 16384
+REVIEWER_RESERVE = 4000  # _SELF_HOSTED_ROLE_CAPS["reviewer"]
+SMALL_CEILING = SMALL_WINDOW - REVIEWER_RESERVE  # 12,384
+SMALL_TRIGGER = 13926  # int(0.85 x 16,384), deepagents' fraction trigger
+
+
+def _reviewer(tmp_path: Path) -> Any:
+    return capped_summarization_middleware(
+        build_model("reviewer", _cfg(SMALL_WINDOW)),
+        _backend(tmp_path),
+        max_tokens=250,
+        provider="vaayu",
+        role="reviewer",
+        max_seq_len=SMALL_WINDOW,
+        output_reserve=REVIEWER_RESERVE,
+    )
+
+
+def _between_ceiling_and_trigger() -> list[Any]:
+    """~13,000 counted tokens a compaction CAN shed: a task prompt, one AI turn
+    reading three files (each result ~4,000 tokens, over the 1,638 keep budget
+    so the cutoff cannot fold one into the tail), then a small second turn the
+    cutoff lands on."""
+    calls = [
+        {
+            "name": "read_file",
+            "args": {"file_path": f"/m{i}.py"},
+            "id": f"c{i}",
+            "type": "tool_call",
+        }
+        for i in range(3)
+    ]
+    ai = AIMessage(content="reading the three modules", tool_calls=calls, id="a0")
+    results = [ToolMessage(content="x" * 16000, tool_call_id=f"c{i}", id=f"t{i}") for i in range(3)]
+    return _second_batch([_task_prompt(), ai, *results])
+
+
+async def test_a_request_between_the_ceiling_and_the_trigger_compacts_instead_of_raising(
+    tmp_path: Path,
+) -> None:
+    """OPEN-222's acceptance. Window 16,384, reviewer reserve 4,000: ceiling
+    12,384, trigger 13,926. A compactable ~13,000-token request is compacted
+    and sent, not refused. Only the summary MODEL call is stubbed -- the
+    trigger, the cutoff, the offload and the ceiling all run for real."""
+    from langchain.agents.middleware.types import ModelRequest
+
+    mw = _reviewer(tmp_path)
+    messages = _between_ceiling_and_trigger()
+    size = mw._count_tokens(messages, None, None)
+    # premise: over the ceiling, under the fraction trigger
+    assert mw._hard_ceiling() == SMALL_CEILING
+    assert SMALL_CEILING < size < SMALL_TRIGGER
+
+    async def _summary(_messages: list[Any]) -> str:
+        return "the three modules were read"
+
+    mw._acreate_summary = _summary
+
+    seen: dict[str, Any] = {}
+
+    async def handler(request: ModelRequest) -> Any:
+        seen["messages"] = list(request.messages)
+        return "model response"
+
+    request = ModelRequest(
+        model=mw.model,
+        messages=messages,
+        system_message=None,
+        tool_choice=None,
+        tools=[],
+        response_format=None,
+        state={"messages": messages},
+        runtime=None,
+    )
+    await mw.awrap_model_call(request, handler)
+
+    sent = seen["messages"]
+    assert sent[0].additional_kwargs.get("lc_source") == "summarization"
+    assert sent[-1].id == "t99"  # the recent turn survives verbatim
+    assert mw._count_tokens(sent, None, None) <= SMALL_CEILING
+
+
+def test_compaction_fires_one_token_over_the_ceiling(tmp_path: Path) -> None:
+    """The trigger and `_enforce_ceiling` must agree on the boundary: the guard
+    raises on `size > ceiling`, so the smallest size it refuses is the smallest
+    size that must compact. One token higher and that request raises unseen."""
+    mw = _reviewer(tmp_path)
+    messages = _between_ceiling_and_trigger()
+    assert mw._should_summarize(messages, SMALL_CEILING + 1) is True
+    assert mw._should_summarize(messages, SMALL_CEILING) is False
+
+
+def test_a_ceiling_above_the_trigger_leaves_the_fraction_trigger_in_charge(
+    tmp_path: Path,
+) -> None:
+    """The ceiling is an extra OR-ed clause, never a replacement. On the
+    Vaayu shape (window 32,768, coder reserve 2,000) the ceiling is 30,768 and
+    the 0.85 trigger is 27,852; a 28,000-token request must still compact."""
+    mw = _guarded(tmp_path)
+    assert mw._should_summarize(_fanout(), 28000) is True
+
+
+def test_a_tail_still_over_the_ceiling_is_not_summarized(tmp_path: Path) -> None:
+    """OPEN-203's guard judges a cutoff against the trigger. A tail between the
+    ceiling and the trigger would pay for a summary and then raise PromptTooLong
+    anyway, so the guard must judge it against the ceiling too: the cutoff is
+    refused and no summary is decoded."""
+    mw = _reviewer(tmp_path)
+    # One fan-out batch: the only cutoff sheds the task prompt (index 1).
+    messages = _fanout(n=3, result_chars=16500)
+    tail = mw._tail_tokens(messages[1:])
+    assert SMALL_CEILING < tail < SMALL_TRIGGER  # premise
+    assert mw._determine_cutoff_index(messages) == 0
 
 
 # --- production wiring: the guard reaches the real build sites -------------

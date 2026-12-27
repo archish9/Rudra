@@ -370,7 +370,11 @@ def test_the_guarded_summarizer_is_still_replaceable_by_name(tmp_path: Path) -> 
 def test_the_guarded_summarizer_keeps_every_upstream_default(tmp_path: Path) -> None:
     """Rudra now builds the class itself rather than calling
     `create_summarization_middleware`, so this is the drift pin: every
-    argument that factory would have chosen must still be what we chose."""
+    argument that factory would have chosen must still be what we chose.
+
+    Built with no `max_seq_len`, so no pre-send ceiling: with one, the trigger
+    also carries OPEN-222's ceiling clause on top of upstream's, pinned in
+    `tests/middleware/test_prompt_ceiling.py`."""
     from deepagents.middleware.summarization import create_summarization_middleware
 
     plain = create_summarization_middleware(build_model("coder", _cfg()), _backend(tmp_path))
