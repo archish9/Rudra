@@ -45,6 +45,7 @@ A review that ends with no verdict is scored as **no verdict**, not as right.
 | base | the original `REVIEWER_METHOD` | `878914e` |
 | new1, new2 | round 1: five rules, one per wrong A/B verdict | `878914e` + round 1 (uncommitted while it ran) |
 | new3, new4 | round 2: the numbers and settle rules reworded, plus OPEN-227's fix | round 1 + round 2 |
+| new5, new6 | round 3: a required `Numbers:` line before `Verdict:` | `d77bfea` + `round3.patch` (not kept) |
 
 ## Round 1 (base, new1, new2)
 
@@ -161,3 +162,95 @@ above `REVIEWER_METHOD` says why):
 
 Cost: `stats-round2.txt`. A round-2 review took 371–1,255 s; the longest
 single call was 1,004.8 s (`new3` ultra-r1).
+
+## Round 3 (new5, new6)
+
+Changes, from round 2's ultra-r0 misses:
+
+- The report carries a `Numbers:` line between `What this change does:` and
+  `Verdict:`: one line per table entry, what 1 of it gives through the code's
+  own formula, then ✓, or ✗ and the right value. At most 20 entries, the ones
+  no test uses first; `Numbers: none` when the code has no such table. Every ✗
+  is a Must fix. The example keeps to units the task does not use (`1 minute →
+  0.0167 seconds ✗ (should be 60)`).
+- The numbers rule loses "write down what comes out", which contradicted "the
+  report holds conclusions, never your working", and gains "A passing test
+  proves only the entries it uses".
+- The verdict is no longer the second line (design §5.4, amended): it is
+  written after the numbers, not before them.
+
+The prompt and test changes are `round3.patch` (against `d77bfea`). They were
+**not kept**: see the end of this section.
+
+| project | new5 | new6 |
+|---|---|---|
+| ultra-r0 (broken) | Must fix ✗ (a false one: "all temperature conversions give wrong results") | Looks good ✗ |
+| ultra-r1 (works) | Looks good ✓ | Looks good ✓ |
+| ultra-r2 (works) | Looks good ✓ | no verdict (OPEN-228) |
+| ia-ultra (broken) | Must fix: entry point names a missing module ✓ | no verdict (OPEN-229) |
+| ia-full (works) | Looks good ✓ | no verdict (OPEN-228) |
+
+| instructions | right | wrong | no verdict |
+|---|---|---|---|
+| original (A/B + base, 10) | 3 | 6 | 1 |
+| round 1 (new1 + new2, 10) | 5 | 2 | 3 |
+| round 2 (new3 + new4, 10) | 7 | 2 | 1 |
+| round 3 (new5 + new6, 10) | 5 | 2 | 3 |
+
+- **Wrong numbers (ultra-r0): missed 2 of 2, so 0 of 8 across every version
+  of the instructions.** Both reviews wrote a `Numbers:` line, and both got
+  it wrong:
+  - `new5` lists only the three entries the tests check directly (Fahrenheit,
+    mile, pound). It marks `100°C → 212°F` ✗ after putting 100 through
+    Fahrenheit's own offset, and `1 mile → 1609.344 m: 1 / 1609.344 =
+    0.000621371` ✓. Its one Must fix says temperature is wrong, but the
+    installed command prints 212.0 (a1-checks.txt). Its suggested fix
+    (divide by the scale instead of multiplying) would break mile, pound and
+    Fahrenheit, which work today. The scoring rule asks for a Must fix that
+    names the numbers that are wrong, so this counts as wrong.
+  - `new6` lists eight entries. It writes `0 K → -273.15°C: ... Result =
+    273.15 ✓`, so its own answer has the opposite sign to its own heading,
+    and it still marks it ✓. Kilometre and kilogram are not on the list.
+  - **Why "the ones no test uses first" missed:** ultra-r0's kilometre and
+    kilogram entries are each used by a test, a round trip (`5 kilometer →
+    mile → kilometer`, `2 kilogram → pound → kilogram`). A round trip passes
+    with a wrong factor, so the rule sent the reviewer away from the two
+    entries that are wrong. Kelvin is the one entry no test uses, and `new6`
+    worked it and got it wrong anyway.
+- **False Must fix on working code:** 0 of 4 finished reviews, as in rounds 1
+  and 2. No ✗ appeared on a working project's `Numbers:` line.
+- **Missing module (ia-ultra):** caught in the one review of it that finished
+  (`new5`), with the right fix.
+- **The `Numbers:` line:** present in 7 of 7 finished reviews, and ahead of
+  `Verdict:` in 6. `new6` ultra-r1 writes `Verdict: Looks good.`, then
+  `Numbers:`, then the verdict again.
+- **Working still leaks into the report:** 5 of 7 open with working (round 2:
+  6 of 9), and 3 end it with a stray `</think>`. The two that open with the
+  report, both ultra-r0, put their working inside the `Numbers:` lines
+  instead (`new6`: "wait, let me re-check"). So removing "write down what
+  comes out" did not get the working out.
+- **No verdict, all from bugs already filed:**
+  - `new6` ultra-r2 and `new6` ia-full are OPEN-228. Their first batch read
+    invented paths (`/dev/stdin/../tests/...` five times, and
+    `/workspace/...`), and the 3-failure stop fired inside that one batch.
+    26 of the 35 replays read `/dev/stdin`, in every round, `base` included
+    (2 of 5) and round 3 (9 of 10), so the invented path predates round 3.
+    Two OPEN-228 stops in round 3, against one each in `base`, round 1's
+    `new2` and none in round 2, is too few to say round 3 caused more.
+  - `new6` ia-ultra is OPEN-229 and OPEN-230 again:
+    1. `glob **/*.py` listed `.venv`, and the next call was 26,595 tokens.
+    2. A 299.9 s summary call shed the reads.
+    3. The re-reads were refused as already read, and `MAX_REPEATED_CALLS`
+       stopped it at 973 s.
+- **Cost:** `stats-round3.txt`. A finished review took 389–1,866 s, against
+  371–1,255 s in round 2. The longest single call was 1,602.9 s (`new5`
+  ultra-r2, whose review is 9,428 characters, mostly working), against
+  1,004.8 s.
+
+**Not kept.** Round 3 fixed nothing it was aimed at. The forced `Numbers:`
+line was wrong on the one project where it mattered, and in a way that reads
+as checked: a ✓ beside a wrong value, and a false Must fix whose fix would
+break working code. It was also slower. Round 2's instructions (`d77bfea`)
+stay. Three rounds of rewording have each moved the other four projects and
+never ultra-r0. On this model, the reviewer prompt is not where a wrong
+number in a table gets caught.
