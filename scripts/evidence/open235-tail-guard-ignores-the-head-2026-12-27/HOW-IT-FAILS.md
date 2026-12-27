@@ -3,7 +3,23 @@
 Written 2026-12-27, after checking the OPEN-222 fix (`a68bb3a`, branch
 `open-216-ponytail`). Line numbers were read at `91a7d3a`
 (`open-215-rudra-audit`, which carries the same `summary_cutoff.py`) and in
-the installed deepagents 0.7.4. Re-check them before editing.
+the installed packages. Re-check them before editing. Third-party paths
+below are under `.venv/lib/python3.12/site-packages/` (deepagents 0.7.4,
+pinned).
+
+**Where things live.** The code is identical on `open-216-ponytail` and
+`open-215-rudra-audit`, but this folder and the OPEN-235 `TODO.md` row exist
+only on `open-215-rudra-audit` (commit `bd5bbd5`). To work on
+`open-216-ponytail`, bring them over with
+`git checkout open-215-rudra-audit -- scripts/evidence/open235-tail-guard-ignores-the-head-2026-12-27`
+and copy the row into that branch's `TODO.md`.
+
+**Words used here.** *Ceiling*: `max_seq_len − output_reserve`, the largest
+request Rudra will send. *Trigger*: the token count at which compaction
+starts. *The band*: requests over the ceiling but under the 0.85 trigger,
+which OPEN-222 was about. *Head*: the system prompt plus the tool schemas,
+which are part of every request and which compaction cannot shed. *Tail*:
+the recent messages a compaction keeps verbatim.
 
 ## How it must work
 
@@ -25,13 +41,18 @@ summarizer (`deepagents/middleware/summarization.py`, `awrap_model_call` at
    `:1508`), then asks `_should_summarize` (`:1509`). Since OPEN-222 the
    trigger list is upstream's `("fraction", 0.85)` OR
    `("tokens", ceiling + 1)` (`summary_cutoff.py:206`). A `tokens` clause
-   fires at `total >= threshold` (`langchain/agents/middleware/summarization.py:592-602`).
+   fires at `total >= threshold` (`langchain/agents/middleware/summarization.py:594-603`),
+   and any clause met returns True (`:621-622`).
 2. **Cutoff and tail guard.** deepagents picks a cutoff (`:1521`). Rudra
    overrides `_determine_cutoff_index` (`summary_cutoff.py:303-321`): it
    counts the **preserved tail alone** (`_tail_tokens`, `:294-301`, messages
    only) and returns 0 ("can't summarize", `:1522-1524`) if that tail is at
    or over `_trigger_token_threshold()` (`:273-292`), the smallest trigger
-   clause, which is now `ceiling + 1`.
+   clause, which is now `ceiling + 1`. The kept tail can be large because a
+   cutoff never splits one turn's parallel tool calls from their results
+   (langchain's `_find_safe_cutoff_point`, reached from `:684`; the OPEN-203
+   docstring at the top of `summary_cutoff.py` explains it). So keeping the
+   newest turn can mean keeping all of its results.
 3. **Summary call.** Otherwise deepagents makes the summary model call
    (`_acreate_summary`, `:1549`) and builds summary + tail.
 4. **Ceiling.** The handler Rudra wraps runs `_enforce_ceiling`
@@ -58,6 +79,24 @@ The first row is OPEN-222 working. The second is this bug. The outcome is
 never wrong, but on a local model a summary call takes seconds to minutes
 (the 250-token cap bounds its output, not its prompt).
 
+**Not measured on a live run.** On Vaayu (`max_seq_len` 32,768) the
+reviewer's ceiling is 28,768. The derived window is capped at `max_seq_len`,
+so the 0.85 trigger is at most 27,852, below the ceiling. There, only the
+above-trigger form described next can occur.
+
+**What it looks like in a user's logs** (by code reading):
+- In `debug-<id>.jsonl`, a `{"kind": "model_call", "summary": true}` record
+  for the role (OPEN-201, `middleware/summary_cap.py:191-194`), with no
+  model call of the agent's own after it.
+- For the coder: a `context-overflow` NOTICE and
+  `usage.json roles.coder.context_overflows` (`loop/engine.py:1258-1259`,
+  the only call site).
+- For the reviewer: no counter. `review.md` ends with
+  `Review incomplete: Assembled prompt for reviewer is N tokens, over the
+  M-token ceiling …` (`loop/engine.py:1749-1757`, message text at
+  `summary_cutoff.py:133-137`).
+- The summary record's `seconds` is what the wasted call cost.
+
 **Not new in kind.** Above the 0.85 trigger the same mismatch existed before
 OPEN-222: the guard compared the tail with 13,926, the ceiling the whole
 request with 12,384. OPEN-222 lowered the guard's bar to the ceiling and so
@@ -74,15 +113,20 @@ When a ceiling exists, the guard should judge what the ceiling will judge:
 refuse the cutoff (return 0) when `head + summary budget + tail > ceiling`,
 where `head` is `_count_tokens([], system_message, tools)`. The catch:
 `_determine_cutoff_index(messages)` receives only messages. The request is
-visible in `awrap_model_call`/`wrap_model_call`, so the head could be counted
-there and held for the cutoff call. The summary budget is
-`[agent] summary_max_tokens` (default 250). Keep the refusal's NOTICE and
+visible in `awrap_model_call` and its sync twin `wrap_model_call`
+(`summary_cutoff.py:240-261`, deepagents `:1324` and `:1458`; fix both), so
+the head could be counted there and held for the cutoff call. The summary budget is
+`[agent] summary_max_tokens` (default 250, `config/schema.py:187`). Keep the refusal's NOTICE and
 `summaries_refused` counter (`_announce_refusal`, `:323`), so a refusal for
 this reason is visible too.
 
-Tests to write first: this table's second row (expect 0 summary calls,
-`PromptTooLong`), and its first row as a guard (still sent). Then
-`tests/middleware` and `tests/test_context_overflow.py`.
+Tests to write first, in `tests/middleware/test_prompt_ceiling.py`, reusing its
+`_reviewer` (`:287`) and `_task_prompt` helpers, as `probe.py` does: this
+table's second row (expect 0 summary calls and `PromptTooLong`), and its first
+row as a guard (still sent). Count summary calls by replacing
+`mw._acreate_summary`, as `probe.py` and the OPEN-222 test do. Then run
+`tests/middleware` and `tests/test_context_overflow.py`, and all three gates
+(CLAUDE.md §8; never `uv run pytest`).
 
 ## Replay
 
@@ -92,7 +136,8 @@ Tests to write first: this table's second row (expect 0 summary calls,
 For the "before" column, put the pre-fix file in place, rerun, and restore it:
 
     git show 781b782:src/rudra/middleware/summary_cutoff.py > src/rudra/middleware/summary_cutoff.py
-    # rerun probe.py
-    git checkout -- src/rudra/middleware/summary_cutoff.py
+    PYTHONPATH="$PWD" PATH="$PWD/.venv/bin:$PATH" .venv/bin/python \
+        scripts/evidence/open235-tail-guard-ignores-the-head-2026-12-27/probe.py
+    git checkout -- src/rudra/middleware/summary_cutoff.py   # always restore
 
 `output.txt` holds both runs as recorded on 2026-12-27.

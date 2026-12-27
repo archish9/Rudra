@@ -2,7 +2,18 @@
 
 Written 2026-12-27, after the OPEN-215 fix pass (`91a7d3a`, branch
 `open-215-rudra-audit`). Line numbers were read there and in the installed
-Rich 14.3.3. Re-check them before editing.
+Rich 14.3.3 (`.venv/lib/python3.12/site-packages/rich/markup.py`). Re-check
+them before editing.
+
+**Background.** `rudra audit` (OPEN-215) reads `.rudra/run/logs/permissions.jsonl`,
+one JSON line per permission decision, and prints the last run's blocked and
+rejected calls in full, plus counts of allowed calls. Its contract is the
+spec `docs/superpowers/specs/2026-12-23-rudra-audit-command-design.md` and
+the plan `docs/superpowers/plans/2026-12-27-open-215-rudra-audit.md`. Both
+are local and gitignored (`docs/*`), present on the owner's machine only.
+The command is `cli.py::audit_command` (`:1113` onward). The report is the
+pure `permissions/audit_report.py`. Its tests are
+`tests/test_permissions_audit_report.py` and `tests/test_cli_audit.py`.
 
 ## How it must work
 
@@ -63,8 +74,19 @@ Stop parsing recorded text as markup at all. Have `render_run` return
 `Text.assemble(...)`. Recorded text is then never parsed: no `escape`, no
 backslash rules, and no emoji either, because emoji codes are replaced only
 during markup parsing. `printable` stays, for control characters and
-surrogates. `blocked_reason` can then return plain text. The tests compare
-plain output, so most keep passing. Add `fuzz.py`'s property, seeded and
+surrogates. `blocked_reason` can then return plain text. Checked 2026-12-27: a `Text`
+line holding each of `grep -E '\[0-9]+'`, `:sparkles:`, a rule ending in
+`\\\`, `[red]x[/red] [/dim]` and `dir C:\Users\` prints exactly as recorded
+through `console.print`, with emoji on or off.
+
+What a fix touches:
+- `render_run`, `_listed`, `_counted`, `blocked_reason`, `_field`, and
+  `_markup_safe` (which goes away).
+- In `cli.py::audit_command`: `say` is typed `str` (`:1135`), and
+  `print_lines` takes `list[str]` (`:1153`).
+- The tests print lines through `_plain` (`tests/test_permissions_audit_report.py:59`),
+  which accepts either kind. `CASES` (`:108`) compares `blocked_reason`'s
+  text, whose values do not change. Add `fuzz.py`'s property, seeded and
 smaller, as a test, plus the `grep -E '\[0-9]+'` case. Pass the "Recent
 runs" ids through `printable` too.
 
@@ -77,10 +99,11 @@ interface with more callers, so it stays a separate row.
 
     PATH="$PWD/.venv/bin:$PATH" .venv/bin/python \
         scripts/evidence/open236-audit-markup-loses-text-2026-12-27/fuzz.py
-    .venv/bin/python scripts/evidence/open236-audit-markup-loses-text-2026-12-27/make-logs.py /tmp/o236
-    .venv/bin/rudra audit -d /tmp/o236/bracket
-    .venv/bin/rudra audit -d /tmp/o236/rule-backslashes
-    .venv/bin/rudra audit -d /tmp/o236/surrogate-run --run nope
+    O=$(mktemp -d)   # a NEW directory: AuditLog appends, so a reused one doubles the lines
+    .venv/bin/python scripts/evidence/open236-audit-markup-loses-text-2026-12-27/make-logs.py "$O"
+    .venv/bin/rudra audit -d "$O/bracket"
+    .venv/bin/rudra audit -d "$O/rule-backslashes"
+    .venv/bin/rudra audit -d "$O/surrogate-run" --run nope
 
 Run `rudra audit` without piping it into `head`: a closed pipe makes it exit
 1, which reads like a failure but isn't one.
