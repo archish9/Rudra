@@ -87,3 +87,11 @@ def test_printable_shows_every_control_character_but_newline_and_tab():
     from rudra.trace.render import printable
 
     assert printable("a\x1b[2Jb\x00c\x7fd\x9be\tf\ng") == "a\\x1b[2Jb\\x00c\\x7fd\\x9be\tf\ng"
+
+
+def test_printable_shows_a_lone_surrogate():
+    """`json.loads` turns a model's `\\ud83d` into a lone surrogate, which no
+    UTF-8 stream can write: printed raw it is a UnicodeEncodeError."""
+    from rudra.trace.render import printable
+
+    assert printable("a\ud83db") == "a\\ud83db"

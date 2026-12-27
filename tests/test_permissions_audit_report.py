@@ -59,7 +59,7 @@ def _write(tmp_path: Path, lines: list[str | bytes]) -> Path:
 def _plain(lines: list[str]) -> str:
     console = Console(file=io.StringIO(), width=1000, color_system=None)
     for line in lines:
-        console.print(line)
+        console.print(line, emoji=False)  # as cli.py::audit_command prints
     return console.file.getvalue()
 
 
@@ -243,3 +243,42 @@ def test_blocked_reasons_line_up_unless_an_arg_is_long(tmp_path):
     starts = [row.index("blocked") for row in rows]
     assert starts[0] == starts[1]
     assert rows[2].index(long_arg) + len(long_arg) + 2 == starts[2]
+
+
+def test_a_lone_surrogate_the_gate_recorded_can_still_be_printed(tmp_path):
+    """The gate itself writes this line: a model's `file_path` holding a lone
+    surrogate is refused fail-closed, and json.dumps writes it as `\\ud83d`."""
+    from rudra.permissions.audit import AuditLog
+    from rudra.permissions.rules import Decision
+
+    path = tmp_path / "permissions.jsonl"
+    AuditLog(path, run_id="r1").record(
+        "write_file",
+        "a\ud83d.py",
+        Decision("deny", "<unresolvable-path>", "fail-closed"),
+        mode="auto",
+        outcome="deny",
+    )
+    records, _ = read_records(path)
+    text = "\n".join(render_run("r1", records))
+    text.encode("utf-8")  # raised UnicodeEncodeError
+    assert "a\\ud83d.py" in text
+
+
+def test_a_trailing_backslash_prints_once(tmp_path):
+    long_arg = "type " + "y" * 40 + "\\"
+    path = _write(
+        tmp_path,
+        [
+            _line("reject", "execute", "dir C:\\Users\\", source="prompt"),
+            _line("deny", "execute", "dir D:\\", source="deny", rule="execute:dir*\\"),
+            _line("deny", "execute", long_arg, source="deny", rule="execute:type*"),
+        ],
+    )
+    records, _ = read_records(path)
+    text = _plain(render_run("r1", records))
+    rows = text.splitlines()
+    assert any(row.endswith("  dir C:\\Users\\") for row in rows), rows
+    assert "deny execute:dir*\\" in text and "[/dim]" not in text
+    assert f"{long_arg}  blocked" in text
+    assert "\\\\" not in text

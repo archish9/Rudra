@@ -137,3 +137,12 @@ def test_a_corrupt_line_is_counted_not_fatal(tmp_path):
 
 def test_run_and_all_together_is_a_usage_error(tmp_path):
     assert _audit(tmp_path, "--run", "r1", "--all").exit_code == 2
+
+
+def test_emoji_codes_print_as_written(tmp_path):
+    """The CLI console has emoji on, and escape() leaves `:name:` alone."""
+    arg = 'git commit -m ":sparkles: add" && python -c "print(x[1:100:2])"'
+    _log(tmp_path, [_line("reject", "execute", arg, source="prompt", run="r1")])
+    output = " ".join(_audit(tmp_path).output.split())
+    assert ":sparkles:" in output and "[1:100:2]" in output
+    assert "\u2728" not in output and "\U0001f4af" not in output

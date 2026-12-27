@@ -51,21 +51,31 @@ level, because recorders bypass this filter entirely (trace/sink.py,
 OPEN-7)."""
 
 
+def _visible(ch: str) -> str:
+    if ch in "\n\t":
+        return ch
+    category = unicodedata.category(ch)
+    if category == "Cc":
+        return f"\\x{ord(ch):02x}"
+    if category == "Cs":
+        return f"\\u{ord(ch):04x}"
+    return ch
+
+
 def printable(text: str) -> str:
-    """`text` with every control character but newline and tab made visible.
+    """`text` with every character a terminal must not be handed made visible.
 
     `rich.markup.escape` neutralises markup and nothing else, and Rich strips
     only BEL, BS, VT, FF and CR on output, so a raw ESC in model-written text
     reaches the terminal as a live escape sequence (`\\x1b[2J` clears the
     screen; OPEN-233). Each character in Unicode category `Cc` other than
     `\\n` and `\\t` becomes `\\xNN`, two lowercase hex digits (every `Cc`
-    is below U+0100). Nothing else changes. Escape the result afterwards:
-    this does not touch markup.
+    is below U+0100). A lone surrogate (`Cs`), which `json.loads` makes of a
+    model's `\\ud83d` and which no UTF-8 stream can write, becomes `\\uNNNN`.
+    Nothing else changes. Escape the result afterwards: this does not touch
+    markup.
     """
-    return "".join(
-        ch if ch in "\n\t" or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
-        for ch in text
-    )
+    return "".join(_visible(ch) for ch in text)
 
 
 def _clip(text: str, limit: int, level: TraceLevel) -> str:

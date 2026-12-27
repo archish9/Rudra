@@ -93,8 +93,10 @@ def read_records(path: Path) -> tuple[list[AuditRecord], int]:
     records: list[AuditRecord] = []
     unreadable = 0
     # "\n", not splitlines(): JSONL is newline-delimited, and splitlines()
-    # also breaks on characters a hand-edited line may hold. A "\r" left by
-    # a Windows line ending is JSON whitespace.
+    # also breaks on characters such as U+2028 that a hand-edited line may
+    # hold. read_text already turned "\r\n" and a lone "\r" into "\n"
+    # (universal newlines), so a Windows line ending reads cleanly and a raw
+    # CR inside a hand-edited line splits it; json.dumps never writes one.
     for line in text.split("\n"):
         if not line.strip():
             continue
@@ -126,19 +128,31 @@ def _one_line(text: str) -> str:
     return printable(text.replace("\n", " ").replace("\t", " "))
 
 
-def _field(text: str | None) -> str:
+def _markup_safe(text: str, *, tag_follows: bool = False) -> str:
+    """`escape(text)`, except where no tag follows.
+
+    Rich's `escape` appends a backslash to text that ends in one, so the
+    backslash cannot escape the tag after it. Where nothing follows, or a
+    space does, both backslashes print and `dir C:\\Users\\` reads back
+    with one too many. Only a field that ends a `[dim]...[/dim]` label needs
+    the extra one.
+    """
+    return escape(text) if tag_follows else escape(text + " ")[:-1]
+
+
+def _field(text: str | None, *, tag_follows: bool = False) -> str:
     """Model-written text as one line of markup-safe, visible characters."""
-    return _NONE if text is None else escape(_one_line(text))
+    return _NONE if text is None else _markup_safe(_one_line(text), tag_follows=tag_follows)
 
 
-def _floor_name(rule: str | None) -> str:
+def _floor_name(rule: str | None, *, tag_follows: bool = False) -> str:
     if rule is not None and rule.startswith(_FLOOR_PREFIX) and rule.endswith(">"):
-        return _field(rule[len(_FLOOR_PREFIX) : -1])
-    return _field(rule)
+        rule = rule[len(_FLOOR_PREFIX) : -1]
+    return _field(rule, tag_follows=tag_follows)
 
 
 def blocked_reason(record: AuditRecord) -> str:
-    """Why the gate blocked this call, as markup-safe text.
+    """Why the gate blocked this call, as markup-safe text a tag may follow.
 
     One label per `source` the engine denies with (`PermissionEngine.decide`,
     `permissions/rules.py`). A source this table does not know prints its raw
@@ -146,9 +160,9 @@ def blocked_reason(record: AuditRecord) -> str:
     """
     source = record.source
     if source == "deny":
-        return f"blocked by your rule: deny {_field(record.rule)}"
+        return f"blocked by your rule: deny {_field(record.rule, tag_follows=True)}"
     if source == "floor":
-        return f"blocked by built-in rule: {_floor_name(record.rule)}"
+        return f"blocked by built-in rule: {_floor_name(record.rule, tag_follows=True)}"
     if source == "floor-disabled":
         name = _floor_name(record.rule)
         return f"blocked by the mode default (built-in rule {name} is switched off)"
@@ -195,9 +209,9 @@ def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[str]:
     )
     lines = []
     for r in records:
-        tool = escape(_one_line(r.tool).ljust(width))
+        tool = _markup_safe(_one_line(r.tool).ljust(width))
         if reason:
-            arg = escape(_arg_cell(r.arg).ljust(arg_width))
+            arg = _markup_safe(_arg_cell(r.arg).ljust(arg_width))
             line = f"  {_hhmm(r.ts)}  {tool}  {arg}  [dim]{blocked_reason(r)}[/dim]"
         else:
             line = f"  {_hhmm(r.ts)}  {tool}  {_field(r.arg)}"
@@ -214,7 +228,11 @@ def _counted(records: Sequence[AuditRecord]) -> str:
 def render_run(
     run_id: str | None, records: Sequence[AuditRecord], *, last: bool = False
 ) -> list[str]:
-    """Rich-markup lines for one run's records, or for the run-less group."""
+    """Rich-markup lines for one run's records, or for the run-less group.
+
+    Print them with `emoji=False`: `escape` leaves `:name:` codes alone, so
+    with emoji on `:sparkles:` in a command would print as an emoji.
+    """
     if run_id is None:
         lines = [
             f"[bold]Not tied to a run[/bold] · {_decisions(len(records))}",
