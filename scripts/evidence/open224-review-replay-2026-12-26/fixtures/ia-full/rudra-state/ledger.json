@@ -1,0 +1,65 @@
+{
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "saved_at": "2026-12-26T12:59:48+00:00",
+  "ever_held_a_task": true,
+  "run_errors": [],
+  "tasks": [
+    {
+      "id": "t1",
+      "description": "Write the unitbox package: pyproject.toml with [project.scripts] entry point, src/unitbox/__init__.py with a registry mapping units to conversion factors/scales, and a convert() function that handles affine temperature conversions and simple-ratio length/mass conversions, raising clear errors for cross-category or unknown units. Include a CLI module that accepts VALUE FROM TO and exits non-zero on bad input.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [
+        "pyproject.toml",
+        "src/unitbox.egg-info/PKG-INFO",
+        "src/unitbox.egg-info/SOURCES.txt",
+        "src/unitbox.egg-info/dependency_links.txt",
+        "src/unitbox.egg-info/entry_points.txt",
+        "src/unitbox.egg-info/top_level.txt",
+        "src/unitbox/__init__.py",
+        "src/unitbox/cli.py",
+        "src/unitbox/core.py",
+        "tests/test_unitbox.py"
+      ],
+      "last_signature": null,
+      "note": "",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [
+        "nothing."
+      ],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 1406.9858180409938,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    },
+    {
+      "id": "t2",
+      "description": "Write pytest tests covering: one known conversion per category (temperature, length, mass), round-trip property (convert A\u2192B\u2192A within 1e-9 tolerance), cross-category error, and unknown-unit error.",
+      "status": "done",
+      "attempts": 1,
+      "files_touched": [],
+      "last_signature": null,
+      "note": "the coder wrote nothing, and nothing needed writing: this task's work was already in place, and the gate passes over the whole project with its tests run (10 run).",
+      "halts": [],
+      "run_errors": [],
+      "dependency_gates": [],
+      "left_out": [
+        "nothing \u2014 the test file already covers all required cases."
+      ],
+      "convergence": "",
+      "context_overflows": 0,
+      "unblocks": "",
+      "seconds": 218.45351979200495,
+      "redo_reasons": [],
+      "worktree": "",
+      "block_gate_output": "",
+      "block_packages": []
+    }
+  ]
+}

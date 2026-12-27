@@ -1,0 +1,79 @@
+{
+  "facts": {
+    "package_name": {
+      "value": "unitbox",
+      "why": "The user explicitly named the package \"unitbox\" in the request.",
+      "source": "asked"
+    },
+    "language": {
+      "value": "Python",
+      "why": "The request specifies a pyproject.toml, pytest tests, and a Python console script entry point.",
+      "source": "asked"
+    },
+    "categories": {
+      "value": "temperature (celsius, fahrenheit, kelvin), length (meter, kilometer, mile, foot), mass (gram, kilogram, pound)",
+      "why": "The request enumerates exactly these three categories and their units.",
+      "source": "asked"
+    },
+    "temperature_conversion_type": {
+      "value": "affine (offset + scale, not simple ratio)",
+      "why": "The request explicitly notes temperature units are affine, not simple ratios \u2014 meaning the conversion involves both a scale factor and an offset (e.g., Fahrenheit = Celsius \u00d7 9/5 + 32).",
+      "source": "asked"
+    },
+    "base_units": {
+      "value": "celsius (temperature), meter (length), gram (mass)",
+      "why": "These are the conventional SI or metric base units for each category, and the request says the registry maps to \"the category's base unit\" \u2014 these are the natural choices.",
+      "source": "inferred"
+    },
+    "cli_interface": {
+      "value": "unitbox VALUE FROM TO",
+      "why": "The request specifies the CLI takes \"VALUE FROM TO\" as arguments.",
+      "source": "asked"
+    },
+    "cli_error_behavior": {
+      "value": "exit non-zero with a message on bad input",
+      "why": "The request explicitly states the CLI should \"exit non-zero with a message on bad input.\"",
+      "source": "asked"
+    },
+    "entry_point_mechanism": {
+      "value": "[project.scripts] in pyproject.toml",
+      "why": "The request specifies the console script is registered via [project.scripts] in pyproject.toml.",
+      "source": "asked"
+    },
+    "test_framework": {
+      "value": "pytest",
+      "why": "The request explicitly requires \"pytest tests.\"",
+      "source": "asked"
+    },
+    "test_coverage": {
+      "value": "one known conversion per category, round-trip property, cross-category error, unknown-unit error",
+      "why": "The request enumerates exactly these four test cases.",
+      "source": "asked"
+    },
+    "round_trip_tolerance": {
+      "value": "1e-9",
+      "why": "user answered: The round-trip test (convert A\u2192B\u2192A) should pass within what tolerance?",
+      "source": "asked"
+    },
+    "core_module_api": {
+      "value": "convert(value, from_unit, to_unit) function",
+      "why": "The request specifies a convert() function with these exact parameters.",
+      "source": "asked"
+    },
+    "error_on_unknown_unit": {
+      "value": "yes \u2014 clear error when either unit is unknown",
+      "why": "The request says convert() \"raises a clear error when the two units are in different categories or either unit is unknown.\"",
+      "source": "asked"
+    },
+    "error_on_cross_category": {
+      "value": "yes \u2014 clear error when units are in different categories",
+      "why": "The request says convert() \"raises a clear error when the two units are in different categories.\"",
+      "source": "asked"
+    },
+    "project_structure": {
+      "value": "pyproject.toml + src/unitbox/ (or unitbox/) with core module + tests/",
+      "why": "Standard modern Python package layout: pyproject.toml for build config, a package directory, and a tests directory.",
+      "source": "inferred"
+    }
+  }
+}

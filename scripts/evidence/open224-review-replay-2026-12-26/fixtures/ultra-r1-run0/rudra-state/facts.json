@@ -1,0 +1,74 @@
+{
+  "facts": {
+    "package_name": {
+      "value": "unitbox",
+      "why": "The user explicitly named the package \"unitbox\" in the request.",
+      "source": "inferred"
+    },
+    "language": {
+      "value": "Python",
+      "why": "The request specifies a pyproject.toml, pytest, and a Python console script entry point, all of which are Python-specific.",
+      "source": "inferred"
+    },
+    "categories": {
+      "value": "temperature (celsius, fahrenheit, kelvin), length (meter, kilometer, mile, foot), mass (gram, kilogram, pound)",
+      "why": "The request lists these three categories with exactly these unit names.",
+      "source": "inferred"
+    },
+    "temperature_conversion_type": {
+      "value": "affine (offset + scale, not simple ratio)",
+      "why": "The request explicitly notes that celsius/fahrenheit/kelvin are affine, not simple ratios \u2014 meaning the conversion formulas must include an offset, not just a multiplier.",
+      "source": "inferred"
+    },
+    "core_module_contents": {
+      "value": "A registry mapping each unit to its conversion factor/offset relative to the category's base unit, and a convert(value, from_unit, to_unit) function that raises on cross-category or unknown-unit input.",
+      "why": "The request describes the core module's structure in detail.",
+      "source": "inferred"
+    },
+    "cli_interface": {
+      "value": "unitbox VALUE FROM TO \u2014 prints converted value on success, exits non-zero with a message on bad input",
+      "why": "The request specifies the CLI takes exactly three arguments (VALUE, FROM, TO) and the exit/success behavior.",
+      "source": "inferred"
+    },
+    "console_script_registration": {
+      "value": "[project.scripts] in pyproject.toml",
+      "why": "The request explicitly requires registration via [project.scripts], which is the modern pyproject.toml mechanism (not console_scripts in setup.py).",
+      "source": "inferred"
+    },
+    "test_framework": {
+      "value": "pytest",
+      "why": "The request says \"pytest tests\".",
+      "source": "inferred"
+    },
+    "test_coverage": {
+      "value": "At minimum: one known conversion per category, round-trip property (forward and back within tolerance), cross-category error, unknown-unit error",
+      "why": "The request lists these four test cases explicitly.",
+      "source": "inferred"
+    },
+    "packaging_format": {
+      "value": "pyproject.toml (PEP 517/518 style, no setup.py)",
+      "why": "The request references pyproject.toml for both console script registration and as the packaging manifest, with no mention of setup.py.",
+      "source": "inferred"
+    },
+    "base_units": {
+      "value": "celsius (temperature), meter (length), gram (mass)",
+      "why": "These are the conventional SI or standard base units for each category, and the request says the registry maps to \"the category's base unit\" \u2014 these are the natural choices.",
+      "source": "inferred"
+    },
+    "conversion_registry_structure": {
+      "value": "For simple-ratio units (length, mass): a single multiplier relative to base unit. For affine units (temperature): a scale factor and an offset, since the request notes these are affine.",
+      "why": "The request distinguishes affine temperature conversions from simple ratios, implying the registry must encode both scale and offset for temperature.",
+      "source": "inferred"
+    },
+    "error_type": {
+      "value": "ValueError with a clear message",
+      "why": "The request says \"raises a clear error\" \u2014 ValueError is the standard Python exception for invalid argument values and is appropriate here.",
+      "source": "inferred"
+    },
+    "round_trip_tolerance": {
+      "value": "Small floating-point tolerance (e.g., 1e-9) to account for floating-point arithmetic",
+      "why": "Round-trip conversions involve two operations; floating-point rounding means the result won't be exactly identical to the input. A tolerance is standard practice.",
+      "source": "inferred"
+    }
+  }
+}

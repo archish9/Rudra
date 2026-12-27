@@ -9,6 +9,12 @@ reviewer's instructions can be scored without re-running a whole build.
 Run 2026-12-26 against the same Vaayu endpoint as the A/B, on branch
 `open-216-ponytail` (editable install).
 
+**To fix or debug the reviewer, read `HOW-THE-REVIEWER-WORKS.md` first.** It
+explains how the reviewer is built and what it is shown, and every failure
+below. It also covers why the wrong numbers it misses came from the planner,
+the fixes not yet tried, and how to replay. This file holds the per-round
+numbers.
+
 - `replay_review.py` builds the agent the way `rudra --continue` does
   (`create_main_agent(..., resume=True)` loads the ledger on disk), calls
   `review_once` with that ledger, so the reviewer gets the same request the real
@@ -21,6 +27,14 @@ Run 2026-12-26 against the same Vaayu endpoint as the A/B, on branch
   calls, truncations, longest call, the invocation's seconds and its halt.
   `stats-round*.txt` is its output.
 - `reviews/<tag>-<project>.md` is each replay's `review-<id>.md` as written.
+- `rv_trace.py <project>` prints one replay step by step: model calls, tool
+  calls and results, notices, the halt, then the review.
+- `fixtures/<project>/` is each project's own files plus its Rudra state
+  (`rudra-state/`: config, facts, AGENTS.md, ledger), so the replays can be
+  rebuilt if `~/rudra-ab` is gone: `restore-fixtures.sh`. It does not hold the
+  `.venv`. `fixtures/ultra-r0-run0/original-run-slice.jsonl` is the original
+  run's `record_fact` and `write_file` records (OPEN-231).
+- `round3.patch` is round 3's prompt change, which was not kept.
 
 ## Ground truth
 
