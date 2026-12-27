@@ -15,6 +15,8 @@ decision and it had already been made twice, differently ([:300] and
 
 from __future__ import annotations
 
+import unicodedata
+
 from rich.markup import escape
 
 from rudra.trace.events import TraceEvent, TraceKind, TraceLevel
@@ -47,6 +49,23 @@ a subagent halt where it happens, the way review_once already prints the
 reviewer's (OPEN-35) -- and the debug log holds every notice at every
 level, because recorders bypass this filter entirely (trace/sink.py,
 OPEN-7)."""
+
+
+def printable(text: str) -> str:
+    """`text` with every control character but newline and tab made visible.
+
+    `rich.markup.escape` neutralises markup and nothing else, and Rich strips
+    only BEL, BS, VT, FF and CR on output, so a raw ESC in model-written text
+    reaches the terminal as a live escape sequence (`\\x1b[2J` clears the
+    screen; OPEN-233). Each character in Unicode category `Cc` other than
+    `\\n` and `\\t` becomes `\\xNN`, two lowercase hex digits (every `Cc`
+    is below U+0100). Nothing else changes. Escape the result afterwards:
+    this does not touch markup.
+    """
+    return "".join(
+        ch if ch in "\n\t" or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
+        for ch in text
+    )
 
 
 def _clip(text: str, limit: int, level: TraceLevel) -> str:
@@ -115,4 +134,4 @@ def render(event: TraceEvent, *, level: TraceLevel) -> list[str]:
     return [f"[dim]{tag} \\[{index}] {name}: {body}[/dim]"]
 
 
-__all__ = ["AI_TEXT_CHARS", "CALL_ARGS_CHARS", "OTHER_CHARS", "render"]
+__all__ = ["AI_TEXT_CHARS", "CALL_ARGS_CHARS", "OTHER_CHARS", "printable", "render"]
