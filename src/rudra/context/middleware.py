@@ -240,6 +240,19 @@ per planner call.
 """
 
 
+def is_truncation(response_meta: Any) -> bool:
+    """Whether an output cap cut this reply off (OPEN-190). Never raises.
+
+    Accepts both spellings the wire uses: OpenAI-family servers report
+    `finish_reason: "length"`, some others `"max_tokens"`. Module-level so the
+    subagent runner asks the same question of the reply it returns (OPEN-227).
+    """
+    try:
+        return (response_meta or {}).get("finish_reason") in ("length", "max_tokens")
+    except Exception:  # noqa: BLE001 - a diagnostic must not end a run
+        return False
+
+
 class UsageMiddleware(AgentMiddleware):
     """Records one role's model calls into a shared RunUsage.
 
@@ -322,7 +335,7 @@ class UsageMiddleware(AgentMiddleware):
         # no mark -- a truncated completion is byte-for-byte a model that just
         # stopped, and a coder write cut at its cap becomes a broken file the
         # gate then blames on the model.
-        truncated = self._is_truncation(response_meta)
+        truncated = is_truncation(response_meta)
         self.usage.record(
             self.role,
             input_tokens=metadata.get("input_tokens"),
@@ -351,18 +364,6 @@ class UsageMiddleware(AgentMiddleware):
             output_tokens=metadata.get("output_tokens"),
             model=response_meta.get("model_name") or "",
         )
-
-    @staticmethod
-    def _is_truncation(response_meta: Any) -> bool:
-        """Whether an output cap cut this reply off (OPEN-190). Never raises.
-
-        Accepts both spellings the wire uses: OpenAI-family servers report
-        `finish_reason: "length"`, some others `"max_tokens"`.
-        """
-        try:
-            return (response_meta or {}).get("finish_reason") in ("length", "max_tokens")
-        except Exception:  # noqa: BLE001 - a diagnostic must not end a run
-            return False
 
     def _announce_truncation(self, *, output_tokens: int | None) -> None:
         """Emit one NOTICE that an output cap cut this role's reply off.

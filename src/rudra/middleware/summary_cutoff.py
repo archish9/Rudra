@@ -68,6 +68,19 @@ factory would have chosen -- every one of them read from upstream's own
 `test_the_guarded_summarizer_keeps_every_upstream_default` compares a
 Rudra-built instance field by field against a factory-built one, so the two
 cannot drift (CLAUDE.md lesson 4).
+
+**The one addition: the pre-send ceiling is a trigger clause too (OPEN-222).**
+Where the endpoint advertised a `max_seq_len`, `_enforce_ceiling` refuses any
+request over `max_seq_len - output_reserve`, and upstream's trigger is 0.85 x
+window. A reserve over 0.15 x window puts that ceiling BELOW the trigger, so a
+request between the two skipped compaction and was then refused -- a
+`PromptTooLong` on a prompt compaction could have fixed. The constructor
+therefore OR-s `("tokens", ceiling + 1)` onto upstream's trigger. Above the
+0.85 line the clause never fires first and changes nothing; below it, it also
+lowers the bar `_determine_cutoff_index` judges a tail against, so a compaction
+whose tail would still be over the ceiling is refused rather than paid for.
+With no advertised ceiling, upstream's trigger is passed through untouched.
+Pinned in `tests/middleware/test_prompt_ceiling.py`.
 """
 
 from __future__ import annotations
@@ -97,7 +110,7 @@ this floor stands in, so the ceiling still leaves the server room to generate
 rather than sitting at the wall where `prompt_len >= max_seq_len` refuses
 (`vaayu/server/stopping.py:29`, handoff §5). A backstop value, not a tuned one: in
 the common path the role's own cap (coder 2,000, planner/tester 1,500, reviewer
-800) is used instead.
+4,000 since OPEN-216) is used instead.
 """
 
 
@@ -122,6 +135,24 @@ class PromptTooLong(RuntimeError):
             f"{ceiling:,}-token ceiling (the endpoint window minus reserved "
             f"output). Compaction could not shed enough, so it was not sent."
         )
+
+
+def _hard_ceiling_for(max_seq_len: Any, output_reserve: Any) -> int | None:
+    """`max_seq_len - output_reserve`: the largest prompt that still leaves the
+    server room to generate.
+
+    None when there is no wall to hold to (no advertised ceiling) or the reserve
+    would swallow the whole window. A missing reserve falls back to
+    `DEFAULT_OUTPUT_RESERVE`. A module function because the constructor needs it
+    before the instance holds either number (OPEN-222's trigger clause).
+    """
+    if not isinstance(max_seq_len, int) or isinstance(max_seq_len, bool) or max_seq_len <= 0:
+        return None
+    reserve = output_reserve
+    if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve <= 0:
+        reserve = DEFAULT_OUTPUT_RESERVE
+    ceiling = max_seq_len - reserve
+    return ceiling if ceiling > 0 else None
 
 
 SUMMARY_MIDDLEWARE_NAME = "SummarizationMiddleware"
@@ -156,6 +187,23 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
         output_reserve: int | None = None,
         **kwargs: Any,
     ) -> None:
+        # OPEN-222: the ceiling is also a trigger clause, OR-ed with upstream's.
+        # The 0.85 trigger alone sits ABOVE the ceiling whenever the reserve is
+        # over 0.15 x window, and a request between the two then skipped
+        # compaction and raised PromptTooLong. `ceiling + 1` because
+        # `_enforce_ceiling` refuses `size > ceiling`: the smallest request it
+        # refuses is the smallest one that compacts. Above the 0.85 trigger the
+        # clause never fires first, so it changes nothing there.
+        ceiling = _hard_ceiling_for(max_seq_len, output_reserve)
+        if ceiling is not None:
+            trigger = kwargs.get("trigger")
+            if trigger is None:
+                clauses = []
+            elif isinstance(trigger, list):
+                clauses = list(trigger)
+            else:
+                clauses = [trigger]
+            kwargs["trigger"] = [*clauses, ("tokens", ceiling + 1)]
         super().__init__(model, backend=backend, **kwargs)
         self.role = role
         self.usage = usage
@@ -170,18 +218,9 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
     def _hard_ceiling(self) -> int | None:
         """The largest prompt that still leaves the server room to generate.
 
-        `max_seq_len - output_reserve`, or None when there is no wall to hold to
-        (no advertised ceiling) or the reserve would swallow the whole window. A
-        None reserve falls back to `DEFAULT_OUTPUT_RESERVE`.
+        See `_hard_ceiling_for`.
         """
-        wall = self.max_seq_len
-        if not isinstance(wall, int) or isinstance(wall, bool) or wall <= 0:
-            return None
-        reserve = self.output_reserve
-        if not isinstance(reserve, int) or isinstance(reserve, bool) or reserve <= 0:
-            reserve = DEFAULT_OUTPUT_RESERVE
-        ceiling = wall - reserve
-        return ceiling if ceiling > 0 else None
+        return _hard_ceiling_for(self.max_seq_len, self.output_reserve)
 
     def _enforce_ceiling(self, request: Any) -> None:
         """Raise `PromptTooLong` when this request, counted the way the trigger
@@ -338,7 +377,9 @@ def build_summarizer(
     `compute_summarization_defaults`, same summary prompt, and the same
     `trim_tokens_to_summarize=None` that factory passes (its parameter
     default, which disables the pre-summary trim the CLASS default would
-    apply). Nothing here is a restated literal.
+    apply). Nothing here is a restated literal. The one difference: given a
+    `max_seq_len`, the class adds the pre-send ceiling to that trigger
+    (OPEN-222, see the module docstring).
     """
     defaults = compute_summarization_defaults(model)
     return TailAwareSummarizationMiddleware(

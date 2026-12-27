@@ -20,6 +20,12 @@ applies to every planning run on every model instead of when a model
 chooses to open a file. The planner therefore indexes no skills at all
 (see create_planner_agent); the coder and tester still index the full
 corpus, being single agents doing one job.
+
+At `[agent] ponytail` full and ultra, the architect stage also carries
+rudra.ponytail.ARCHITECT_RULES, and at ultra the clarify stage carries
+CLARIFY_PUSHBACK or CLARIFY_IN_SCOPE: methodology adapted from Ponytail
+(https://github.com/DietrichGebert/ponytail, MIT, Copyright (c) 2026
+DietrichGebert), inlined for the same reason (OPEN-216).
 """
 
 from __future__ import annotations
@@ -65,6 +71,7 @@ from rudra.middleware import (
 )
 from rudra.permissions import run_with_approvals
 from rudra.permissions.interrupts import narrow_interrupt_on
+from rudra.ponytail import ARCHITECT_RULES, CLARIFY_IN_SCOPE, CLARIFY_PUSHBACK, is_on, level_of
 from rudra.tools.interaction_tools import create_interaction_tools
 from rudra.trace.stream import StreamState, is_rudra_refusal, message_is_error
 
@@ -369,6 +376,7 @@ def build_planner_prompt(
     usage: Any = None,
     can_read: bool = True,
     stable_head: bool = False,
+    ponytail: str = "off",
 ) -> str:
     """The system prompt for one planning stage (S10b.1).
 
@@ -430,8 +438,13 @@ def build_planner_prompt(
         prompt += (
             _CLARIFY_CAN_ASK.format(max_questions=max_questions) if can_ask else _CLARIFY_UNATTENDED
         )
+        # OPEN-216: ultra's "question the request", chosen by the same can_ask.
+        if ponytail == "ultra":
+            prompt += CLARIFY_PUSHBACK if can_ask else CLARIFY_IN_SCOPE
     elif stage == "architect":
         prompt += _ARCHITECT_BODY
+        if is_on(ponytail):
+            prompt += ARCHITECT_RULES
     else:
         prompt += _BREAKDOWN_BODY
 
@@ -924,6 +937,7 @@ def create_planner_agent(
         usage=usage,
         can_read=can_read,
         stable_head=stable_head,
+        ponytail=level_of(cfg),
     )
     if turn_blocks_out is not None:
         turn_blocks_out.append(

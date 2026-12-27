@@ -292,13 +292,13 @@ Rudra adds a few of its own:
 Things worth knowing before you rely on it.
 
 **Review is advisory, and only the deterministic gate decides anything.** The reviewer
-runs once at the end, prints what it found, and blocks nothing. That is deliberate — an
-LLM verdict does not decide completion here — but it means its findings are yours to
-read and act on, not something Rudra has already handled.
-
-**The reviewer sees nothing on a brand-new project.** Its pass reads `git diff`, which
-shows changes to *tracked* files — so on a fresh repo, where everything is new and
-untracked, it reports nothing, and the summary gives no hint that it did.
+runs once at the end and blocks nothing. It is shown every file the run wrote or
+changed, reads the code around them, and reports bugs, risks, missing tests and code
+that could be cut. Each finding says what the code is, what the problem is, the fix,
+and what happens if you skip it. The report is printed and saved as
+`.rudra/run/logs/review-<run-id>.md`. An LLM verdict does not decide completion here,
+so its findings are yours to read and act on, not something Rudra has already handled.
+`[agent] ponytail = "off"` brings back the shorter review.
 
 **Under `--auto` alone, Rudra writes code it cannot check.** Every verification stage
 except the syntax check and the stub scan is a command, and commands are denied in

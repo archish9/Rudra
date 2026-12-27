@@ -1,0 +1,148 @@
+"""`rudra audit` reads the permission log back by run (OPEN-215).
+
+The report itself is tested in test_permissions_audit_report.py; these tests
+pin which run the command picks, what it prints when there is nothing to
+show, and its exit codes.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from rudra.cli import app
+
+runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _audit_is_registered():
+    """A safety rail, not style. Until `audit` is registered,
+    TaskOrCommandGroup reads an unknown first word as a task prompt, so
+    `rudra audit -d X` would start a real agent run. Fail before invoking."""
+    from typer.main import get_command
+
+    assert "audit" in get_command(app).commands, "rudra audit is not registered"
+
+
+def _line(
+    decision: str,
+    tool: str,
+    arg: str | None,
+    *,
+    source: str,
+    rule: str | None = None,
+    mode: str = "ask",
+    run: str | None = "r1",
+    ts: str = "2026-12-27T14:03:00.000000Z",
+) -> str:
+    entry = {
+        "ts": ts,
+        "tool": tool,
+        "arg": arg,
+        "rule": rule,
+        "mode": mode,
+        "decision": decision,
+        "source": source,
+    }
+    if run is not None:
+        entry["run"] = run
+    return json.dumps(entry)
+
+
+def _log(project: Path, lines: list[str]) -> None:
+    logs = project / ".rudra" / "run" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "permissions.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _audit(project, *args):
+    return runner.invoke(app, ["audit", "--project-dir", str(project), *args])
+
+
+def _three_groups(project):
+    _log(
+        project,
+        [
+            _line("deny", "write_file", ".env", source="deny", rule="write_file:.env", run="r1"),
+            _line("reject", "execute", "git push origin main", source="prompt", run="r2"),
+            _line(
+                "allow", "execute", "pytest -q", source="allow", rule="execute:pytest*", run=None
+            ),
+        ],
+    )
+
+
+def test_bare_audit_shows_the_last_run_only(tmp_path):
+    _three_groups(tmp_path)
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    assert "Last run r2" in result.output
+    assert "You rejected (1)" in result.output
+    assert ".env" not in result.output
+    assert "1 decision not tied to a run" in result.output
+
+
+def test_run_selects_one_run(tmp_path):
+    _three_groups(tmp_path)
+    result = _audit(tmp_path, "--run", "r1")
+    assert result.exit_code == 0
+    assert "Run r1" in result.output
+    assert ".env" in result.output
+    assert "git push" not in result.output
+
+
+def test_all_shows_every_run_then_the_lines_with_no_run(tmp_path):
+    _three_groups(tmp_path)
+    out = _audit(tmp_path, "--all").output
+    assert out.index("Run r1") < out.index("Run r2") < out.index("Not tied to a run")
+
+
+def test_an_unknown_run_lists_the_ten_newest(tmp_path):
+    _log(
+        tmp_path,
+        [_line("allow", "execute", "x", source="allow", run=f"run-{i:02d}") for i in range(1, 13)],
+    )
+    result = _audit(tmp_path, "--run", "nope")
+    assert result.exit_code == 1
+    assert "No decisions recorded for run" in result.output
+    assert "run-12" in result.output and "run-03" in result.output
+    assert "run-02" not in result.output and "run-01" not in result.output
+
+
+def test_a_missing_log_says_so_and_creates_nothing(tmp_path):
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    assert "No permission decisions recorded" in result.output
+    assert not (tmp_path / ".rudra").exists()
+
+
+def test_a_log_with_no_run_ids_points_at_all(tmp_path):
+    _log(tmp_path, [_line("deny", "execute", "x", source="deny", rule="execute:x", run=None)])
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    # The sentence holds the tmp path, so the 80-column console wraps it.
+    assert "is tied to a run yet" in " ".join(result.output.split())
+
+
+def test_a_corrupt_line_is_counted_not_fatal(tmp_path):
+    _log(tmp_path, [_line("allow", "execute", "x", source="allow", run="r1"), "{bad"])
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    assert "1 line could not be read" in result.output
+
+
+def test_run_and_all_together_is_a_usage_error(tmp_path):
+    assert _audit(tmp_path, "--run", "r1", "--all").exit_code == 2
+
+
+def test_emoji_codes_print_as_written(tmp_path):
+    """The CLI console has emoji on, and escape() leaves `:name:` alone."""
+    arg = 'git commit -m ":sparkles: add" && python -c "print(x[1:100:2])"'
+    _log(tmp_path, [_line("reject", "execute", arg, source="prompt", run="r1")])
+    output = " ".join(_audit(tmp_path).output.split())
+    assert ":sparkles:" in output and "[1:100:2]" in output
+    assert "\u2728" not in output and "\U0001f4af" not in output

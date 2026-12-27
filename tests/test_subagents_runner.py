@@ -110,6 +110,39 @@ async def test_the_last_non_empty_message_wins(monkeypatch, patched):
     assert result.text == "the answer"
 
 
+def cut(text, finish_reason="length"):
+    """A reply an output cap cut off, as the provider reports it (OPEN-190)."""
+    return AIMessage(content=text, response_metadata={"finish_reason": finish_reason})
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
+async def test_a_final_reply_cut_off_by_the_output_cap_is_marked(
+    monkeypatch, patched, finish_reason
+):
+    """OPEN-227: a reply cut at the cap ends the invocation normally, so
+    nothing but this flag tells the caller its text stops mid-sentence."""
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of({"messages": [ai("reading"), cut("The tests pass", finish_reason)]}),
+    )
+    result = await run_subagent("reviewer", "go", context=patched)
+    assert result.text == "The tests pass"
+    assert result.truncated is True
+
+
+async def test_a_cut_reply_followed_by_a_finished_one_is_not_marked(monkeypatch, patched):
+    """The flag is about the text the result carries, not about any call."""
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of({"messages": [cut("half a thought"), ai("Verdict: Looks good.")]}),
+    )
+    result = await run_subagent("reviewer", "go", context=patched)
+    assert result.text == "Verdict: Looks good."
+    assert result.truncated is False
+
+
 async def test_a_build_failure_is_reported_not_raised(monkeypatch, patched):
     def boom(spec, context, task="", **kw):
         raise RuntimeError("no provider package installed")
@@ -995,6 +1028,33 @@ def test_only_the_last_sentence_decides():
 def test_a_long_final_sentence_is_a_summary_not_a_hand_off():
     long_tail = "Let me " + "and ".join(["describe the change "] * 20) + "."
     assert runner.announces_continuation(long_tail) is False
+
+
+# OPEN-216 (design §5.3): the coder opens its reply with `Left out: ...`. With no
+# full stop that line ran into the next sentence, because _final_sentence joins
+# lines with a space: the first case below judged False on 2026-12-23.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Left out: nothing\nLet me check the project structure.",
+        "Left out: nothing.\nLet me check the project structure.",
+        "**Left out:** nothing\nI wrote app.py. I'll also update database.py.",
+        "I'll also update database.py.\nLeft out: nothing",  # the line placed LAST
+        # OPEN-220: one line, and markup around the colon.
+        "Left out: nothing. Let me check the project structure.",
+        "**Left out**: nothing\nLet me check the project structure.",
+        "## Left out: nothing\nLet me check the project structure.",
+    ],
+)
+def test_a_left_out_line_never_hides_a_continuation(text):
+    assert runner.announces_continuation(text) is True
+
+
+@pytest.mark.parametrize(
+    "text", ["Left out: nothing\nI wrote app.py.", "Left out: nothing. I created app.py."]
+)
+def test_a_left_out_line_does_not_make_a_report_a_continuation(text):
+    assert runner.announces_continuation(text) is False
 
 
 def test_the_common_hand_off_shapes_fire():

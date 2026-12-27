@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from deepagents import create_deep_agent
 from deepagents.middleware.filesystem import FilesystemMiddleware
 
+from rudra import ponytail
 from rudra.context.budget import evict_kwargs, execute_kwargs, resolve_advertised
 from rudra.facts import facts_block
 
@@ -341,7 +342,13 @@ def _static_prompt_for(spec: RudraSubagent, context: Any) -> str:
     # assembly. Only the specs whose rules ask for the anchor read
     # project_path, so a stand-in context without one still builds a
     # reviewer.
+    #
+    # OPEN-216: the run's `[agent] ponytail` level picks which of the spec's two
+    # rendered prompts this is. The level is fixed for the run, so the head stays
+    # byte-identical across its dispatches. A context with no cfg reads "off".
     prompt = spec.system_prompt
+    if spec.ponytail_prompt and ponytail.is_on(ponytail.level_of(getattr(context, "cfg", None))):
+        prompt = spec.ponytail_prompt
     if PROJECT_PATH_TOKEN in prompt:
         prompt = prompt.replace(PROJECT_PATH_TOKEN, str(context.project_path))
     return prompt

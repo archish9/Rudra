@@ -199,7 +199,7 @@ but stdin is not a TTY.
 Under `--auto`, commands are off unless you pass `--allow-shell`. The denial message says so, and the audit log records it as `source: "auto-shell"`:
 
 ```bash
-cat .rudra/run/logs/permissions.jsonl
+rudra audit
 ```
 
 Rudra confines file writes to your project whatever the model asks; a shell command isn't confined, and in an unattended run nobody reads it first. See [Permissions](09-permissions.md#running-unattended).
@@ -209,8 +209,10 @@ Rudra confines file writes to your project whatever the model asks; a shell comm
 Every denial is logged with the rule that fired:
 
 ```bash
-grep '"decision":"deny"' .rudra/run/logs/permissions.jsonl
+rudra audit
 ```
+
+Each blocked call is listed with the rule that fired: "blocked by your rule" for one of yours, "blocked by built-in rule" for the floor. `rudra audit --run <id>` shows an earlier run.
 
 `source` tells you where it came from — `floor` for the built-in rules, `deny` for one of yours, `auto-shell` for the unattended-command rule, `auto-mcp` for the unattended-MCP one, `mode-default` for plan mode.
 
@@ -765,7 +767,7 @@ written, and by the run itself rather than by you:
 
 ```bash
 ls .rudra/run/logs/
-# meta.json  debug-<run-id>.jsonl  usage.json  verify.log  permissions.jsonl
+# meta.json  debug-<run-id>.jsonl  usage.json  verify.log  permissions.jsonl  review-<run-id>.md
 ```
 
 `meta.json` is written when the run starts and answers the first four

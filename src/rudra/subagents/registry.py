@@ -11,6 +11,7 @@ something it cannot do.
 
 from __future__ import annotations
 
+from rudra import ponytail
 from rudra.subagents.spec import RudraSubagent
 
 _READ_ONLY_FS: tuple[str, ...] = ("ls", "read_file", "glob", "grep")
@@ -441,6 +442,24 @@ Only your final message reaches the caller. Put the findings in it.
 Stop after reporting. Your findings are advisory -- they do not block anything.
 """
 
+# OPEN-216 (design §5.4): the review at ponytail full and ultra. Rudra's own
+# head and tool contract around Ponytail's adapted review method. The tools are
+# unchanged -- the reviewer still cannot write because they are never registered.
+_PONYTAIL_REVIEWER_PROMPT = f"""You are a code reviewer for Rudra.
+
+Your job: review what this run changed like the senior developer who will be
+paged when it breaks, and report what you find. You do NOT fix anything.
+
+## YOU CANNOT EDIT
+You have no write, edit, delete, or shell tools. This is deliberate. Do not
+ask for them and do not describe patches as if you had applied them. You
+cannot run the code or its tests: you read it.
+
+{ponytail.REVIEWER_METHOD}
+## STOP CONDITION
+Stop after reporting. Your findings are advisory -- they do not block anything.
+"""
+
 _GENERAL_PURPOSE_PROMPT = """You are a research assistant for Rudra.
 
 Your job: answer open-ended questions about this codebase by reading it.
@@ -495,6 +514,14 @@ CODER = RudraSubagent(
     # The one agent that both writes code and might need an outside service
     # while writing it (Step 13, S13.5).
     wants_mcp=True,
+    # OPEN-216: Ponytail's method in place of _CODER_METHOD at full and ultra.
+    # Everything else in the prompt is the same template, so the two can only
+    # differ in the method block.
+    ponytail_prompt=_CODER_PROMPT.format(
+        path_rules=_rules_for(_WRITER_FS),
+        coder_method=ponytail.CODER_METHOD,
+        finish_rules=_FINISH_RULES,
+    ),
 )
 
 TESTER = RudraSubagent(
@@ -514,6 +541,12 @@ TESTER = RudraSubagent(
     wants_tree=True,
     wants_compaction=True,
     wants_memory=True,
+    # OPEN-216: the test-quality rule appended to the method at full and ultra.
+    ponytail_prompt=_TESTER_PROMPT.format(
+        path_rules=_rules_for(_TESTER_FS),
+        tester_method=_TESTER_METHOD + ponytail.TESTER_RULE,
+        finish_rules=_FINISH_RULES,
+    ),
 )
 
 REVIEWER = RudraSubagent(
@@ -528,6 +561,7 @@ REVIEWER = RudraSubagent(
     # invariant its missing filesystem tools exist to hold (U.17).
     wants_mcp=True,
     mcp_readonly=True,
+    ponytail_prompt=_PONYTAIL_REVIEWER_PROMPT,
 )
 
 # The name is load-bearing. deepagents adds its own `general-purpose`

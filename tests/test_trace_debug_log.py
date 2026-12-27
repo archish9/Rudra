@@ -281,3 +281,19 @@ def test_detaching_nothing_is_not_an_error(tmp_path: Path, detached):
     from rudra.trace.debug import detach_debug_logging
 
     detach_debug_logging(None)
+
+
+def test_old_reviews_are_pruned_to_twenty(tmp_path: Path) -> None:
+    """OPEN-216: review-<run id>.md files share the debug logs' retention."""
+    import os
+
+    from rudra.trace.debug import prune_debug_logs
+
+    for i in range(25):
+        path = tmp_path / f"review-{i:02}.md"
+        path.write_text("x", encoding="utf-8")
+        os.utime(path, (i, i))
+    kept = prune_debug_logs(tmp_path, pattern="review-*.md")
+    assert len(kept) == 20
+    assert not (tmp_path / "review-00.md").exists()
+    assert (tmp_path / "review-24.md").exists()

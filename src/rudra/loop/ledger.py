@@ -82,6 +82,11 @@ class Task:
     # so `attempts` alone no longer says how many gates the task drew; this
     # is the rest of that count, and a list for `halts`' reason.
     dependency_gates: tuple[str, ...] = ()
+    # What each coder invocation on this task said it deliberately did not
+    # build: the value of its reply's first `Left out:` line, in order (OPEN-216,
+    # design §5.3). Append-only for `halts`' reason (§8a shape 4). Its reader is
+    # the end-of-run summary, never a model, so it is not folded into `note`.
+    left_out: tuple[str, ...] = ()
     # Whether the attempt that ran the fix budget out was converging, as
     # loop/bounds.py::convergence reads it: "converging", "not converging",
     # "unreadable", or "" when the task did not end that way (OPEN-160). A
@@ -337,6 +342,7 @@ class Ledger:
                 halts=tuple(entry.get("halts", ())),
                 run_errors=tuple(entry.get("run_errors", ())),
                 dependency_gates=tuple(entry.get("dependency_gates", ())),
+                left_out=tuple(entry.get("left_out", ())),
                 convergence=entry.get("convergence", ""),
                 context_overflows=entry.get("context_overflows", 0),
                 unblocks=entry.get("unblocks", ""),

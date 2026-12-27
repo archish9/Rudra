@@ -234,7 +234,7 @@ rudra --auto "add type hints to utils.py"
 - **Commands stay off** unless you add `--allow-shell`. Writes are confined to your project; a shell command isn't, and nobody is reading it before it runs. Since running your tests *is* a command, `--auto` on its own writes code it cannot check — pair the flags if you want it verified.
 - **A small deny floor always applies**, in every mode — no writing into `.git/`, no `rm -rf /`.
 
-Every gated decision lands in `.rudra/run/logs/permissions.jsonl`, so an unattended run leaves a record of what it was allowed to do.
+Every gated decision lands in `.rudra/run/logs/permissions.jsonl`, so an unattended run leaves a record of what it was allowed to do — `rudra audit` reads it back.
 
 ### Letting it check its own work
 

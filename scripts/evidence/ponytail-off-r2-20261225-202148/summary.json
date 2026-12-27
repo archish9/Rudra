@@ -1,0 +1,145 @@
+{
+  "label": "ponytail-off-r2",
+  "timestamp": "20261225-202148",
+  "stable_prompt_head_requested": true,
+  "repeat": 1,
+  "request": "Build a small Python package called `unitbox`, a command-line unit converter.\n\nRequirements:\n- A core module holding a registry that maps each supported unit to how it\n  converts to its category's base unit, and a `convert(value, from_unit, to_unit)`\n  function that converts within one category and raises a clear error when the\n  two units are in different categories or either unit is unknown.\n- Support three categories: temperature (celsius, fahrenheit, kelvin \u2014 note these\n  are affine, not simple ratios), length (meter, kilometer, mile, foot), and mass\n  (gram, kilogram, pound).\n- A command-line entry point `unitbox` registered via `[project.scripts]` in\n  pyproject.toml that takes `VALUE FROM TO`, prints the converted value, and exits\n  non-zero with a message on bad input.\n- pytest tests that cover: a known conversion in each category, the round-trip\n  property (convert a value across and back returns the original within\n  tolerance), a cross-category conversion error, and an unknown-unit error.\n- A minimal `pyproject.toml` so the package installs, the console script works,\n  and the tests run.\n\nMake the tests pass.",
+  "runs": [
+    {
+      "run": {
+        "wall_seconds": 5813.15,
+        "suspended_seconds": 0.0,
+        "counted_seconds": 5813.381
+      },
+      "roles": {
+        "coder": {
+          "calls": 13,
+          "seconds": 2330.162,
+          "input_tokens": 87772,
+          "output_tokens": 3898,
+          "cached_input_tokens": 73780,
+          "cache_reads": 13,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        },
+        "planner": {
+          "calls": 6,
+          "seconds": 2244.314,
+          "input_tokens": 19888,
+          "output_tokens": 3981,
+          "cached_input_tokens": 6532,
+          "cache_reads": 6,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 3
+        },
+        "reviewer": {
+          "calls": 1,
+          "seconds": 40.425,
+          "input_tokens": 2657,
+          "output_tokens": 10,
+          "cached_input_tokens": 7,
+          "cache_reads": 1,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        },
+        "summariser": {
+          "calls": 0,
+          "seconds": 0.0,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cached_input_tokens": null,
+          "cache_reads": null,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": null,
+          "distinct_system_digests": 1
+        },
+        "tester": {
+          "calls": 6,
+          "seconds": 895.876,
+          "input_tokens": 48424,
+          "output_tokens": 1413,
+          "cached_input_tokens": 39727,
+          "cache_reads": 6,
+          "compactions": 0,
+          "retries": 0,
+          "exhaustions": 0,
+          "failure_rate": 0.0,
+          "distinct_system_digests": 1
+        }
+      },
+      "batching": {
+        "https://a.taila2bfc0.ts.net/v1": {
+          "max_seq_len": 32768,
+          "ceiling_source": "data.0.max_seq_len",
+          "concurrency": 1
+        }
+      },
+      "flags": {
+        "stable_prompt_head": true,
+        "window_from_server": true,
+        "ponytail": "off"
+      },
+      "models": {
+        "planner": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "tester": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "coder": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "default": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        },
+        "reviewer": {
+          "provider": "vaayu",
+          "model": "vaayu",
+          "base_url": "https://a.taila2bfc0.ts.net/v1"
+        }
+      },
+      "ledger": {
+        "tasks_done": 4,
+        "tasks_blocked": 0,
+        "attempts": 5
+      },
+      "files_touched_empty_on_done": 0,
+      "archived": true,
+      "archive_path": "/Users/archishpatel/.local/state/rudra/runs/ponytail-off-r2-run0-ea80ab32/93a890a4bad5",
+      "label": "ponytail-off-r2",
+      "repeat_index": 0,
+      "stable_prompt_head_requested": true,
+      "ponytail_requested": "off",
+      "project_lines": 336,
+      "return_code": 0,
+      "project_dir": "/Users/archishpatel/rudra-ab/ponytail-off-r2-run0",
+      "console_log": "/Users/archishpatel/Documents/ai-ml/God's-Stack/Rudra/scripts/out/baseline-ponytail-off-r2-20261225-202148-run0.console.log"
+    }
+  ],
+  "wall_seconds_spread": {
+    "n": 1,
+    "min": 5813.15,
+    "max": 5813.15,
+    "mean": 5813.15,
+    "range": 0.0
+  }
+}

@@ -68,11 +68,15 @@ def test_vaayu_caps_the_coder_at_two_thousand() -> None:
     assert _emitted(kwargs) == 2000
 
 
-def test_vaayu_caps_the_reviewer_lower_than_the_coder() -> None:
-    v = PROVIDERS["vaayu"]
-    assert _emitted(v.build_kwargs(_settings(), role="reviewer")) < _emitted(
-        v.build_kwargs(_settings(), role="coder")
-    )
+@pytest.mark.parametrize("provider", ["vaayu", "openai_compatible"])
+def test_the_reviewer_cap_fits_twenty_findings_on_both_self_hosted_providers(provider) -> None:
+    """OPEN-216 reverses the old reviewer < coder pin on purpose (design §5.4).
+
+    The audit-style review's four-part findings run ~80-110 words each, so the
+    800 it had ended after three or four. Replies under the old prompt were 35-90
+    output tokens, so 4000 does not bind at `ponytail = "off"`.
+    """
+    assert _emitted(PROVIDERS[provider].build_kwargs(_settings(), role="reviewer")) == 4000
 
 
 def test_the_default_role_cap_is_generous_because_agents_md_outlives_the_run() -> None:

@@ -95,3 +95,29 @@ async def test_cap_one_stays_serial(wired: Path, monkeypatch: pytest.MonkeyPatch
         assert _should_parallelize(ctx) is False
     finally:
         await agent.close()
+
+
+async def test_both_gates_stamp_the_runs_session_id(
+    wired: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from rudra.agent.main_agent import create_main_agent
+    from rudra.permissions.rules import Decision
+
+    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_hints", lambda cfg, **_k: {})
+    agent = await create_main_agent(wired, "task")
+    try:
+        _, wt_gate = agent._loop_context.reroot(wired.parent / "wt-sample")
+        for gate in (agent.gate, wt_gate):
+            gate.audit.record(
+                "write_file",
+                "a.py",
+                Decision("allow", None, "mode-default"),
+                mode="auto",
+                outcome="allow",
+            )
+            last = gate.audit.path.read_text(encoding="utf-8").splitlines()[-1]
+            assert json.loads(last)["run"] == agent.session_id
+    finally:
+        await agent.close()

@@ -1,0 +1,89 @@
+{
+  "facts": {
+    "package_name": {
+      "value": "unitbox",
+      "why": "The request explicitly names the package \"unitbox\"",
+      "source": "inferred"
+    },
+    "language": {
+      "value": "Python",
+      "why": "The request specifies pyproject.toml, pytest, and Python console scripts",
+      "source": "inferred"
+    },
+    "categories": {
+      "value": "temperature (celsius, fahrenheit, kelvin), length (meter, kilometer, mile, foot), mass (gram, kilogram, pound)",
+      "why": "The request lists these three categories with their specific units",
+      "source": "inferred"
+    },
+    "base_units": {
+      "value": "celsius for temperature, meter for length, gram for mass",
+      "why": "The request says the registry maps units to \"its category's base unit\" \u2014 these are the conventional base units for each category",
+      "source": "inferred"
+    },
+    "temperature_conversion_type": {
+      "value": "affine (offset + scale, not simple ratio)",
+      "why": "The request explicitly notes \"these are affine, not simple ratios\"",
+      "source": "inferred"
+    },
+    "cli_interface": {
+      "value": "unitbox VALUE FROM TO \u2014 prints result, exits non-zero with message on bad input",
+      "why": "The request specifies the CLI entry point and its behavior",
+      "source": "inferred"
+    },
+    "entry_point_mechanism": {
+      "value": "[project.scripts] in pyproject.toml",
+      "why": "The request specifies this mechanism for registering the console script",
+      "source": "inferred"
+    },
+    "test_framework": {
+      "value": "pytest",
+      "why": "The request explicitly requires pytest tests",
+      "source": "inferred"
+    },
+    "test_coverage": {
+      "value": "one known conversion per category, round-trip property, cross-category error, unknown-unit error",
+      "why": "The request lists these four test cases explicitly",
+      "source": "inferred"
+    },
+    "core_module_responsibilities": {
+      "value": "registry mapping units to conversion factors, convert(value, from_unit, to_unit) function, error on cross-category or unknown units",
+      "why": "The request specifies the internal structure of the core module",
+      "source": "inferred"
+    },
+    "config_format": {
+      "value": "pyproject.toml",
+      "why": "The request specifies pyproject.toml for package installation, console script, and test running",
+      "source": "inferred"
+    },
+    "success_criterion": {
+      "value": "pytest tests pass",
+      "why": "The request ends with \"Make the tests pass\"",
+      "source": "inferred"
+    },
+    "layout": {
+      "value": "src/unitbox/core.py holds the registry and convert() function. src/unitbox/__init__.py exposes convert. src/unitbox/cli.py holds the main() for the console script. tests/test_unitbox.py holds pytest tests. pyproject.toml at root.",
+      "why": "The request explicitly asks for a \"core module\" with registry and convert(), plus a separate CLI entry point. Splitting CLI from core makes each testable in isolation. The __init__.py is minimal \u2014 just re-exports convert for clean public API.",
+      "source": "inferred"
+    },
+    "registry_structure": {
+      "value": "Each unit maps to a tuple (offset, scale) where value_in_base = (value - offset) * scale. Temperature uses non-zero offsets; linear units use offset=0.",
+      "why": "Unified affine formula handles both linear and temperature conversions without special cases. Temperature: celsius=(0,1), fahrenheit=(32,5/9), kelvin=(-273.15,1). Linear: meter=(0,1), kilometer=(0,0.001), etc.",
+      "source": "inferred"
+    },
+    "error_handling": {
+      "value": "Custom UnitboxError base class, with UnitNotFoundError and CategoryMismatchError subclasses. CLI catches exceptions and prints message to stderr, exits 1.",
+      "why": "Specific exception types let tests assert on error kind. Descriptive messages satisfy \"clear error\" requirement. CLI exits non-zero as requested.",
+      "source": "inferred"
+    },
+    "test_strategy": {
+      "value": "Four test functions: test_known_conversion_per_category (one per temp/length/mass), test_round_trip (convert and back within tolerance), test_cross_category_error (assert raises CategoryMismatchError), test_unknown_unit_error (assert raises UnitNotFoundError).",
+      "why": "Matches the four test cases the request explicitly requires. Round-trip uses tolerance because floating-point arithmetic is inexact.",
+      "source": "inferred"
+    },
+    "pyproject_toml_structure": {
+      "value": "[project] with name, version, requires-python. [project.scripts] with unitbox = \"unitbox.cli:main\". [tool.pytest.ini_options] for test discovery.",
+      "why": "Minimal configuration that satisfies all three requirements: installable package, working console script, runnable tests. No build backend specified means pip uses default (setuptools).",
+      "source": "inferred"
+    }
+  }
+}

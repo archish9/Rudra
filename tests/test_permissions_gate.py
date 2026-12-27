@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -9,7 +10,7 @@ from rich.console import Console
 
 from rudra.config.loader import build_config, reset_config
 from rudra.permissions import Gate, build_gate, disabled_floor_notice, stdin_is_interactive
-from rudra.permissions.rules import MUTATING_TOOLS
+from rudra.permissions.rules import MUTATING_TOOLS, Decision
 
 
 @pytest.fixture(autouse=True)
@@ -150,3 +151,13 @@ def test_build_gate_reuses_a_grants_object_it_is_given(tmp_path):
     assert gate.grants is grants
     assert gate.engine.grants is grants
     assert gate.engine.decide("write_file", {"file_path": "a.py"}).effect == "allow"
+
+
+def test_build_gate_hands_its_run_id_to_the_audit_log(tmp_path):
+    gate = build_gate(build_config(tmp_path), tmp_path, run_id="abc123def456")
+    gate.audit.record(
+        "write_file", "a.py", Decision("allow", None, "mode-default"), mode="auto", outcome="allow"
+    )
+    log = tmp_path / ".rudra" / "run" / "logs" / "permissions.jsonl"
+    (line,) = log.read_text(encoding="utf-8").splitlines()
+    assert json.loads(line)["run"] == "abc123def456"

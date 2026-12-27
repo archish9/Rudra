@@ -34,6 +34,7 @@ from rudra.config.schema import (
     RESERVED_SECTIONS,
     VALID_MEMORY_BACKENDS,
     VALID_MODES,
+    VALID_PONYTAIL_LEVELS,
     VALID_PROVIDERS,
     AgentConfig,
     CompatConfig,
@@ -75,6 +76,7 @@ _AGENT_KEYS = frozenset(
         "stream_out_of_graph",
         "window_from_server",
         "stable_prompt_head",
+        "ponytail",
     }
 )
 _PERMISSION_KEYS = frozenset({"mode", "allow", "deny", "floor_disable"})
@@ -268,6 +270,17 @@ def validate(
         raise ConfigError(
             "summary_max_tokens in [agent] must be a whole number of 0 or more, "
             f"got {summary_cap!r}."
+        )
+
+    # OPEN-216: a string enum, refused the way permissions.mode is below. A
+    # non-string (`ponytail = true`, as if it were an on/off switch) is refused
+    # by the same membership test, with the same message.
+    level = agent.get("ponytail", "ultra")
+    if not isinstance(level, str) or level not in VALID_PONYTAIL_LEVELS:
+        raise ConfigError(
+            f"Unknown ponytail level {level!r} "
+            f"({_where(provenance, sources, 'agent.ponytail')}). "
+            f"Valid levels: {', '.join(VALID_PONYTAIL_LEVELS)}."
         )
 
     permissions = merged.get("permissions", {})
@@ -682,6 +695,7 @@ def build_config(
             stream_out_of_graph=bool(merged.get("agent", {}).get("stream_out_of_graph", True)),
             window_from_server=bool(merged.get("agent", {}).get("window_from_server", True)),
             stable_prompt_head=bool(merged.get("agent", {}).get("stable_prompt_head", True)),
+            ponytail=str(merged.get("agent", {}).get("ponytail", "ultra")),
         ),
         permissions=PermissionsConfig(
             mode=permissions.get("mode", "ask"),

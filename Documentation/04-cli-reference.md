@@ -16,6 +16,7 @@ Everything `rudra` accepts. It's a short list — that's deliberate.
 - [`rudra memory`](#rudra-memory)
 - [`rudra decide`](#rudra-decide)
 - [`rudra log`](#rudra-log)
+- [`rudra audit`](#rudra-audit)
 - [Commands that no longer exist](#commands-that-no-longer-exist)
 
 ---
@@ -662,6 +663,28 @@ It reads `.rudra/run/transcripts/`, which keeps the newest 20 runs. Payloads wer
 
 It exits **1** when the project has no transcripts or the `--run` id is unknown, and lists
 the known runs in that case.
+
+---
+
+## `rudra audit`
+
+Show what the permission gate blocked, what you rejected, and what it allowed.
+
+```bash
+rudra audit                   # the last run in this project
+rudra audit --run <id>        # one run (the id rudra log lists)
+rudra audit --all             # every recorded decision, grouped by run
+```
+
+It reads `.rudra/run/logs/permissions.jsonl`. Each blocked or rejected call is listed with
+its time, tool and argument, and a blocked call also shows the rule that fired: "blocked by
+your rule" for one of yours, "blocked by built-in rule" for the floor. Approvals and allowed
+calls are counted per tool. Decisions from `rudra verify`, and from Rudra versions that did
+not yet record a run id, are not part of any run and appear only under `--all`. A line that
+cannot be read is skipped and counted. It creates nothing and needs no model.
+
+It exits **0** when it printed a report or there was nothing to report, and **1** when the
+`--run` id is unknown (it lists the ten newest runs) or the log cannot be read.
 
 ---
 

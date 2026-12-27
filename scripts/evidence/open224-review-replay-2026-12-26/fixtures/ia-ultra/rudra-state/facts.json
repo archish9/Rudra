@@ -1,0 +1,79 @@
+{
+  "facts": {
+    "package_name": {
+      "value": "unitbox",
+      "why": "Explicitly stated in the request: \"Build a small Python package called `unitbox`\"",
+      "source": "asked"
+    },
+    "language": {
+      "value": "Python",
+      "why": "The request specifies pyproject.toml, pytest, and a Python package with a console script entry point.",
+      "source": "asked"
+    },
+    "categories": {
+      "value": "temperature (celsius, fahrenheit, kelvin), length (meter, kilometer, mile, foot), mass (gram, kilogram, pound)",
+      "why": "Explicitly enumerated in the requirements.",
+      "source": "asked"
+    },
+    "temperature_conversion_type": {
+      "value": "affine (offset + scale), not simple ratio",
+      "why": "The request explicitly notes \"these are affine, not simple ratios\" \u2014 meaning the formula is not just a multiplication but includes an offset (e.g., \u00b0F = \u00b0C \u00d7 9/5 + 32).",
+      "source": "asked"
+    },
+    "cli_interface": {
+      "value": "unitbox VALUE FROM TO \u2014 prints converted value, exits non-zero with message on bad input",
+      "why": "Explicitly specified: \"takes `VALUE FROM TO`, prints the converted value, and exits non-zero with a message on bad input.\"",
+      "source": "asked"
+    },
+    "entry_point_mechanism": {
+      "value": "[project.scripts] in pyproject.toml",
+      "why": "Explicitly required: \"registered via `[project.scripts]` in pyproject.toml.\"",
+      "source": "asked"
+    },
+    "test_framework": {
+      "value": "pytest",
+      "why": "Explicitly required: \"pytest tests that cover...\"",
+      "source": "asked"
+    },
+    "test_coverage": {
+      "value": "one known conversion per category, round-trip property (across and back within tolerance), cross-category error, unknown-unit error",
+      "why": "Explicitly enumerated in the requirements.",
+      "source": "asked"
+    },
+    "packaging_format": {
+      "value": "pyproject.toml (PEP 517/518 style, modern)",
+      "why": "The request specifies pyproject.toml with [project.scripts], which is the modern PEP 621 format.",
+      "source": "asked"
+    },
+    "core_api": {
+      "value": "registry mapping units to conversion factors + convert(value, from_unit, to_unit) function",
+      "why": "Explicitly required: \"A core module holding a registry that maps each supported unit to how it converts to its category's base unit, and a `convert(value, from_unit, to_unit)` function.\"",
+      "source": "asked"
+    },
+    "error_behavior": {
+      "value": "raises clear error on cross-category conversion or unknown unit; CLI exits non-zero with a message",
+      "why": "Explicitly required: \"raises a clear error when the two units are in different categories or either unit is unknown\" and \"exits non-zero with a message on bad input.\"",
+      "source": "asked"
+    },
+    "min_python_version": {
+      "value": "3.10+",
+      "why": "User selected 3.10+ from the options.",
+      "source": "asked"
+    },
+    "exception_type": {
+      "value": "ValueError",
+      "why": "User selected ValueError from the options.",
+      "source": "asked"
+    },
+    "output_precision": {
+      "value": "Python default (str(value))",
+      "why": "user answered: How should the CLI format the converted value for display?",
+      "source": "asked"
+    },
+    "roundtrip_tolerance": {
+      "value": "1e-9 (near machine epsilon)",
+      "why": "user answered: What tolerance should the round-trip test use?",
+      "source": "asked"
+    }
+  }
+}

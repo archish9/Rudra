@@ -1149,7 +1149,7 @@ async def create_main_agent(
     # without the gate in the same step.
     # Same `routes` the backend mounts and the normalizer is told to leave
     # alone, so all three resolve a path identically (CR-B4).
-    gate = build_gate(cfg, project_path, routes, grants=grants)
+    gate = build_gate(cfg, project_path, routes, grants=grants, run_id=session_id)
 
     # MCP is opt-in and no server ships enabled (S13.4). A malformed
     # .mcp.json warns and disables MCP rather than failing the run: D19
@@ -1350,7 +1350,7 @@ async def create_main_agent(
             # left as-is: strip_project_root yields a relative path each
             # per-worktree backend resolves against its own root.
             wt_backend = build_backend(cfg, worktree_path, sources)
-            wt_gate = build_gate(cfg, worktree_path, routes, grants=gate.grants)
+            wt_gate = build_gate(cfg, worktree_path, routes, grants=gate.grants, run_id=session_id)
             return wt_backend, wt_gate
 
         def run_main_gate() -> frozenset[str]:

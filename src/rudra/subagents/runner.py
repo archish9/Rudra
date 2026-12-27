@@ -25,12 +25,14 @@ from rich.console import Console
 
 from rudra.compat.virtual_paths import virtual_to_relative
 from rudra.context.deadline import span_deadline
+from rudra.context.middleware import is_truncation
 from rudra.context.usage import model_time_of, model_wait_note
 from rudra.llm.batching import resolve_stream_tokens
 from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import is_context_overflow
 from rudra.middleware.repeat_guard import NO_PROGRESS_READS
 from rudra.permissions.approval import run_with_approvals
+from rudra.ponytail import without_left_out_lines
 from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
 from rudra.subagents.registry import REGISTRY
 from rudra.trace.stream import StreamState
@@ -307,7 +309,11 @@ def announces_continuation(text: str) -> bool:
     already correct" is a report, and this rule's failure mode is calling a
     report a hand-off.
     """
-    last = _final_sentence(text)
+    # OPEN-216 (design §5.3): the coder opens its reply with `Left out: ...`.
+    # _final_sentence joins lines with a space, so that line with no full stop
+    # ran into the sentence after it, and a trailing one became the last
+    # sentence. Either way it hid a real hand-off; it is not part of either.
+    last = _final_sentence(without_left_out_lines(text))
     if not last or len(last) > _MAX_HANDOFF_CHARS:
         return False
 
@@ -496,6 +502,11 @@ class SubagentResult:
     # to handle the window refusal deliberately (retry once, then BLOCKED)
     # instead of the generic three-redo run-error path.
     context_overflow: bool = False
+    # True when `text` is a reply an output cap cut off (OPEN-227). Such a
+    # reply ends the invocation normally, so neither `halted_reason` nor
+    # `error` is set, and the caller would present a mid-sentence fragment as
+    # a finished answer.
+    truncated: bool = False
 
 
 def _wants_token_stream(context: Any, role: str) -> bool:
@@ -706,6 +717,7 @@ async def run_subagent(
     repeated: dict[tuple[str, ...], int] = {}
     halted: str | None = None
     last_text = ""
+    last_text_truncated = False
     # 0.0 means no time bound; the call ceiling above still holds (OPEN-91).
     limit = _invocation_limit(context)
 
@@ -755,7 +767,8 @@ async def run_subagent(
         nothing would read as the announcement that earned the nudge
         (OPEN-122).
         """
-        nonlocal halted, last_text, total_calls, consecutive_failures, wrote, dedupe_streak
+        nonlocal halted, last_text, last_text_truncated, total_calls
+        nonlocal consecutive_failures, wrote, dedupe_streak
         reply: str | None = None
 
         async for chunk in run_with_approvals(
@@ -793,6 +806,9 @@ async def run_subagent(
                     reply = text
                     if text:
                         last_text = text
+                        last_text_truncated = is_truncation(
+                            getattr(message, "response_metadata", None)
+                        )
                     for tool_call in getattr(message, "tool_calls", []) or []:
                         # Counted for EVERY tool, before the _WATCHED_TOOLS
                         # filter: A1.92's runaway was 204 successful globs,
@@ -943,6 +959,7 @@ async def run_subagent(
             text=last_text,
             ok=False,
             error=str(exc),
+            truncated=last_text_truncated,
             tools=dict(tools_used),
             # item 1b: the loop handles a window refusal deliberately; classify
             # here where the exception still exists, not from the string later.
@@ -969,8 +986,11 @@ async def run_subagent(
             ok=False,
             halted_reason=halted,
             tools=dict(tools_used),
+            truncated=last_text_truncated,
         )
-    return SubagentResult(name=name, text=last_text, ok=True, tools=dict(tools_used))
+    return SubagentResult(
+        name=name, text=last_text, ok=True, tools=dict(tools_used), truncated=last_text_truncated
+    )
 
 
 __all__ = [

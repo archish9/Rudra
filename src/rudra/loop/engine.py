@@ -52,8 +52,11 @@ from rudra.middleware.content_paths import (
     find_project_absolute_mentions,
     project_top_level,
 )
+from rudra.ponytail import left_out_line, says_nothing
 from rudra.subagents import SubagentContext, run_subagent
 from rudra.testing.project_env import ProjectEnvState, ensure_project_env
+from rudra.trace.debug import prune_debug_logs
+from rudra.trace.redact import redact
 from rudra.verify import verify_project
 from rudra.verify.stubs import is_build_output, project_files
 
@@ -319,6 +322,17 @@ def _record_touched(task: Task, touched: tuple[str, ...]) -> tuple[str, ...]:
     """
     task.files_touched = tuple(sorted({*task.files_touched, *touched}))
     return touched
+
+
+def _record_left_out(task: Task, text: str) -> None:
+    """Append what a coder reply's `Left out:` line names (OPEN-216, design §5.3).
+
+    Every reply is read, whatever the level: at `off` the coder is never asked
+    for the line, so nothing is found and nothing is recorded.
+    """
+    value = left_out_line(text or "")
+    if value is not None:
+        task.left_out = (*task.left_out, value)
 
 
 def _coder_prompt(task: Task, blocker_text: str = "") -> str:
@@ -1223,6 +1237,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             context=context.subagents,
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
+        _record_left_out(task, result.text)
 
         if result.error and result.context_overflow:
             # item 1b: a window refusal -- Rudra's own pre-send ceiling
@@ -1715,7 +1730,10 @@ async def review_once(context: LoopContext, ledger: Ledger) -> None:
     )
     if result.text.strip():
         context.console.print("\n[bold]Review[/bold] [dim](advisory)[/dim]")
-        context.console.print(result.text)
+        # OPEN-217: model-written, so escaped. Printed as markup, `[/usr/bin]`
+        # raised MarkupError after every task was done, and `dict[str, int]`
+        # printed as `dict`.
+        context.console.print(escape(result.text))
 
     # A guard fired, or the reviewer never produced a turn. Say so (OPEN-35).
     # `run_subagent` returns text="" when a guard fires before any prose, and
@@ -1724,9 +1742,49 @@ async def review_once(context: LoopContext, ledger: Ledger) -> None:
     # recorded this since 9c (`result.halted_reason` -> task.note); this is
     # the same report, on the one path that had none. Still advisory: it
     # gates nothing and changes no exit code.
+    #
+    # OPEN-227: a last reply cut off at the output cap ends the invocation
+    # normally, so it carries neither reason, and replay rv-new1-ia-ultra
+    # saved 21,117 characters cut mid-sentence as a finished review.
     reason = result.halted_reason or result.error
+    if not reason and result.truncated:
+        reason = (
+            "the reviewer's last reply hit its output cap and was cut off "
+            "([model.reviewer] max_output_tokens)"
+        )
     if reason:
         context.console.print(f"\n[dim]Review incomplete: {escape(reason)}[/dim]")
+    _write_review(context, result.text, reason)
+
+
+REVIEW_GLOB = "review-*.md"
+
+
+def _write_review(context: LoopContext, text: str, reason: str | None) -> Path | None:
+    """Save the review where the archive will find it (OPEN-216, design §5.4).
+
+    Named per run for the reason `debug-<id>.jsonl` is: a fixed `review.md`
+    would still hold the previous run's review whenever a run never reaches
+    this stage, and the archive would file it under the new run. Redacted
+    because the folder this lands in is the one a user emails (§8a).
+    Bookkeeping, so every failure is swallowed and the run carries on.
+    """
+    paths = getattr(context, "paths", None)
+    if paths is None:
+        return None
+    body = text.strip()
+    if reason:
+        body = f"{body}\n\nReview incomplete: {reason}".strip()
+    if not body:
+        return None
+    logs = Path(paths.logs)
+    path = logs / f"review-{context.subagents.session_id}.md"
+    try:
+        path.write_text(redact(body) + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    prune_debug_logs(logs, pattern=REVIEW_GLOB)
+    return path
 
 
 _ARCHITECTURE_PROMPT = """You are updating a project's engineering memory.
@@ -2181,6 +2239,10 @@ def summarise(ledger: Ledger, console: Console, usage: Any = None, cancelled: bo
         console.print(f"  {_STATUS_MARK[task.status]} {task.id}  {escape(task.description)}{took}")
         if note:
             console.print(f"      [dim]{escape(str(note))}[/dim]")
+        # OPEN-216: the coder's own account of what it chose not to build, from
+        # its last invocation on this task. Model-written, so escaped.
+        if task.left_out and not says_nothing(task.left_out[-1]):
+            console.print(f"      [dim]Left out: {escape(task.left_out[-1])}[/dim]")
 
     files: list[str] = []
     for task in ledger.tasks:

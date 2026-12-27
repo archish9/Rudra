@@ -299,6 +299,11 @@ def env_facts(cfg: Any) -> dict[str, Any]:
         # (OPEN-204), and the filename is gone.
         "stable_prompt_head": getattr(agent, "stable_prompt_head", None),
         "window_from_server": getattr(agent, "window_from_server", None),
+        # OPEN-216, OPEN-205's argument once more: `ponytail` (default "ultra")
+        # decides which coder, tester, reviewer and planner prompts ran, so no
+        # line count, review or task outcome in this folder is readable without
+        # it. Absent means an archive older than OPEN-216, not "off".
+        "ponytail": getattr(agent, "ponytail", None),
         # STREAM-ADVERT-T5b, same argument again and now a third shape-deciding
         # flag: `stream_tokens` (default True since 2026-12-21) decides the WIRE
         # mode, makes the trace one `ai_text` record per LINE rather than one per
@@ -371,6 +376,10 @@ def _sources(paths: Any, session_id: str) -> list[tuple[Path, str]]:
         # it, and the archive did not carry it.
         (logs / "tests.log", "tests.log"),
         (logs / f"debug-{session_id}.jsonl", f"debug-{session_id}.jsonl"),
+        # OPEN-216: the end-of-run review, written per run by loop/engine.py and
+        # filed under one name. A run that never reviewed has no file of its own,
+        # so an earlier run's review is never filed under this one.
+        (logs / f"review-{session_id}.md", "review.md"),
         (Path(paths.transcripts) / f"{session_id}.jsonl", "transcript.jsonl"),
     ]
 

@@ -1,0 +1,69 @@
+{
+  "facts": {
+    "project_name": {
+      "value": "unitbox",
+      "why": "The request explicitly names the package \"unitbox\".",
+      "source": "inferred"
+    },
+    "language": {
+      "value": "Python",
+      "why": "The request specifies a pyproject.toml, pytest, and Python console script entry point.",
+      "source": "inferred"
+    },
+    "unit_categories": {
+      "value": "temperature (celsius, fahrenheit, kelvin), length (meter, kilometer, mile, foot), mass (gram, kilogram, pound)",
+      "why": "The request lists these three categories with these specific units.",
+      "source": "inferred"
+    },
+    "temperature_affine": {
+      "value": "True",
+      "why": "The request notes temperature conversions are affine, not simple ratios \u2014 meaning celsius\u2194fahrenheit\u2194kelvin involve offset + scale, not just a multiplier.",
+      "source": "inferred"
+    },
+    "registry_design": {
+      "value": "A registry mapping each unit to its conversion factor/offset relative to the category's base unit, plus a convert(value, from_unit, to_unit) function.",
+      "why": "The request describes the core module's structure explicitly.",
+      "source": "inferred"
+    },
+    "base_units": {
+      "value": "celsius (temperature), meter (length), gram (mass)",
+      "why": "These are the conventional SI/coherent base units for each category, and the request says the registry maps to \"the category's base unit\".",
+      "source": "inferred"
+    },
+    "cli_interface": {
+      "value": "unitbox VALUE FROM TO \u2014 prints converted value on success, exits non-zero with a message on bad input.",
+      "why": "The request specifies the CLI takes VALUE FROM TO and the exit behavior.",
+      "source": "inferred"
+    },
+    "entry_point_mechanism": {
+      "value": "[project.scripts] in pyproject.toml",
+      "why": "The request explicitly says to register via [project.scripts].",
+      "source": "inferred"
+    },
+    "test_framework": {
+      "value": "pytest",
+      "why": "The request says \"pytest tests\".",
+      "source": "inferred"
+    },
+    "test_coverage": {
+      "value": "One known conversion per category, round-trip property in each category, cross-category error, unknown-unit error.",
+      "why": "The request lists these specific test cases to cover.",
+      "source": "inferred"
+    },
+    "packaging": {
+      "value": "pyproject.toml with build system, package metadata, [project.scripts] entry point, and pytest test configuration.",
+      "why": "The request says \"minimal pyproject.toml so the package installs, the console script works, and the tests run.\"",
+      "source": "inferred"
+    },
+    "error_behavior": {
+      "value": "convert() raises a clear error when units are in different categories or either unit is unknown; CLI exits non-zero with a message on bad input.",
+      "why": "The request specifies both behaviors explicitly.",
+      "source": "inferred"
+    },
+    "round_trip_tolerance": {
+      "value": "Some floating-point tolerance is needed, but the request does not specify a value.",
+      "why": "Round-trip conversions involve affine temperature math; exact equality may not hold due to floating-point precision.",
+      "source": "inferred"
+    }
+  }
+}

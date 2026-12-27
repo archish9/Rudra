@@ -1,0 +1,167 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 8b1e196..2673b41 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -1170,7 +1170,7 @@ project is gone:
+ | What was it actually asked? | `debug-<id>.jsonl` | `"kind": "prompt"` (OPEN-187). `system_text` appears only on the call where the head **changed**, so search *backwards* from the call you care about; `tail_text` on every record is that call's last message. `--no-prompt-log` or `[agent] prompt_log = false` suppresses it |
+ | Is the cacheable head stable? | `debug-<id>.jsonl` | count distinct `system_digest` per role over the `"kind": "prompt"` records. One per **invocation** is expected today; one per **run** is what OPEN-194 is trying to reach, and the number this record exists to make countable |
+ | What did Rudra stop, and why? | `debug-<id>.jsonl` | `"kind": "notice"` — `guard`, `retry`, `suspended` |
+-| What did the reviewer find? | `review.md` (`run/logs/review-<id>.md` in the project) | The report as written. At `full`/`ultra` it reads `What this change does:` → `Verdict:` → Must fix / Should fix / Nice to have → `Lean:` → `Not checked:`; at `off` it is free-form. Check `meta.json` `env.ponytail` first. A trailing `Review incomplete:` line says why it stopped. Advisory: it gated nothing. On replays of the OPEN-216 A/B's five projects its verdict matched the code in 7 of 10 (3 of 10 before OPEN-224's rewording), and it has passed a units table with wrong numbers in every try (OPEN-224), so check a finding, and a clean verdict, against the code before acting on it |
++| What did the reviewer find? | `review.md` (`run/logs/review-<id>.md` in the project) | The report as written. At `full`/`ultra` it reads `What this change does:` → `Numbers:` (what 1 of each table entry gives, ✓/✗) → `Verdict:` → Must fix / Should fix / Nice to have → `Lean:` → `Not checked:`; at `off` it is free-form. Check `meta.json` `env.ponytail` first. A trailing `Review incomplete:` line says why it stopped. Advisory: it gated nothing. On replays of the OPEN-216 A/B's five projects its verdict matched the code in 7 of 10 (3 of 10 before OPEN-224's rewording), and it has passed a units table with wrong numbers in every try (OPEN-224), so check a finding, and a clean verdict, against the code before acting on it |
+ | Which task, how many tries, how long? | `ledger.json` | `seconds`, `attempts`, `halts`, `run_errors`, `files_touched`, `convergence`, `dependency_gates`, `unblocks` |
+ | Did the gate pass, and on whose interpreter? | `verify.log` | the `command:` line of each stage. A Python venv's test command reads `<venv>/bin/python -m pytest` |
+ | Was anything denied? | `permissions.jsonl` | one line per gated decision. A denied `arg` is the exact string an `allow` rule is matched against — for a Python project an absolute path |
+diff --git a/src/rudra/ponytail/__init__.py b/src/rudra/ponytail/__init__.py
+index 4c0b999..5c21b95 100644
+--- a/src/rudra/ponytail/__init__.py
++++ b/src/rudra/ponytail/__init__.py
+@@ -198,9 +198,10 @@ below and just above each limit) and assert what the code returns for them.
+ # bound of skills/ponytail-audit/SKILL.md, scoped to what the run changed plus
+ # the code that change touches. Dropped: target selection (the loop names the
+ # files) and "Verdict: Ship." (nothing ships from an advisory review). `Verdict:`
+-# moves up to right after `What this change does:`, so a reply cut off at the
+-# output cap loses the least important part. Upstream's one worked example is
+-# kept: a format shown is followed more reliably than a format described.
++# moves up ahead of the findings, so a reply cut off at the output cap loses
++# the least important part; only `Numbers:` (round 3 below) precedes it.
++# Upstream's one worked example is kept: a format shown is followed more
++# reliably than a format described.
+ #
+ # OPEN-224 adds five rules (four in §3, the verdict rule in §4), one per
+ # wrong verdict on the OPEN-216 A/B
+@@ -220,6 +221,16 @@ below and just above each limit) and assert what the code returns for them.
+ # not a copied answer. Two replays re-checked the same findings until the
+ # 4,000-token cap, so the settle rule says one check each, and that what one
+ # check cannot settle is not checked.
++#
++# Round 3: round 2 still passed ultra-r0 both times. Its two reviews were the
++# round's shortest (3 calls, 527 and 636 output tokens), worked no entry, and
++# were two of the only three that kept working out of the report: the rule said
++# both "write down what comes out" and "never your working". So the check now
++# lands in the report as one result per entry, on a `Numbers:` line placed
++# BEFORE `Verdict:`, so the verdict is written after the numbers, not before
++# them; ultra-r0's tests used only its right entries, hence "the ones no test
++# uses first". This moves `Verdict:` off the second line the design (§5.4)
++# chose so a cut reply loses the least; OPEN-227 now marks a cut reply.
+ REVIEWER_METHOD = """## 1. UNDERSTAND FIRST
+ Order of importance: correct, safe, holds under load, tested, fast, lean.
+ - Read each file you are told this run wrote or changed. Then read the code
+@@ -281,11 +292,12 @@ Order of importance: correct, safe, holds under load, tested, fast, lean.
+   see without running anything.
+ - Check numbers, not only the formula. For each entry in a table the code
+   relies on (factors, offsets, rates, limits), put 1 of that unit through the
+-  code's own formula, step by step, and write down what comes out. Compare it
+-  with the value you already know from outside the code: an hour is 3600
+-  seconds, a 20% tax on 100 is 20. If they differ, the code gives wrong
+-  answers: that is a bug. A round trip proves nothing: a wrong number used
+-  both ways still returns where it started.
++  code's own formula and compare what comes out with the value you already
++  know from outside the code: an hour is 3600 seconds, a 20% tax on 100 is 20.
++  Every entry you check goes on the report's `Numbers:` line, so an entry you
++  skipped shows. If they differ, the code gives wrong answers: that is a bug.
++  A round trip proves nothing: a wrong number used both ways still returns
++  where it started. A passing test proves only the entries it uses.
+ - Settle each finding once: check it one time, keep it or drop it, and do not
+   come back to it. A finding one check cannot settle goes under
+   `Not checked:`. Then write the report once, and never list your findings
+@@ -297,8 +309,18 @@ sentences, everyday words. Explain a technical term the first time you use
+ it. The reader may never have seen this code.
+ 
+ Start with `What this change does:` in two or three sentences, and the load
+-you assumed. The next line is `Verdict:`: healthy, or which findings to fix
+-first.
++you assumed. Then `Numbers:`, one line per table entry: what 1 of it gives
++through the code's own formula, then ✓, or ✗ and the right value. Each line
++is a result, not working:
++
++Numbers:
++- 1 hour → 3600 seconds ✓
++- 1 minute → 0.0167 seconds ✗ (should be 60)
++
++List every entry, at most 20; if there are more, take the ones no test uses
++first. Write `Numbers: none` when the code relies on no table of numbers.
++
++Then `Verdict:`: healthy, or which findings to fix first.
+ 
+ Then the findings in three groups, most important first, skipping empty
+ groups:
+@@ -308,7 +330,7 @@ groups:
+ - **Nice to have:** small speed-ups, shorter forms.
+ 
+ The verdict follows from what is left: `Must fix` only when a Must fix
+-finding remains.
++finding remains. Every ✗ on the `Numbers:` line is a Must fix finding.
+ 
+ Number findings across all groups, so the user can say "fix 2 and 5". List at
+ most 20 findings; if you left smaller ones out, say how many. Every finding
+@@ -326,9 +348,9 @@ End with:
+ - `Lean: -<N> lines possible.` when lean findings exist.
+ - `Not checked:` what you did not read or could not check, in one line.
+ 
+-Nothing found: `What this change does:`, then `Verdict: Looks good.`, one
+-line on what you checked, and `Not checked:`. Do not invent findings to look
+-useful.
++Nothing found: `What this change does:`, `Numbers:`, then
++`Verdict: Looks good.`, one line on what you checked, and `Not checked:`.
++Do not invent findings to look useful.
+ """
+ 
+ # The planner's blocks (design §5.6-§5.7). Each starts with a newline, as the
+diff --git a/tests/ponytail/test_ponytail_prompts.py b/tests/ponytail/test_ponytail_prompts.py
+index c00b7eb..f474a7f 100644
+--- a/tests/ponytail/test_ponytail_prompts.py
++++ b/tests/ponytail/test_ponytail_prompts.py
+@@ -93,9 +93,18 @@ def test_a_real_run_context_renders_ponytail(tmp_path):
+ 
+ 
+ @pytest.mark.parametrize("level", ON)
+-def test_the_reviewer_puts_the_verdict_second_and_bounds_its_findings(level):
++def test_the_report_puts_the_numbers_before_the_verdict_and_bounds_its_findings(level):
++    """OPEN-224 round 3: `Numbers:` sits between the summary and `Verdict:`, so
++    the verdict is written after the entries are worked, not before. Both
++    round-2 ultra-r0 reviews wrote "Looks good" having worked no entry."""
+     flat = " ".join(_head("reviewer", level).split())
+-    assert flat.index("What this change does:") < flat.index("Verdict:") < flat.index("Must fix")
++    out = flat[flat.index("## 4. OUTPUT") :]
++    assert (
++        out.index("What this change does:")
++        < out.index("Numbers:")
++        < out.index("Verdict:")
++        < out.index("Must fix")
++    )
+     assert "at most 20 findings" in flat.lower()
+     for part in ("What this is:", "Problem:", "Fix:", "If we skip it:", "Not checked:"):
+         assert part in flat, part
+@@ -136,6 +145,23 @@ def test_the_reviewer_works_a_known_case_for_every_table_entry(level):
+     assert "put 1 of that unit through the code's own formula" in flat
+     assert "an hour is 3600 seconds" in flat
+     assert "A round trip proves nothing" in flat
++    assert "A passing test proves only the entries it uses" in flat
++    # Round 3: "write down what comes out" contradicted "never your working";
++    # the two ultra-r0 reviews that obeyed the second skipped the check.
++    assert "write down what comes out" not in flat
++
++
++@pytest.mark.parametrize("level", ON)
++def test_every_table_entry_goes_on_the_numbers_line(level):
++    """OPEN-224 round 3: a check the report must show cannot be skipped
++    silently. ultra-r0's tests used only its right entries (mile, pound,
++    fahrenheit); the wrong ones (kilometer, kilogram, kelvin) had none."""
++    flat = _review_rules(level)
++    assert "Every entry you check goes on the report's `Numbers:` line" in flat
++    assert "- 1 minute → 0.0167 seconds ✗ (should be 60)" in flat
++    assert "take the ones no test uses first" in flat
++    assert "`Numbers: none`" in flat
++    assert "Every ✗ on the `Numbers:` line is a Must fix finding" in flat
+ 
+ 
+ @pytest.mark.parametrize("level", ON)
+@@ -163,7 +189,7 @@ def test_the_reviewer_settles_each_finding_once(level):
+ def test_a_clean_review_still_says_what_it_could_not_check(level):
+     flat = _review_rules(level)
+     clean = flat[flat.index("Nothing found:") :]
+-    assert "`Verdict: Looks good.`" in clean
++    assert clean.index("`Numbers:`") < clean.index("`Verdict: Looks good.`")
+     assert "`Not checked:`" in clean
+ 
+ 

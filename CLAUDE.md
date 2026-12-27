@@ -230,6 +230,19 @@ src/rudra/
 │                           read counts on any non-read call; MAX_DEDUPES_AFTER_
 │                           WRITE halts on 8 deduped reads in a row counted only
 │                           after a first real write; MAX_TOTAL_CALLS bounds a run
+├── ponytail/               Ponytail's rules adapted into Rudra's prompts
+│                           (OPEN-216; upstream MIT, LICENSE kept beside it).
+│                           Imports nothing from Rudra. `[agent] ponytail` =
+│                           off | full | ultra, default "ultra"; a missing cfg
+│                           is off, and off is byte-identical to the
+│                           pre-OPEN-216 prompts (16 golden files pin it).
+│                           Chosen per level by subagents/build.py::
+│                           _static_prompt_for (coder, tester, reviewer) and
+│                           agent/planner_agent.py::build_planner_prompt
+│                           (architect rules at full+ultra; clarify pushback or
+│                           in-scope at ultra only, so full and ultra differ in
+│                           clarify alone). The coder's `Left out:` line goes to
+│                           the append-only `Task.left_out`
 ├── facts/                  The open fact store. store.py imports nothing from
 │                           Rudra. A fact is {value, why, source}; keys are
 │                           enumerated nowhere in code — validation covers types
@@ -522,7 +535,16 @@ src/rudra/
 │                             `build_summarizer` restates no upstream default —
 │                             every one comes from compute_summarization_
 │                             defaults, pinned field-by-field against a
-│                             factory-built instance. Does NOT pin the task
+│                             factory-built instance. ONE addition (OPEN-222):
+│                             given a `max_seq_len` (subagent stacks; the
+│                             planner passes none), the constructor OR-s
+│                             `("tokens", ceiling + 1)` onto the trigger, the
+│                             ceiling being the pre-send `max_seq_len −
+│                             output_reserve` that raises `PromptTooLong`. A
+│                             reserve over 0.15 × window put that ceiling under
+│                             the 0.85 trigger, so a request between the two was
+│                             refused uncompacted. It also lowers the bar the
+│                             tail rule above judges against. Does NOT pin the task
 │                             prompt against a compaction that sheds real
 │                             content too; that needs OPEN-202's two summarizer
 │                             paths unified first (boundary pinned by a test).
@@ -743,8 +765,9 @@ anything.
 | `.gitignore` | durable | `ensure_layout` | git | Scopes **only** `.rudra/` |
 | `run/ledger.json` | volatile | `add_tasks`/`drop_task` (agent) + `engine.py` (status) | `run_loop`, `summarise` | Tasks are **work**, not filenames. Written atomically after every status change; never resumed. `halts` records every subagent guard that fired, separate from `note` because `note` is read by a MODEL later and every branch that finishes a task rewrites it. `run_errors` is the same field for the opposite event — an invocation that never STARTED (a build failure, a retry budget that ran out) or that started, ended cleanly, and did not do its job. A failed invocation that made tool calls reads `stopped mid-run after N tool call(s)`; `could not run` for one that made none. `SubagentResult.tools` is None (nothing measured it) vs `{}` (ran, called nothing) |
 | `run/checkpoints.db` | volatile | `AsyncSqliteSaver` | nothing | fresh uuid4 thread_id each run — never resumed |
-| `run/logs/meta.json` | volatile | `state/archive.py::write_run_meta`, at run START | humans, archive | What ran, on what, in which mode: Rudra's version, python, platform, deepagents' version, permission mode, terminal attached, the four bounds, **the two prompt-shape/window arms** (`stable_prompt_head`, `window_from_server` — OPEN-205: a default-on flag that changes the prompt's SHAPE makes every cache ratio and digest count in this folder unreadable without it), each role's provider/model/base_url. Also a `batching` block per endpoint carrying `concurrency`, the advertised context ceiling (`max_seq_len` + `ceiling_source`, OPEN-188) and the advertised safe window (`safe_window` + `safe_window_source`, OPEN-193) and the server's streaming advert (`stream_recommended` + `keepalive_s` + `streaming_source`, STREAM-ADVERT-T4 — `keepalive_s: 0.0` is the server saying its keepalive is OFF, `null` is an endpoint that advertised no block at all; the server's derived `reason` prose is deliberately not recorded) — **numbers and a source path, never `api_key` or `api_key_env`.** Written at START so the run that needs explaining has not ended. The archive writes the same dict plus `archived_at` and `files` |
-| `run/logs/permissions.jsonl` | volatile | `permissions.AuditLog` | humans; `rudra audit` | One line per gated decision, every mode |
+| `run/logs/meta.json` | volatile | `state/archive.py::write_run_meta`, at run START | humans, archive | What ran, on what, in which mode: Rudra's version, python, platform, deepagents' version, permission mode, terminal attached, the four bounds, **the two prompt-shape/window arms** (`stable_prompt_head`, `window_from_server` — OPEN-205: a default-on flag that changes the prompt's SHAPE makes every cache ratio and digest count in this folder unreadable without it) and **`ponytail`** (OPEN-216: which coder, tester, reviewer and planner prompts ran), each role's provider/model/base_url. Also a `batching` block per endpoint carrying `concurrency`, the advertised context ceiling (`max_seq_len` + `ceiling_source`, OPEN-188) and the advertised safe window (`safe_window` + `safe_window_source`, OPEN-193) and the server's streaming advert (`stream_recommended` + `keepalive_s` + `streaming_source`, STREAM-ADVERT-T4 — `keepalive_s: 0.0` is the server saying its keepalive is OFF, `null` is an endpoint that advertised no block at all; the server's derived `reason` prose is deliberately not recorded) — **numbers and a source path, never `api_key` or `api_key_env`.** Written at START so the run that needs explaining has not ended. The archive writes the same dict plus `archived_at` and `files` |
+| `run/logs/permissions.jsonl` | volatile | `permissions.AuditLog` | humans; `rudra audit` (`cli.py::audit_command`) | One line per gated decision, every mode. Every line carries `run`, the run's session id (OPEN-215); lines from `rudra verify` or older runs have none |
+| `run/logs/review-<id>.md` | volatile | `loop/engine.py::review_once` → `_write_review` | humans, archive | The end-of-run review as the reviewer wrote it, redacted, with `Review incomplete: <reason>` appended when it did not finish (OPEN-216). Also printed, escaped. Archived as `review.md`; newest 20 kept (`prune_debug_logs(pattern="review-*.md")`). A run that never reviewed writes none, so an older review is never archived under it. A write failure is swallowed |
 | `run/logs/verify.log` | volatile | `verify_project` | humans | Every stage's full output from the last gate run |
 | `run/logs/tests.log` | volatile | `testing/runner.py:155` | humans, the `run_tests` tool | The last test run's full output, which the tool's own result only tails. Copied out by `archive.py` |
 | `run/repl_history` | volatile | `cli_repl.build_session` | prompt_toolkit | Per project. A read-only project loses history, never the REPL |
@@ -1036,6 +1059,7 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q   # must never go down
 .venv/bin/rudra --verbose "..."      # ...and the model's prose, untruncated
 .venv/bin/rudra --no-debug "..."     # skip .rudra/run/logs/debug-<id>.jsonl (on by default)
 .venv/bin/rudra log --last           # replay a past run from its transcript
+.venv/bin/rudra audit                # what the gate blocked, rejected and allowed; --run <id>, --all
 .venv/bin/rudra --auto --allow-shell "..."   # ...and commands too, opted in explicitly
 .venv/bin/rudra --allow-known-bad "..."      # proceed past the KG upgrade guard
 .venv/bin/rudra --plan "..."         # show the plan and stop — writes nothing
@@ -1156,11 +1180,12 @@ project is gone:
 | What was it actually asked? | `debug-<id>.jsonl` | `"kind": "prompt"` (OPEN-187). `system_text` appears only on the call where the head **changed**, so search *backwards* from the call you care about; `tail_text` on every record is that call's last message. `--no-prompt-log` or `[agent] prompt_log = false` suppresses it |
 | Is the cacheable head stable? | `debug-<id>.jsonl` | count distinct `system_digest` per role over the `"kind": "prompt"` records. One per **invocation** is expected today; one per **run** is what OPEN-194 is trying to reach, and the number this record exists to make countable |
 | What did Rudra stop, and why? | `debug-<id>.jsonl` | `"kind": "notice"` — `guard`, `retry`, `suspended` |
+| What did the reviewer find? | `review.md` (`run/logs/review-<id>.md` in the project) | The report as written. At `full`/`ultra` it reads `What this change does:` → `Verdict:` → Must fix / Should fix / Nice to have → `Lean:` → `Not checked:`; at `off` it is free-form. Check `meta.json` `env.ponytail` first. A trailing `Review incomplete:` line says why it stopped. Advisory: it gated nothing. On replays of the OPEN-216 A/B's five projects its verdict matched the code in 7 of 10 (3 of 10 before OPEN-224's rewording), and it has passed a units table with wrong numbers in every try, 8 of 8 (OPEN-224). Those numbers came from a planner fact it is shown as binding (OPEN-231). So check a finding, and a clean verdict, against the code before acting on it. How it works and fails, and how to replay it: `scripts/evidence/open224-review-replay-2026-12-26/HOW-THE-REVIEWER-WORKS.md` |
 | Which task, how many tries, how long? | `ledger.json` | `seconds`, `attempts`, `halts`, `run_errors`, `files_touched`, `convergence`, `dependency_gates`, `unblocks` |
 | Did the gate pass, and on whose interpreter? | `verify.log` | the `command:` line of each stage. A Python venv's test command reads `<venv>/bin/python -m pytest` |
-| Was anything denied? | `permissions.jsonl` | one line per gated decision. A denied `arg` is the exact string an `allow` rule is matched against — for a Python project an absolute path |
+| Was anything denied? | `permissions.jsonl` | `rudra audit` (`--run <id>`, `--all`); the raw file is one line per gated decision. A denied `arg` is the exact string an `allow` rule is matched against — for a Python project an absolute path |
 | Which Rudra, Python, mode? | `meta.json` | written at run start |
-| Which prompt shape and which window was this measured under? | `meta.json` | `env.stable_prompt_head` (OPEN-194, default true — the mutable blocks on the turn message rather than in the cacheable head) and `env.window_from_server` (OPEN-193, default true). **Both absent means an archive older than OPEN-205, which is not the same claim as `false`** — check `rudra_version`. Without them no `cached_input_tokens` ratio and no `distinct_system_digests` count here means anything |
+| Which prompt shape and which window was this measured under? | `meta.json` | `env.stable_prompt_head` (OPEN-194, default true — the mutable blocks on the turn message rather than in the cacheable head) and `env.window_from_server` (OPEN-193, default true). **Both absent means an archive older than OPEN-205, which is not the same claim as `false`** — check `rudra_version`. Without them no `cached_input_tokens` ratio and no `distinct_system_digests` count here means anything. `env.ponytail` (OPEN-216, default `ultra`) says which prompts ran; absent means an archive older than OPEN-216, not `off` |
 | What window did the server offer, and did Rudra read it? | `meta.json` | `batching.<url>.max_seq_len`/`ceiling_source` and `safe_window`/`safe_window_source` (OPEN-193: the safe window is the clamp target by default). A `null` source on a server that answered means Rudra looked and found nothing — **suspect the key path (`CEILING_KEY_PATHS` / `SAFE_WINDOW_KEY_PATHS`) before suspecting the server.** |
 | What did the provider actually say? | `debug-<id>.jsonl` | `"kind": "model_call"` with `"ok": false` → `error_detail` and `traceback`, redacted |
 | Did the run die during SETUP? | `debug-<id>.jsonl` | the log is opened before the skills cache, backend, gate, `.mcp.json`, sqlite and checkpointer. A debug log holding only a traceback died in one of those |

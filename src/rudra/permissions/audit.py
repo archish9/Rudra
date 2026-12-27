@@ -32,8 +32,12 @@ _HUMAN_OUTCOMES = frozenset({"approve", "reject"})
 class AuditLog:
     """One JSONL file per project run tree."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, run_id: str | None = None) -> None:
         self.path = Path(path)
+        # The run's session id, stamped on every line so `rudra audit` can
+        # tell one run from the next in a file appended across runs
+        # (OPEN-215). None writes no `run` key at all, never `null`.
+        self.run_id = run_id
         self._warned = False
 
     def _should_record(self, tool: str, outcome: str) -> bool:
@@ -71,6 +75,8 @@ class AuditLog:
             "decision": outcome,
             "source": source,
         }
+        if self.run_id is not None:
+            entry["run"] = self.run_id
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as handle:

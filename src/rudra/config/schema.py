@@ -25,6 +25,10 @@ VALID_PROVIDERS = frozenset(
     {"ollama", "openai_compatible", "openai", "anthropic", "google", "vaayu"}
 )
 VALID_MODES = ("ask", "auto", "plan")
+# How lean Rudra's agents write and how deeply the reviewer audits (OPEN-216).
+# Declared here, not imported from rudra.ponytail, for VALID_PROVIDERS' reason:
+# this module imports nothing from the rest of Rudra.
+VALID_PONYTAIL_LEVELS = ("off", "full", "ultra")
 
 # Declared literally rather than imported from `rudra.permissions.floor`,
 # for the same reason VALID_PROVIDERS is: this module imports nothing from
@@ -220,6 +224,14 @@ class AgentConfig:
     # Set to false to send the pre-OPEN-194 prompt (the whole thing in the
     # system message) -- byte-for-byte the old behaviour, and the A/B's off arm.
     stable_prompt_head: bool = True
+    # Ponytail's rules adapted into the coder, tester, reviewer and planner prompts
+    # (OPEN-216, docs/superpowers/specs/2026-12-23-ponytail-default-behaviour-design.md).
+    # "ultra" (default): write the smallest change that fully does the task, never
+    # cutting validation, error handling, security or accessibility; audit the run's
+    # changes at review; and the clarify stage questions the request when it can ask.
+    # "full" is the same without the questioning. "off" is every prompt byte for byte
+    # as before the switch existed -- the live A/B's control arm.
+    ponytail: str = "ultra"
 
 
 @dataclass(frozen=True)
@@ -438,6 +450,7 @@ DEFAULTS: dict[str, Any] = {
         "stream_out_of_graph": True,
         "window_from_server": True,
         "stable_prompt_head": True,
+        "ponytail": "ultra",
     },
     "permissions": {"mode": "ask", "allow": [], "deny": [], "floor_disable": []},
     "compat": {"task_anchor": False, "sandbox_paths": False},

@@ -262,6 +262,9 @@ def test_each_stage_is_constructed_with_its_own_prompt(stage: str, tmp_path: Pat
         # expected head must use the same one (on by default) or the two differ
         # only because the mutable blocks moved to the turn message.
         stable_head=cfg.agent.stable_prompt_head,
+        # OPEN-216: and with the run's ponytail level ("ultra" by default), which
+        # adds the architect's and clarify's blocks -- the same seam again.
+        ponytail=cfg.agent.ponytail,
     )
 
     with patch.object(planner_agent, "create_deep_agent") as spy:

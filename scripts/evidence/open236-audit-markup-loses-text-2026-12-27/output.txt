@@ -1,0 +1,28 @@
+== fuzz.py at 91a7d3a
+1675 of 20000 strings print differently from what was recorded
+   1191  a backslash before a [ that starts no tag is dropped   e.g. ']/\\[@x\\ #'
+    484  two or more trailing backslashes before [/dim]   e.g. '[/\\x#[[ \\\\'
+
+wrote <dir>/bracket, <dir>/rule-backslashes, <dir>/surrogate-run
+
+$ rudra audit -d <dir>/bracket
+Last run abc123def456 · 2026-12-27 16:52 · mode ask · 2 decisions
+
+You rejected (2)
+  16:52  execute  grep -E '[0-9]+' app.log
+  16:52  execute  sed 's/[@x//' f
+[exit 0]
+
+$ rudra audit -d <dir>/rule-backslashes
+Last run abc123def456 · 2026-12-27 16:52 · mode ask · 2 decisions
+
+Blocked (2)
+  16:52  execute  dir a  blocked by your rule: deny execute:dir*\
+  16:52  execute  dir b  blocked by your rule: deny execute:dir*\[/dim]
+[exit 0]
+
+$ rudra audit -d <dir>/surrogate-run --run nope
+[exit 1]
+src/rudra/cli.py:1175
+src/rudra/cli.py:1138
+UnicodeEncodeError: 'utf-8' codec can't encode character '\ud83d' in position

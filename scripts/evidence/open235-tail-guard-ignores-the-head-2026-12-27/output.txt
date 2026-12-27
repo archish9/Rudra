@@ -1,0 +1,8 @@
+== at a68bb3a (OPEN-222 fixed):
+ceiling 12384, 0.85 trigger 13926
+  fits after compaction : request 13412 (in the band), head 5405, kept tail 2063 -> summary calls 1, SENT
+  cannot fit            : request 13662 (in the band), head 5405, kept tail 7063 -> summary calls 1, PromptTooLong
+== at 781b782 (before the fix):
+ceiling 12384, 0.85 trigger 13926
+  fits after compaction : request 13412 (in the band), head 5405, kept tail 2063 -> summary calls 0, PromptTooLong
+  cannot fit            : request 13662 (in the band), head 5405, kept tail 7063 -> summary calls 0, PromptTooLong

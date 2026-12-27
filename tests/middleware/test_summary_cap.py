@@ -136,7 +136,9 @@ def test_zero_means_no_override(tmp_path: Path) -> None:
 
 def test_the_trigger_and_keep_defaults_are_unchanged(tmp_path: Path) -> None:
     # The item must change output LENGTH only -- not when compaction fires
-    # (trigger) nor how much recent tail survives verbatim (keep).
+    # (trigger) nor how much recent tail survives verbatim (keep). No
+    # max_seq_len here: OPEN-222's ceiling clause, added only when an endpoint
+    # advertised one, is pinned in tests/middleware/test_prompt_ceiling.py.
     from deepagents.middleware.summarization import create_summarization_middleware
 
     plain = create_summarization_middleware(_model(), _backend(tmp_path))

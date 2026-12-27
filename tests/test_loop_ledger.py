@@ -209,6 +209,24 @@ def test_a_ledger_written_before_halts_existed_still_loads(tmp_path):
     assert Ledger.load(path).tasks[0].halts == ()
 
 
+def test_left_out_round_trips(tmp_path):
+    """OPEN-216: every coder invocation's `Left out:` value, in order."""
+    ledger = Ledger()
+    task = ledger.add("x")
+    task.left_out = ("nothing", "the CSV export")
+    ledger.save(tmp_path / "l.json")
+    assert Ledger.load(tmp_path / "l.json").tasks[0].left_out == ("nothing", "the CSV export")
+
+
+def test_a_ledger_without_left_out_loads(tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(
+        json.dumps({"tasks": [{"id": "t1", "description": "x", "status": "pending"}]}),
+        encoding="utf-8",
+    )
+    assert Ledger.load(path).tasks[0].left_out == ()
+
+
 def test_a_tasks_run_errors_survive_a_save_and_load(tmp_path):
     """OPEN-46 §5.3, and it is OPEN-44's failure re-run one field over.
 

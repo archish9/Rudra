@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unitbox"
+version = "0.1.0"
+description = "Unit conversion for temperature, length, and mass"
+requires-python = ">=3.8"
+[project.scripts]
+unitbox = "unitbox.cli:main"

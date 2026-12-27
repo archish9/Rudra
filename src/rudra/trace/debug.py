@@ -68,17 +68,22 @@ def debug_log_path(paths: Any, session_id: str) -> Path:
     return Path(paths.logs) / f"{FILE_PREFIX}{session_id}.jsonl"
 
 
-def prune_debug_logs(directory: Path, keep: int = KEEP_RUNS) -> list[Path]:
+def prune_debug_logs(
+    directory: Path, keep: int = KEEP_RUNS, *, pattern: str = f"{FILE_PREFIX}*.jsonl"
+) -> list[Path]:
     """Keep the `keep` newest debug logs; delete the rest. Returns the kept.
 
     Called once when a run opens its log, not per record: retention is a
     per-run decision, and per record it would stat the directory thousands
     of times to reach the same answer (`transcript.prune_transcripts`).
+
+    `pattern` lets another per-run file share this retention rule rather than
+    grow a second copy of it: `loop/engine.py` prunes `review-*.md` (OPEN-216).
     """
     directory = Path(directory)
     try:
         found = sorted(
-            directory.glob(f"{FILE_PREFIX}*.jsonl"),
+            directory.glob(pattern),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
