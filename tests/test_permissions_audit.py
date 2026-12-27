@@ -171,3 +171,38 @@ def test_one_write_failure_does_not_silence_later_ones(tmp_path, capsys):
     for _ in range(2):
         log.record("execute", "x", Decision("deny", None, "deny"), mode="ask", outcome="deny")
     assert capsys.readouterr().err.lower().count("audit") == 1
+
+
+def test_a_run_id_is_written_on_every_line(tmp_path):
+    log_path = tmp_path / "permissions.jsonl"
+    log = AuditLog(log_path, run_id="450541f6cf10")
+    log.record(
+        "execute",
+        "pytest -q",
+        Decision("allow", "execute:pytest*", "allow"),
+        mode="ask",
+        outcome="allow",
+    )
+    log.record(
+        "write_file",
+        ".env",
+        Decision("deny", "write_file:.env", "deny"),
+        mode="ask",
+        outcome="deny",
+    )
+    entries = read_lines(log_path)
+    assert [entry["run"] for entry in entries] == ["450541f6cf10", "450541f6cf10"]
+    assert set(entries[1]) == {"ts", "tool", "arg", "rule", "mode", "decision", "source", "run"}
+
+
+def test_without_a_run_id_the_line_has_no_run_key(tmp_path):
+    log_path = tmp_path / "permissions.jsonl"
+    AuditLog(log_path).record(
+        "write_file",
+        ".env",
+        Decision("deny", "write_file:.env", "deny"),
+        mode="ask",
+        outcome="deny",
+    )
+    (entry,) = read_lines(log_path)
+    assert set(entry) == {"ts", "tool", "arg", "rule", "mode", "decision", "source"}
