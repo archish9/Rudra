@@ -1126,23 +1126,28 @@ def audit_command(
     last run; lines with no run id (from `rudra verify`, or from before Rudra
     recorded one) appear only under --all. Read-only: creates nothing.
     """
+    from rich.text import Text
+
     from rudra.permissions.audit_report import last_run_id, read_records, render_run, run_ids
     from rudra.state.paths import rudra_paths
+    from rudra.trace.render import printable
 
     if run is not None and all_:
         raise typer.BadParameter("use --run or --all, not both")
 
-    def say(text: str = "") -> None:
-        # emoji=False: escape() leaves `:name:` codes alone, so with emoji on
-        # a recorded `:sparkles:` would print as an emoji, not as written.
+    def say(text: str | Text = "") -> None:
+        # Text for every line that holds a path, an id or a recorded field:
+        # markup is never an exact round trip (OPEN-236), so such text is
+        # never parsed as markup, and printable() keeps a lone surrogate from
+        # crashing the write. A str here is Rudra's own fixed markup.
         console.print(text, emoji=False)
 
     log = rudra_paths(get_project_path(project_dir)).logs / "permissions.jsonl"
-    shown = escape(str(log))
+    shown = printable(str(log))
     try:
         records, unreadable = read_records(log)
     except OSError as exc:
-        say(f"[red]Could not read[/red] {shown}: {escape(str(exc))}")
+        say(Text.assemble(("Could not read", "red"), f" {shown}: {printable(str(exc))}"))
         raise typer.Exit(1) from None
 
     def footer() -> None:
@@ -1150,13 +1155,13 @@ def audit_command(
             noun = "line could not" if unreadable == 1 else "lines could not"
             say(f"[yellow]{unreadable} {noun} be read[/yellow]")
 
-    def print_lines(lines: list[str]) -> None:
+    def print_lines(lines: list[Text]) -> None:
         for line in lines:
             say(line)
 
     runless = [record for record in records if record.run is None]
     if not records:
-        say(f"No permission decisions recorded in {shown}")
+        say(Text(f"No permission decisions recorded in {shown}"))
     elif all_:
         groups: list[str | None] = [*run_ids(records)]
         if runless:
@@ -1171,15 +1176,16 @@ def audit_command(
             # An error, not an empty report: silence would read as "that run
             # was allowed everything" rather than "there is no such run".
             recent = list(reversed(run_ids(records)))[:10]
-            say(f"[red]No decisions recorded for run[/red] {escape(run)}")
-            say(f"[dim]Recent runs: {escape(', '.join(recent)) or 'none'}[/dim]")
+            say(Text.assemble(("No decisions recorded for run", "red"), f" {printable(run)}"))
+            ids = ", ".join(printable(r) for r in recent) or "none"
+            say(Text(f"Recent runs: {ids}", style="dim"))
             footer()
             raise typer.Exit(1)
         print_lines(render_run(run, chosen))
     else:
         last = last_run_id(records)
         if last is None:
-            say(f"No decision in {shown} is tied to a run yet.")
+            say(Text(f"No decision in {shown} is tied to a run yet."))
         else:
             print_lines(render_run(last, [r for r in records if r.run == last], last=True))
         if runless:

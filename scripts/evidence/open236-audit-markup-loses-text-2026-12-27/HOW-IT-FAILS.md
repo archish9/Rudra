@@ -108,3 +108,23 @@ interface with more callers, so it stays a separate row.
 
 Run `rudra audit` without piping it into `head`: a closed pipe makes it exit
 1, which reads like a failure but isn't one.
+
+## Fixed (2026-12-28, branch `open-236-audit-text-lines`)
+
+The direction above was taken. `render_run` returns `rich.text.Text`
+lines; `_markup_safe` is gone; `blocked_reason` returns plain text, styled
+`dim` by `_listed`. `cli.py::audit_command` builds every line that holds a
+path, an id or a recorded field as `Text`, through `printable`. The replay
+found two more cases in the command and they are fixed too: a typed
+`--run $'r\xff'` crashed the same way (argv is decoded with
+surrogateescape), and the log path lost a backslash before `[`
+(`rudra audit -d 'q\[1]'`; on Windows any directory named `[1]`).
+
+After the fix, on this machine: `fuzz.py` prints `0 of 20000 strings print
+differently from what was recorded`. `make-logs.py`'s three projects print
+`grep -E '\[0-9]+' app.log`, `sed 's/\[@x//' f`, `deny execute:dir*\\`,
+`deny execute:dir*\\\` and `Recent runs: r\ud83d` (exit 1, no traceback).
+Tests: `tests/test_permissions_audit_report.py` (the cases above and the
+fuzz property, 1,500 strings, seed 236, printed with markup and emoji on)
+and `tests/test_cli_audit.py` (both surrogate cases, the path, the OSError
+text).
