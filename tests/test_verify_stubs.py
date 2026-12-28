@@ -208,6 +208,24 @@ def test_the_three_copies_of_the_pruning_rule_agree(tmp_path):
     assert stubs._ALWAYS_SKIP_DIRS - tree._ALWAYS_SKIP_DIRS == {".idea", ".vscode"}
     assert tree._ALWAYS_SKIP_DIRS - stubs._ALWAYS_SKIP_DIRS == set()
 
+    # OPEN-226: the directory-name ENDING rule (pip's `<package>.egg-info/`),
+    # which no name set can express. Pinned as a constant and by behaviour,
+    # because a suffix rule added to one copy alone is exactly the drift the
+    # name-set assertions above cannot see. `getattr` so a copy that lacks the
+    # rule fails on the comparison rather than on an AttributeError.
+    assert getattr(tree, "_ALWAYS_SKIP_DIR_SUFFIXES", ()) == getattr(
+        stubs, "_ALWAYS_SKIP_DIR_SUFFIXES", None
+    )
+    for path in ("src/unitbox.egg-info/PKG-INFO", "unitbox.egg-info/SOURCES.txt"):
+        assert stubs.is_build_output(path) is True, path
+        assert tree._is_always_skipped(path) is True, path
+    # A DIRECTORY name's ending: a file that merely ends this way is listed by
+    # both, so the rule adds nothing to the file-named-like-a-dir divergence
+    # `test_a_file_named_like_a_build_dir_is_not_build_output` records.
+    for path in ("notes.egg-info", "src/notes.egg-info"):
+        assert stubs.is_build_output(path) is False, path
+        assert tree._is_always_skipped(path) is False, path
+
 
 def test_is_build_output_applies_the_root_anchored_split(tmp_path):
     """The one predicate both walks call, and the whole of OPEN-64.
@@ -222,6 +240,31 @@ def test_is_build_output_applies_the_root_anchored_split(tmp_path):
     assert is_build_output("src/out/handler.py") is False
     assert is_build_output("packages/web/dist/index.ts") is False
     assert is_build_output("app.py") is False
+
+
+def test_is_build_output_prunes_pips_egg_info_at_any_depth(tmp_path):
+    """pip's `<package>.egg-info/` is build output wherever it lands (OPEN-226).
+
+    `pip install -e .` writes it under `src/` in a src layout and at the root
+    in a flat one, and its name is the package's own, so no fixed name in
+    `_ALWAYS_SKIP_DIRS` can match it: the rule is on the directory name's
+    ENDING. Archived run `ponytail-ultra-r0-run0/9e4605178b90` recorded five of
+    its files in t1's `files_touched` after the tester ran that command, and
+    the reviewer, shown that list, spent two `read_file` calls on them.
+    """
+    from rudra.verify.stubs import is_build_output
+
+    assert is_build_output("src/unitbox.egg-info/PKG-INFO") is True
+    assert is_build_output("unitbox.egg-info/SOURCES.txt") is True
+    assert is_build_output("packages/a/src/a.egg-info/top_level.txt") is True
+    # The ending, not the word: a source directory about eggs is source.
+    assert is_build_output("src/eggs/basket.py") is False
+
+    write(tmp_path, "src/unitbox/__init__.py", "")
+    write(tmp_path, "src/unitbox.egg-info/PKG-INFO", "Metadata-Version: 2.1\n")
+    write(tmp_path, "unitbox.egg-info/SOURCES.txt", "src/unitbox/__init__.py\n")
+
+    assert project_files(tmp_path) == ("src/unitbox/__init__.py",)
 
 
 def test_a_file_named_like_a_build_dir_is_not_build_output(tmp_path):

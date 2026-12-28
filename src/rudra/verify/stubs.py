@@ -20,7 +20,7 @@ import tokenize
 from collections.abc import Sequence
 from pathlib import Path, PurePath, PurePosixPath
 
-from rudra.stacks.registry import ALL_SKIP_DIRS
+from rudra.stacks.registry import ALL_SKIP_DIR_SUFFIXES, ALL_SKIP_DIRS
 from rudra.verify.result import Finding
 
 _MARKER = re.compile(r"\b(TODO|FIXME)\b")
@@ -54,6 +54,11 @@ _SKIP_DIRS = SKIP_DIRS
 # the reason nobody checks.
 _ROOT_ANCHORED_SKIP_DIRS = frozenset({"out", "build", "dist", "target", "coverage"})
 _ALWAYS_SKIP_DIRS = SKIP_DIRS - _ROOT_ANCHORED_SKIP_DIRS
+# A directory whose name ENDS this way is build output at any depth: pip's
+# `<package>.egg-info/` (OPEN-226), whose stem is the package's own, so a name
+# set cannot hold it. From the registry, as `ALL_SKIP_DIRS` is; tree.py reads
+# the same constant, and the agreement test pins that.
+_ALWAYS_SKIP_DIR_SUFFIXES = ALL_SKIP_DIR_SUFFIXES
 
 
 def is_build_output(relative: str) -> bool:
@@ -78,7 +83,7 @@ def is_build_output(relative: str) -> bool:
     reports and what `Path.relative_to` yields under `as_posix()`.
     """
     parts = PurePosixPath(relative).parts[:-1]
-    if any(part in _ALWAYS_SKIP_DIRS for part in parts):
+    if any(part in _ALWAYS_SKIP_DIRS or part.endswith(_ALWAYS_SKIP_DIR_SUFFIXES) for part in parts):
         return True
     return bool(parts) and parts[0] in _ROOT_ANCHORED_SKIP_DIRS
 

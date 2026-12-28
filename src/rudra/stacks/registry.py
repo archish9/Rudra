@@ -34,6 +34,9 @@ PYTHON = StackProfile(
             "dist",
         }
     ),
+    # `pip install -e .` writes `<package>.egg-info/` under `src/` or at the
+    # root, named after the package, so it is matched by its ending (OPEN-226).
+    skip_dir_suffixes=(".egg-info",),
     specificity=10,
 )
 
@@ -85,3 +88,9 @@ ANGULAR = StackProfile(
 PROFILES: tuple[StackProfile, ...] = (PYTHON, RUST, NODE, REACT, ANGULAR)
 
 ALL_SKIP_DIRS: frozenset[str] = frozenset().union(*(p.skip_dirs for p in PROFILES))
+
+# A tuple because `str.endswith` takes one; sorted so it is the same tuple on
+# every run.
+ALL_SKIP_DIR_SUFFIXES: tuple[str, ...] = tuple(
+    sorted({suffix for p in PROFILES for suffix in p.skip_dir_suffixes})
+)

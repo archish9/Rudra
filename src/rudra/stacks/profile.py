@@ -28,6 +28,9 @@ class StackProfile:
             whose answer is fixed, because cargo ships with the toolchain.
         skip_dirs: Build-output directories that must never appear in the
             model's view of the project.
+        skip_dir_suffixes: Endings of build-output directory names whose stem
+            is the project's own, so no fixed name can match them -- pip's
+            `<package>.egg-info/` (OPEN-226). Matched at any depth.
         specificity: Higher wins when several profiles match. Angular beats
             plain Node in an Angular workspace.
     """
@@ -40,6 +43,7 @@ class StackProfile:
     lint_command: tuple[str, ...] | None = None
     typecheck_command: tuple[str, ...] | None = None
     skip_dirs: frozenset[str] = field(default_factory=frozenset)
+    skip_dir_suffixes: tuple[str, ...] = ()
     specificity: int = 10
 
 

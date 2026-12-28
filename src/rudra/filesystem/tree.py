@@ -25,7 +25,7 @@ from pathlib import Path
 
 from wcmatch import glob as wcglob
 
-from rudra.stacks import ALL_SKIP_DIRS
+from rudra.stacks import ALL_SKIP_DIR_SUFFIXES, ALL_SKIP_DIRS
 
 EMPTY_PROJECT = "(empty project)"
 
@@ -76,6 +76,12 @@ _ROOT_ANCHORED_SKIP_DIRS = frozenset({"out", "build", "dist", "target", "coverag
 # directory `node_modules` or `.venv`. Matched at any depth.
 _ALWAYS_SKIP_DIRS = (_RUDRA_SKIP_DIRS | ALL_SKIP_DIRS) - _ROOT_ANCHORED_SKIP_DIRS
 _ALWAYS_SKIP_SUFFIXES = (".pyc",)
+
+# Directory names matched by their ENDING, at any depth: pip's
+# `<package>.egg-info/` (OPEN-226). From the registry, the same constant
+# `verify/stubs.py::is_build_output` reads, so the listing a model is shown
+# and the files the ledger records agree on it.
+_ALWAYS_SKIP_DIR_SUFFIXES = ALL_SKIP_DIR_SUFFIXES
 
 _WCMATCH_FLAGS = wcglob.GLOBSTAR | wcglob.NEGATE | wcglob.DOTGLOB
 
@@ -204,12 +210,17 @@ def is_greenfield(root: Path) -> bool:
 def _is_always_skipped(rel_posix: str) -> bool:
     """True when any path segment is in the builtin skip set.
 
-    `_ALWAYS_SKIP_DIRS` names are matched at any depth. `_ROOT_ANCHORED_SKIP_DIRS`
+    `_ALWAYS_SKIP_DIRS` names, and names ending in `_ALWAYS_SKIP_DIR_SUFFIXES`,
+    are matched at any depth. `_ROOT_ANCHORED_SKIP_DIRS`
     names are matched only as the first path segment -- see the module-level
     comment on that set for why.
     """
     parts = rel_posix.split("/")
     if any(part in _ALWAYS_SKIP_DIRS for part in parts):
+        return True
+    # A DIRECTORY name's ending, so `parts[:-1]` as `is_build_output` reads it:
+    # a file that merely ends this way is listed, and recorded, by both.
+    if any(part.endswith(_ALWAYS_SKIP_DIR_SUFFIXES) for part in parts[:-1]):
         return True
     if parts[0] in _ROOT_ANCHORED_SKIP_DIRS:
         return True
@@ -272,6 +283,7 @@ def _walk_listing(root: Path, *, max_depth: int) -> list[str]:
             name
             for name in dirnames
             if name not in _ALWAYS_SKIP_DIRS
+            and not name.endswith(_ALWAYS_SKIP_DIR_SUFFIXES)
             and not (is_root and name in _ROOT_ANCHORED_SKIP_DIRS)
             and not _matches((rel_dir / name).as_posix(), patterns)
         ]

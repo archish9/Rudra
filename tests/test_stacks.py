@@ -98,6 +98,18 @@ def test_all_skip_dirs_is_the_union_of_the_profiles():
     assert ALL_SKIP_DIRS == union
 
 
+def test_all_skip_dir_suffixes_is_the_union_of_the_profiles():
+    """OPEN-226: a build-output directory named per package (pip's
+    `<package>.egg-info/`) is declared by its ENDING, as data on the profile,
+    for the reason `skip_dirs` is: adding a stack is a change to the registry
+    and to nothing that reads it."""
+    from rudra.stacks import ALL_SKIP_DIR_SUFFIXES
+
+    union = {suffix for p in PROFILES for suffix in p.skip_dir_suffixes}
+    assert set(ALL_SKIP_DIR_SUFFIXES) == union
+    assert any(p.skip_dir_suffixes for p in PROFILES)
+
+
 def _write(root: Path, rel: str, content: str = "") -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)

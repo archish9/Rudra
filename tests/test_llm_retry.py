@@ -111,6 +111,118 @@ def test_mid_stream_server_drop_is_retryable_by_name() -> None:
     assert is_transient(LocalProtocolError("illegal header value")) is False
 
 
+def test_the_real_local_protocol_error_stays_non_transient() -> None:
+    """The class itself, not a stand-in of the same name: if httpx ever renames
+    it to something a hint matches, a request WE malformed starts being retried."""
+    import httpx
+
+    assert is_transient(httpx.LocalProtocolError("illegal header value")) is False
+
+
+# --- OPEN-199: Vaayu's mid-stream error frames, through the real SDK ----------
+#
+# An SSE error frame carries no HTTP status (the headers left with the first
+# chunk), and openai raises one as a BARE `openai.APIError` with no
+# `status_code` (`openai/_streaming.py:78-99` on 2.53.0). So the status lives
+# in the frame's TEXT, which `status_of` scans for a transient code, and Vaayu
+# writes it there on purpose: `_error_event` and `_prefill_cancel_status`
+# (vaayu/server/app.py:1459-1481 and :450-485 on Vaayu d4bcca1), pinned on
+# Vaayu's side by tests/test_server_app.py:1229-1266. Its one permanent frame
+# carries NO digits, so that this classifier does not retry it. That is the
+# other half of the contract, and the reason `apierror` is not a name hint: the
+# owner chose, 2026-12-28, to keep a status-less APIError permanent.
+
+
+def _vaayu_stream_error(message: str, kind: str) -> BaseException:
+    """What the installed openai raises for one Vaayu error frame mid-stream.
+
+    The frame is Vaayu's `_message_event` shape, served after a content chunk
+    through `httpx.MockTransport`, so the exception is the one the SDK builds
+    from it, not one constructed here.
+    """
+    import json
+
+    import httpx
+    import openai
+
+    chunk = {
+        "id": "c1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "m",
+        "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}],
+    }
+    frame = {"error": {"message": message, "type": kind}}
+    body = f"data: {json.dumps(chunk)}\n\ndata: {json.dumps(frame)}\n\ndata: [DONE]\n\n"
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body.encode()
+        )
+
+    client = openai.OpenAI(
+        api_key="test",
+        base_url="http://vaayu.test/v1",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(serve)),
+    )
+    with pytest.raises(openai.APIError) as caught:
+        for _ in client.chat.completions.create(
+            model="m", messages=[{"role": "user", "content": "q"}], stream=True
+        ):
+            pass
+    # The case this pins is the BARE class: a subclass carries a status.
+    assert type(caught.value) is openai.APIError
+    assert getattr(caught.value, "status_code", None) is None
+    return caught.value
+
+
+@pytest.mark.parametrize(
+    ("message", "kind"),
+    [
+        ("QueueFull: queue full (503)", "server_busy"),
+        ("RuntimeError: CUDA error (500)", "internal_error"),
+        (
+            "the server is shutting down (503); this request was cancelled "
+            "during prefill, before any output",
+            "server_shutting_down",
+        ),
+    ],
+)
+def test_a_vaayu_frame_naming_a_transient_status_is_retried(message: str, kind: str) -> None:
+    """The busy (app.py:1773), internal (:1792, :1947) and shutdown (:483)
+    frames. Retried today only because the digits are in the text."""
+    assert is_transient(_vaayu_stream_error(message, kind)) is True
+
+
+def test_a_status_less_stream_error_is_not_retried() -> None:
+    """OPEN-199, decided by the owner 2026-12-28: a bare APIError with no status
+    is permanent. Vaayu's 400 frame (app.py:1784 -- ContextTooLong,
+    TemplateLacksToolSupport, NoChatTemplate) leaves the digits out so that it
+    is NOT retried; a name hint matching `apierror` would retry it three times
+    and every other server's status-less stream error with it."""
+    error = _vaayu_stream_error(
+        "ContextTooLong: prompt of 40000 tokens exceeds 32768", "invalid_request_error"
+    )
+
+    assert is_transient(error) is False
+
+
+def test_a_status_an_api_error_carries_still_decides() -> None:
+    """A body with an integer `code` reaches `status_of` as the status: openai
+    copies it through `construct_type` uncoerced (measured on 2.53.0), so a 400
+    stays permanent and a 503 transient, whatever the class is called."""
+    import httpx
+    import openai
+
+    request = httpx.Request("POST", "http://vaayu.test/v1/chat/completions")
+    bad = openai.APIError("bad request", request=request, body={"message": "x", "code": 400})
+    busy = openai.APIError("busy", request=request, body={"message": "x", "code": 503})
+
+    assert is_transient(bad) is False
+    assert is_transient(busy) is True
+
+
 def test_a_plain_error_is_not_retryable() -> None:
     assert is_transient(ValueError("something in Rudra broke")) is False
 

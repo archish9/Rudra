@@ -65,6 +65,13 @@ _TRANSIENT_NAME_HINTS = (
     # fails identically on retry and must stay non-transient.
     "remoteprotocol",
     "readerror",
+    # Deliberately NOT `apierror` (OPEN-199; the owner's call, 2026-12-28).
+    # openai raises EVERY server-sent stream error as a bare `openai.APIError`
+    # with no status, permanent ones included, so the hint would retry them all:
+    # per error, three more calls and 3.5-7 s of backoff. Vaayu writes the status
+    # into the message text, which `status_of` reads, so its 503/500 frames are
+    # retried; its one permanent frame carries no digits so that it is NOT.
+    # tests/test_llm_retry.py pins both halves through the real SDK.
 )
 
 
