@@ -28,48 +28,39 @@ are permanent and are deliberately **not** in execution order — the order is t
 
 **VaayuMLX integration plan (pending, separately scoped).** [Rudra work and acceptance gates](../Rudra-integration-with-VaayuMLX.md) cover MLX window discovery (`src/rudra/llm/batching.py:39`), typed busy-stream refusals (`src/rudra/llm/retry.py:102`), MLX single-slot admission, the two-turn tool probe and native run evidence.
 
-**Next: the owner decisions below, then OPEN-199 + OPEN-226.** Order proposed
-2026-12-28 after every row was re-checked; the owner approves it. Work one item (or
-one listed pair) per fresh session, on a branch off the latest `main`, and merge it
+**Next: OPEN-199 + OPEN-226.** Order set by the owner 2026-12-28: every bug that can be
+fixed comes first, the Linux one included, then the laya features. Work one item (or
+one listed group) per fresh session, on a branch off the latest `main`, and merge it
 before the next session starts (two branches cut from one commit conflict here).
+`owner first`: the session opens by putting the row's question to the owner; an answer
+given earlier skips it. `live`: needs Vaayu; if it is down, wait. `Linux`: the owner runs
+Rudra on the Linux + NVIDIA machine from the latest `main`, which has to reach that
+machine first (`main` is not on GitHub until the owner pushes it).
 
 ```
-Owner decisions (each changes a row; none needs a session)
-      OPEN-181  NVIDIA 400 seen 2026-11-20, code unchanged; Vaayu-only rule blocks a re-test           allow one probe, or pick a fix
-      OPEN-197  both lift signals met (synthetic projects only)                                        lift, or keep held
+Phase 1: bugs, in this order
+  1   OPEN-199 + OPEN-226   two one-line fixes: retry a bare APIError; prune *.egg-info
+  2   OPEN-244 + OPEN-245   console text: `rudra log` crashes on a typed --run and loses \[; `rudra verify` prints file:100: as file💯
+  3   OPEN-246              `rudra audit` wraps a long refused command, so it cannot be copied into a rule as printed
+  4   OPEN-249              owner first (notice wording): an allow rule that misses only by quoting is silent
+  5   OPEN-255 + OPEN-256   a clipped read_file answer still refuses an identical re-read; CLAUDE.md §4's general-purpose line
+  6   OPEN-258 + OPEN-223   owner first (the caps), then live: the coder's 2,000 cap cut 3 of 11 calls; the architect's 1,500 cap, ~13.5 min a run
+  7   OPEN-259              owner first (the DONE rule): a recovery task that writes nothing is DONE
+  8   OPEN-257              owner first (which behaviour): an over-budget laya state is acted on as if read whole
+  9   OPEN-237              laya's skill pre-selection never runs (plan ready); after OPEN-257, because this fix makes it reachable
+  10  OPEN-242              Linux: laya's ONNX build has never run; after OPEN-237, so the Linux run exercises skill_topk too
+  11  OPEN-224 + OPEN-231   live: replay ultra-r0 without the planner's fact (guide §5.1), then the owner decides
+  12  OPEN-225              owner first: install the project in the gate? (a flat-layout editable install fails)
+  13  OPEN-228              owner first: count one parallel batch once in the consecutive-failure stop?
+  14  OPEN-230              owner first: hide .venv from the file tools? (a coder may need to read a package)
+  15  OPEN-181              owner first: NVIDIA's hosted API refuses session_id; allow one probe under the Vaayu-only rule, or fix without one
 
-Offline work, in this order (no Vaayu needed)
-  1   OPEN-199 + OPEN-226  two one-line fixes: retry a bare APIError; prune *.egg-info
+Phase 2: laya features (plans ready; each plan lists its own owner decisions)
+  16  OPEN-239 -> OPEN-240 -> OPEN-241        OPEN-241 Task 1 (archive snapshot) can run any time
 
-laya programme (plans ready; each plan lists its own owner decisions)
-  2   OPEN-237 -> OPEN-239 -> OPEN-240 -> OPEN-241        OPEN-241 Task 1 (archive snapshot) can run any time
-
-Live, when Vaayu is up
-      OPEN-223  architect stage's one call hits the 1,500 cap: ~13.5 min a run, 7 of 8 runs   first live item
-      OPEN-224 + OPEN-231  replay ultra-r0 without the planner's fact (guide §5.1), then the owner decides
-
-Owner decision needed before any code
-      OPEN-225  install the project in the gate? (a flat-layout editable install fails)
-      OPEN-228  count one parallel batch once in the consecutive-failure stop?
-      OPEN-230  hide .venv from the file tools? (a coder may need to read a package)
-
-Filed 2026-12-28, not yet placed in the order (the owner places it)
-      OPEN-244  `rudra log`'s own lines: a typed --run crashes; a \[ in a path or run id loses text
-      OPEN-245  `rudra verify`'s report: `file:100:` prints as `file💯`; same markup faults as OPEN-234
-      OPEN-246  `rudra audit` wraps a long refused command, so it cannot be copied into a rule as printed
-      OPEN-249  an allow rule that misses only by quoting is silent; a bare rule allows the shell's reading   owner: notice wording
-      OPEN-255  after an overflow clip, an identical re-read of a cut read_file answer is still refused (never observed)
-      OPEN-256  CLAUDE.md §4 says general-purpose is passed at main_agent.py; it is passed at subagents/build.py:1028
-      OPEN-257  an over-budget laya state is acted on as if read whole (coder retries only; first hit after OPEN-237)   owner: which behaviour
-      OPEN-258  the coder's 2,000-token output cap cut 3 of 11 coder calls in one live run; each ended its invocation with no write   owner: the cap
-      OPEN-259  a recovery task that writes nothing is DONE: the failures it was added to fix count as inherited   owner: the DONE rule
-
-Needs another machine
-      OPEN-242  laya's ONNX backend (Linux, Windows, Intel Mac) has never run
-
-Blocked / held
+Waiting on something outside a session (not in the order)
       OPEN-195  BLOCKED (needs an in-situ compaction A/B)
-      OPEN-197  HELD (see the decisions above)
+      OPEN-197  HELD (owner: both lift signals met, synthetic projects only; lift, or keep held)
       OPEN-251  HELD (parallel mode cannot start while Vaayu advertises a concurrency of 1)
       OPEN-252  HELD (same signal as OPEN-251)
 ```
