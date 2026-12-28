@@ -39,7 +39,7 @@ Owner decisions (each changes a row; none needs a session)
       OPEN-197  both lift signals met (synthetic projects only)                                        lift, or keep held
 
 Offline work, in this order (no Vaayu needed)
-  1   OPEN-233 + OPEN-234  model text reaches the terminal raw, or prints wrong; one function, trace/render.py::_clip
+  1   OPEN-233 + OPEN-234 + OPEN-243  model text reaches the terminal raw, or prints wrong; one function, trace/render.py::_clip
   2   OPEN-219  a space or quote in Rudra's install path breaks the documented allow rule; red on this checkout
   3   OPEN-232  parallel tasks' permission decisions are deleted with their worktrees; reachable by default
   4   OPEN-229  a read re-asked after a compaction is refused, then the invocation halts (2 of 20 replays)
@@ -57,6 +57,9 @@ Owner decision needed before any code
       OPEN-225  install the project in the gate? (a flat-layout editable install fails)
       OPEN-228  count one parallel batch once in the consecutive-failure stop?
       OPEN-230  hide .venv from the file tools? (a coder may need to read a package)
+
+Filed 2026-12-28, not yet placed in the order (the owner places it)
+      OPEN-244  `rudra log`'s own lines: a typed --run crashes; a \[ in a path or run id loses text
 
 Needs another machine
       OPEN-242  laya's ONNX backend (Linux, Windows, Intel Mac) has never run
@@ -132,6 +135,8 @@ and the live-verification contract.
 | row | status | item | evidence |
 |---|---|---|---|
 | **OPEN-242** | PENDING (filed 2026-12-28 while checking the board for untracked work) | laya's ONNX backend has never run. It is the build `Documentation/16-laya.md:64-66` tells Linux, Windows and Intel-Mac users to install, and the run-entry gate requires laya on every OS, so every laya decision on those platforms goes through code nobody has executed. | `decide/backends.py:75` ("TODO(S3): onnx gated call is unverified on this machine") and `:100` ("TODO(S3): confirm exact onnx construction + predict call"); CLAUDE.md §3 says the same. A failure cannot end a run: a failed load leaves the engine without a backend (`decide/engine.py:130`), and a failed call abstains (`:160`). So the likely failure is quiet: laya abstains on every question and removes no work there, which the `decision` records would show. Unverified. This Mac runs the MLX build (`laya-mlx` 0.8.1), so checking it needs a Linux, Windows or Intel-Mac machine, or a container. CLAUDE.md §1, product goal 8. |
+| **OPEN-243** | PENDING (filed 2026-12-28 while working OPEN-233 + OPEN-234; pre-existing) | The trace's other fields have the same three faults as the payload: the tool name and the `[role:namespace]` tag go through `escape` alone. A model-written ESC reaches the terminal, a `:name:` code becomes an emoji, and a `\[` loses its backslash. On a hallucinated call the tool name is the model's own text. | `trace/render.py:117`, `name = escape(event.name or "?")`; `:107`, `_tag` returns `escape(f"[{who}]")`. The name comes from the model's tool call (`trace/stream.py:216`, `call.get("name", "?")`) or from the ToolMessage (`:222`). Reproduced 2026-12-28, a `TOOL_CALL` at NORMAL printed through `rich.console.Console`: name `\x1b[2Jx` writes a raw ESC; `:sparkles:` prints `✨`; `a\[0-9]` prints `a[0-9]`; namespace `("tools:\x1b[2J",)` writes a raw ESC in the tag. Same function as OPEN-233 + OPEN-234, fixed with them. |
+| **OPEN-244** | PENDING (filed 2026-12-28 while working OPEN-233 + OPEN-234; pre-existing) | `rudra log`'s own lines, outside the trace renderer, print a run id or a path as Rich markup. The same faults `rudra audit` had and fixed in its command (OPEN-236): a typed `--run` holding a non-UTF-8 byte crashes, and a `\[` or a bracketed name loses text. | `cli.py:1083`: `escape(run)` with no `printable`, so `rudra log --run $'r\xff'` dies with `UnicodeEncodeError: … '\udcff' … surrogates not allowed` and a traceback (exit 1). Argv is decoded with surrogateescape. `cli.py:1084`: "Known runs" joins `path.stem` unescaped inside `[dim]`, so a transcript named `[bold]b.jsonl` is listed as `b`. `cli.py:1072`: `rudra log -d 'q\[1]'` prints the directory as `…/q[1]/.rudra/run/transcripts`. `cli.py:1098` (table cells) and `:1107` (the heading) use `escape` alone too. All reproduced 2026-12-28 except `:1098` and `:1107`, read only. Rudra writes hex run ids, so only a typed id, a hand-named file or a project path reaches these. The fix is OPEN-236's: build these lines as `rich.text.Text` through `printable`. |
 
 ### Carried from the lost ledger — salvaged, subject unverified
 
