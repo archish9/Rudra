@@ -30,7 +30,7 @@ from rudra.context.usage import model_time_of, model_wait_note
 from rudra.llm.batching import resolve_stream_tokens
 from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import is_context_overflow
-from rudra.middleware.repeat_guard import NO_PROGRESS_READS
+from rudra.middleware.repeat_guard import NO_PROGRESS_READS, compaction_cutoff
 from rudra.permissions.approval import run_with_approvals
 from rudra.ponytail import without_left_out_lines
 from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
@@ -611,6 +611,43 @@ def _call_key(tool_call: dict, project_root: Path) -> tuple[str, ...]:
     return (tool_call.get("name", ""), str(identifier), *window, _payload_key(args))
 
 
+def _forget_shed_reads(
+    repeated: dict[tuple[str, ...], int],
+    read_at: dict[tuple[str, ...], list[tuple[tuple[str, ...], int]]],
+    where: tuple[str, ...],
+    cutoff: int,
+) -> None:
+    """Stop counting the `read_file` calls a compaction shed (OPEN-229).
+
+    MAX_REPEATED_CALLS halts the third identical read because the first two
+    answers are still in the model's transcript, so a third is a loop. A read
+    a compaction shed is not in it: deepagents sends every later call
+    `[summary] + messages[cutoff:]` and never edits `messages`, so a read
+    counted at an index below `cutoff` in the same namespace is one the model
+    no longer has. Replay rv-new4-ia-ultra's reviewer was halted on exactly
+    that third count, and so were all three of the archive's repeat halts.
+
+    Reads only, for the reason OPEN-125's read-count reset in `run_subagent`
+    gives: identical writes are content-keyed since OPEN-60, and a write a
+    compaction shed is still on disk, so its repeat is still the bound's
+    business.
+    """
+    for key in list(read_at):
+        kept = [(ns, index) for ns, index in read_at[key] if ns != where or index >= cutoff]
+        shed = len(read_at[key]) - len(kept)
+        if not shed:
+            continue
+        if kept:
+            read_at[key] = kept
+        else:
+            del read_at[key]
+        left = repeated.get(key, 0) - shed
+        if left > 0:
+            repeated[key] = left
+        else:
+            repeated.pop(key, None)
+
+
 def _payload_key(args: dict) -> str:
     """A digest of what a call would put on disk, or "" if it carries none.
 
@@ -715,6 +752,11 @@ async def run_subagent(
     # WITH, which is the half that names the defect (OPEN-89).
     tools_used: dict[str, int] = {}
     repeated: dict[tuple[str, ...], int] = {}
+    # OPEN-229: where each counted `read_file` sits, as (namespace, message
+    # index), and how far each namespace's compaction has cut, so a read the
+    # model no longer has stops counting toward MAX_REPEATED_CALLS.
+    read_at: dict[tuple[str, ...], list[tuple[tuple[str, ...], int]]] = {}
+    shed_below: dict[tuple[str, ...], int] = {}
     halted: str | None = None
     last_text = ""
     last_text_truncated = False
@@ -797,6 +839,13 @@ async def run_subagent(
             # namespace's position under a tool call.
             where = tuple(namespace or ())
             processed = seen.get(where, 0)
+            # OPEN-229. The values chunk carries deepagents' private
+            # `_summarization_event` (pinned against the real graph), and the
+            # cutoff only moves forward, so each cut is applied once.
+            cutoff = compaction_cutoff(event)
+            if cutoff > shed_below.get(where, 0):
+                shed_below[where] = cutoff
+                _forget_shed_reads(repeated, read_at, where, cutoff)
             while processed < len(messages):
                 message = messages[processed]
                 kind = type(message).__name__
@@ -836,10 +885,13 @@ async def run_subagent(
                         if called not in NO_PROGRESS_READS:
                             for stale in [k for k in repeated if k[0] == "read_file"]:
                                 del repeated[stale]
+                                read_at.pop(stale, None)
                         if tool_call.get("name") not in _WATCHED_TOOLS:
                             continue
                         key = _call_key(tool_call, context.project_path)
                         repeated[key] = repeated.get(key, 0) + 1
+                        if key[0] == "read_file":
+                            read_at.setdefault(key, []).append((where, processed))
                         if repeated[key] >= MAX_REPEATED_CALLS:
                             halted = (
                                 f"'{key[0]}' on '{key[1]}' repeated {repeated[key]}x -- stopping"

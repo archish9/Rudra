@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from rich.console import Console
 
 from rudra.context import deadline as deadline_module
@@ -1490,6 +1490,137 @@ def test_the_runner_resets_on_exactly_the_middleware_s_reads():
 
     assert runner.NO_PROGRESS_READS is NO_PROGRESS_READS
     assert NO_PROGRESS_READS == frozenset({"read_file", "ls", "glob", "grep"})
+
+
+# --- OPEN-229: a read a compaction shed is not a repeat ----------------------
+#
+# Replay rv-new4-ia-ultra's reviewer read pyproject.toml at 91.7 s, a summary
+# call shed it, and it read it again at 827.1 s and 970.0 s: three counts, and
+# `'read_file' on 'pyproject.toml' repeated 3x -- stopping`. All three of the
+# run archive's MAX_REPEATED_CALLS halts have that shape. deepagents records a
+# compaction as `_summarization_event.cutoff_index` and never edits `messages`,
+# so the index this loop already walks says which counted calls were shed.
+
+
+def _event(cutoff):
+    return {"cutoff_index": cutoff, "summary_message": None, "file_path": None}
+
+
+def _reread_after_compaction():
+    """The reviewer's order: task, read, ls, then the same read twice more."""
+    read = {"file_path": "/pyproject.toml"}
+    return [
+        HumanMessage(content="review it"),  # 0
+        ai("", [call("read_file", **read)]),  # 1
+        ToolMessage(content="[project]", tool_call_id="r1"),  # 2
+        ai("", [call("ls", path="/")]),  # 3
+        ToolMessage(content="['/pyproject.toml']", tool_call_id="l1"),  # 4
+        ai("", [call("read_file", **read)]),  # 5
+        ToolMessage(content="[project]", tool_call_id="r2"),  # 6
+        ai("", [call("read_file", **read)]),  # 7
+        ToolMessage(content="[project]", tool_call_id="r3"),  # 8
+        ai("Looks good."),  # 9
+    ]
+
+
+async def test_a_read_a_compaction_shed_does_not_count_toward_the_halt(monkeypatch, patched):
+    messages = _reread_after_compaction()
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of(
+            {"messages": messages[:3]},
+            # The call that compacted cut at 3: the first read is gone.
+            {"messages": messages[:6], "_summarization_event": _event(3)},
+            {"messages": messages, "_summarization_event": _event(3)},
+        ),
+    )
+
+    result = await run_subagent("reviewer", "review it", context=patched)
+
+    assert result.halted_reason is None
+    assert result.ok is True
+
+
+async def test_a_compaction_that_kept_the_reads_still_halts(monkeypatch, patched):
+    """A cut at 1 sheds the task message alone, so all three reads are in
+    view and the third is the identical call made again."""
+    messages = _reread_after_compaction()
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of(
+            {"messages": messages[:3]},
+            {"messages": messages, "_summarization_event": _event(1)},
+        ),
+    )
+
+    result = await run_subagent("reviewer", "review it", context=patched)
+
+    assert "'read_file' on 'pyproject.toml' repeated 3x" in (result.halted_reason or "")
+
+
+async def test_three_reads_after_the_cutoff_still_halt(monkeypatch, patched):
+    """The shed call stops counting; the bound itself is untouched."""
+    read = {"file_path": "/pyproject.toml"}
+    messages = [
+        *_reread_after_compaction()[:9],
+        ai("", [call("read_file", **read)]),  # 9
+    ]
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of(
+            {"messages": messages[:3]},
+            {"messages": messages, "_summarization_event": _event(3)},
+        ),
+    )
+
+    result = await run_subagent("reviewer", "review it", context=patched)
+
+    assert "'read_file' on 'pyproject.toml' repeated 3x" in (result.halted_reason or "")
+
+
+async def test_a_subgraphs_compaction_does_not_shed_the_parents_reads(monkeypatch, patched):
+    """The cutoff indexes ONE namespace's messages, the list `seen` walks."""
+    messages = _reread_after_compaction()
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of(
+            ((), {"messages": messages[:3]}),
+            (("task:1",), {"messages": [], "_summarization_event": _event(3)}),
+            ((), {"messages": messages}),
+        ),
+    )
+
+    result = await run_subagent("reviewer", "review it", context=patched)
+
+    assert "'read_file' on 'pyproject.toml' repeated 3x" in (result.halted_reason or "")
+
+
+@pytest.mark.parametrize("event", [{}, {"cutoff_index": "3"}, {"cutoff_index": True}, "x", 3])
+async def test_a_malformed_event_sheds_nothing(monkeypatch, patched, event):
+    messages = _reread_after_compaction()
+    monkeypatch.setattr(
+        runner,
+        "run_with_approvals",
+        stream_of(
+            {"messages": messages[:3]},
+            {"messages": messages, "_summarization_event": event},
+        ),
+    )
+
+    result = await run_subagent("reviewer", "review it", context=patched)
+
+    assert "repeated 3x" in (result.halted_reason or "")
+
+
+def test_the_runner_reads_the_cutoff_the_middleware_reads():
+    """One definition of where a compaction cut, two guards."""
+    from rudra.middleware.repeat_guard import compaction_cutoff
+
+    assert runner.compaction_cutoff is compaction_cutoff
 
 
 # --- OPEN-149: answered reads after a write --------------------------------
