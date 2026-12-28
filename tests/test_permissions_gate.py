@@ -153,6 +153,53 @@ def test_build_gate_reuses_a_grants_object_it_is_given(tmp_path):
     assert gate.engine.decide("write_file", {"file_path": "a.py"}).effect == "allow"
 
 
+def test_a_gate_handed_an_audit_log_writes_every_decision_to_it(tmp_path):
+    """OPEN-232: a gate rooted somewhere temporary records into the run's log.
+
+    A parallel task's gate is rooted at a worktree that is deleted after the
+    batch, so `build_gate` takes the main gate's log instead of making one
+    under its own root. The middleware keeps its OWN reference to the log
+    (permissions/middleware.py), so swapping `gate.audit` afterwards would
+    leave it writing into the worktree: both holders are driven here. The
+    prompt is the third writer, reached through `run_gated`'s ask branch.
+    """
+    import sys
+
+    from rudra.permissions.audit import AuditLog
+    from rudra.shell.runner import run_gated
+
+    run_log = AuditLog(tmp_path / "run-logs" / "permissions.jsonl", run_id="run1")
+    root = write_config(tmp_path / "wt", '[permissions]\nallow = ["write_file:*"]\n')
+    gate = build_gate(build_config(root), root, audit=run_log)
+    gate.reader = lambda: "a"
+
+    class _Call:
+        tool_call = {"name": "write_file", "args": {"file_path": "/b.py"}, "id": "call-1"}
+
+    gate.middleware.wrap_tool_call(_Call(), lambda request: "ran")
+    with (tmp_path / "prompt.txt").open("w", encoding="utf-8") as handle:
+        result = run_gated(
+            [sys.executable, "-c", "pass"],
+            cwd=root,
+            gate=gate,
+            console=Console(file=handle, width=100),
+            timeout=30,
+        )
+    assert result.ok
+
+    lines = [
+        json.loads(line)
+        for line in (tmp_path / "run-logs" / "permissions.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [(line["tool"], line["decision"], line["run"]) for line in lines] == [
+        ("write_file", "allow", "run1"),
+        ("execute", "approve", "run1"),
+    ]
+    assert not (root / ".rudra" / "run" / "logs" / "permissions.jsonl").exists()
+
+
 def test_build_gate_hands_its_run_id_to_the_audit_log(tmp_path):
     gate = build_gate(build_config(tmp_path), tmp_path, run_id="abc123def456")
     gate.audit.record(

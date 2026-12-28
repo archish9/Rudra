@@ -84,6 +84,7 @@ def build_gate(
     grants: SessionGrants | None = None,
     *,
     run_id: str | None = None,
+    audit: AuditLog | None = None,
 ) -> Gate:
     """Construct the permission layer for one project run.
 
@@ -99,6 +100,14 @@ def build_gate(
 
     `run_id` stamps every audit line so `rudra audit` can tell runs apart
     (OPEN-215); `rudra verify` passes none.
+
+    `audit` is the log to record into instead of one under `project_path`,
+    and `run_id` is then unused: the log carries its own. A parallel task's
+    gate is rooted at a worktree that `git worktree remove --force` deletes
+    after the batch, so `reroot` hands it the main gate's log, or every
+    decision it made would be deleted with the worktree (OPEN-232). It is
+    taken here, not assigned afterwards, because the middleware keeps its
+    own reference to the log.
     """
     grants = grants if grants is not None else SessionGrants()
     engine = PermissionEngine(
@@ -116,7 +125,8 @@ def build_gate(
         shell_in_auto=cfg.tools.shell_in_auto,
         mcp_in_auto=cfg.mcp.mcp_in_auto,
     )
-    audit = AuditLog(rudra_paths(project_path).logs / "permissions.jsonl", run_id=run_id)
+    if audit is None:
+        audit = AuditLog(rudra_paths(project_path).logs / "permissions.jsonl", run_id=run_id)
     # Built before the middleware, which needs to know which names actually
     # reach a prompt -- an `ask` for a name that does not is denied (A1.53).
     interrupt_on = build_interrupt_on(engine)

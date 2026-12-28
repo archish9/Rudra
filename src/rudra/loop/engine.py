@@ -2459,8 +2459,10 @@ def _should_parallelize(context: LoopContext) -> bool:
     * the project is a clean git repository -- worktrees need `.git`, and
       fanning out over the user's uncommitted work would entangle it with the
       batch's merges (is_clean already excludes Rudra's own `.rudra/`);
-    * the three factories are wired -- `None` until create_main_agent builds
-      them (Task 9b), so this feature is DORMANT until then.
+    * the three factories are wired. `create_main_agent` always wires them
+      (agent/main_agent.py, Task 9b), so on a real run this clause holds and
+      the first two decide; a LoopContext built without them (tests, a
+      caller that has none) stays serial.
 
     Cheap checks first (no git call at fanout 1 or when unwired).
     """

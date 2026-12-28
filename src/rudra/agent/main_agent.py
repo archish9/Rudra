@@ -1349,8 +1349,15 @@ async def create_main_agent(
             # sharing ONE grants object. The single global path normalizer is
             # left as-is: strip_project_root yields a relative path each
             # per-worktree backend resolves against its own root.
+            #
+            # The audit log is shared the same way. A log of the worktree's own
+            # would sit inside a directory `git worktree remove --force` deletes
+            # after the batch, taking every decision the task made with it
+            # (OPEN-232). Concurrent tasks then append to one file, which
+            # AuditLog.record does by opening it in append mode and writing each
+            # line in one call (permissions/audit.py).
             wt_backend = build_backend(cfg, worktree_path, sources)
-            wt_gate = build_gate(cfg, worktree_path, routes, grants=gate.grants, run_id=session_id)
+            wt_gate = build_gate(cfg, worktree_path, routes, grants=gate.grants, audit=gate.audit)
             return wt_backend, wt_gate
 
         def run_main_gate() -> frozenset[str]:
