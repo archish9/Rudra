@@ -215,6 +215,66 @@ _GUARDED_TOOLS = frozenset({"read_file", "ls", "glob", "grep"})
 # one definition, so the two guards cannot disagree about which calls are reads.
 NO_PROGRESS_READS = _GUARDED_TOOLS
 
+# Where deepagents 0.7.4 records a compaction (OPEN-229). It never edits
+# `messages`: it writes this private key, and every later model call is sent
+# `[summary] + messages[cutoff_index:]` (`middleware/summarization.py:767-804`).
+# The compact_conversation tool writes the same key (`:1783`).
+SUMMARIZATION_EVENT_KEY = "_summarization_event"
+
+
+def compaction_cutoff(state: Any) -> int:
+    """The index in `state["messages"]` below which a compaction shed every
+    message, or 0 when nothing has been shed (OPEN-229).
+
+    One definition with two readers, for NO_PROGRESS_READS' reason: this
+    guard asks it about a tool call's `request.state`, and
+    `subagents/runner.py` asks it about a streamed values chunk, so the two
+    cannot disagree about what the model can still see. Both carry the key:
+    `create_agent` sends each tool call as `Send("tools", [tool_call])`
+    (`langchain/agents/factory.py:1881`), and the tool node then reads every
+    channel into the request's state (`langgraph/prebuilt/tool_node.py:
+    1298-1312`); the values stream carries it too. Pinned against the real
+    graph in `tests/test_repeat_guard_compaction.py`.
+
+    The cutoff is absolute even after chained summaries
+    (`summarization.py:806-831`), and one event is kept, the latest.
+    Anything malformed answers 0, which means "nothing known to be shed" and
+    keeps both guards exactly as they were: deepagents itself logs and
+    ignores a malformed event (`:786-791`), and a guard must not raise inside
+    a tool call over one.
+    """
+    if not isinstance(state, dict):
+        return 0
+    event = state.get(SUMMARIZATION_EVENT_KEY)
+    if not isinstance(event, dict):
+        return 0
+    cutoff = event.get("cutoff_index")
+    if not isinstance(cutoff, int) or isinstance(cutoff, bool) or cutoff < 0:
+        return 0
+    return cutoff
+
+
+def _shed_answers(state: Any) -> frozenset[str]:
+    """The tool_call ids whose answers a compaction shed, or none.
+
+    An answer is shed when its ToolMessage sits below the cutoff. Not found
+    is NOT shed: every call in one parallel batch reads the state from before
+    the batch ran, so an answer given a moment ago in the same batch is in no
+    message yet, and it is very much still current.
+    """
+    cutoff = compaction_cutoff(state)
+    if cutoff <= 0:
+        return frozenset()
+    messages = state.get("messages")
+    if not isinstance(messages, list):
+        return frozenset()
+    return frozenset(
+        message.tool_call_id
+        for message in messages[:cutoff]
+        if isinstance(message, ToolMessage) and message.tool_call_id
+    )
+
+
 # Writes whose repeat is refusable, and it is a SEPARATE set on purpose
 # (OPEN-60). `_GUARDED_TOOLS` means "reads whose repeat is refusable" and
 # both read rules iterate it, so adding a write to it would apply the
@@ -395,11 +455,14 @@ class RepeatGuardMiddleware(AgentMiddleware):
         self.granted = frozenset(granted)
         self._failures: dict[str, int] = {}
         self._last_error: dict[str, str] = {}
-        # How many times each signature has already been answered
-        # successfully with nothing since that could have changed the
-        # answer. A count rather than a set, so `max_identical_reads` is a
-        # real dial and the two rules read the same way.
-        self._answered: dict[str, int] = {}
+        # The successful answers to each signature with nothing since that
+        # could have changed them, as the tool_call ids that got them. Its
+        # length is the count, so `max_identical_reads` is a real dial and the
+        # two rules read the same way. The ids are what OPEN-229 needs: an
+        # answer a compaction shed is no longer in the conversation, so it
+        # stops counting (`_still_in_view`). "" for a call that carried no id,
+        # which nothing can find and so is never taken for shed.
+        self._answered: dict[str, list[str]] = {}
         # What we believe is on disk at each path, as a digest of the last
         # content successfully written there, with nothing since that could
         # have changed it. A digest rather than the body: this dict lives
@@ -745,7 +808,7 @@ class RepeatGuardMiddleware(AgentMiddleware):
                 f"{self._failures[signature]} times identically -- not run again"
             )
             return self._refusal(signature, name, args)
-        if self._answered.get(signature, 0) >= self.max_identical_reads:
+        if self._still_in_view(signature, request) >= self.max_identical_reads:
             self._count_dedupe()
             self._announce(
                 f"dedupe: `{name}` on {self._named(args)} was already answered "
@@ -753,6 +816,35 @@ class RepeatGuardMiddleware(AgentMiddleware):
             )
             return _Dedupe(self._repeat_refusal(name, args))
         return None
+
+    def _still_in_view(self, signature: str, request) -> int:
+        """How many answers to `signature` the model can still read (OPEN-229).
+
+        The dedupe tells the model "That earlier result is still current --
+        use it", and before this it was told so after a compaction had shed
+        that result. Replay `rv-new4-ia-ultra` re-read five files a summary
+        call had shed, got five `Already read:` answers, re-sent them, and
+        `runner.py`'s MAX_REPEATED_CALLS stopped the review. So answers a
+        compaction shed are dropped here, and the refusal fires only while
+        what it points at is in the conversation.
+
+        Only a SHED answer is dropped. No state, no event, no id, or an
+        answer not found (one given earlier in the same parallel batch) all
+        keep counting, so every case this cannot place is refused exactly as
+        before: the change is to when the refusal fires, not to what it says.
+        """
+        answers = self._answered.get(signature)
+        if not answers:
+            return 0
+        shed = _shed_answers(getattr(request, "state", None))
+        if shed:
+            kept = [call_id for call_id in answers if call_id not in shed]
+            if kept:
+                self._answered[signature] = kept
+            else:
+                del self._answered[signature]
+            return len(kept)
+        return len(answers)
 
     def _blocked_write(self, name: str, args: dict[str, Any]) -> str | None:
         """The refusal for a write that would change nothing, or None.
@@ -952,7 +1044,7 @@ class RepeatGuardMiddleware(AgentMiddleware):
         else:
             self._failures.pop(signature, None)
             self._last_error.pop(signature, None)
-            self._answered[signature] = self._answered.get(signature, 0) + 1
+            self._answered.setdefault(signature, []).append(str(request.tool_call.get("id") or ""))
 
     def wrap_tool_call(self, request, handler):
         refusal = self._blocked(request)
@@ -975,6 +1067,8 @@ __all__ = [
     "MAX_IDENTICAL_FAILURES",
     "MAX_IDENTICAL_READS",
     "NO_PROGRESS_READS",
+    "SUMMARIZATION_EVENT_KEY",
     "RepeatGuardMiddleware",
+    "compaction_cutoff",
     "runner_shaped",
 ]
