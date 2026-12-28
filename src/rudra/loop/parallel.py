@@ -37,7 +37,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from rich.console import Console
@@ -46,6 +46,7 @@ from rudra.git import core as _git_core
 from rudra.loop.engine import LoopContext, Outcome
 from rudra.loop.engine import run_task as _engine_run_task
 from rudra.loop.ledger import Task, TaskStatus
+from rudra.state.paths import is_rudra_state
 
 # Format: rudra-wt/<session>-<task id>-<short uuid>. The uuid is a HARD
 # requirement (Task 7 review): a REDO of the same task id in a later batch
@@ -396,6 +397,10 @@ def _merge_back(
         # reachable here when a redo batch forks from a base that already
         # satisfies the task -- is not forced to redo for ever.
         entries = git_ops.status(handle.path, **common)
+        # Rudra's own `.rudra/` is not the task's work: `commit_all` leaves it
+        # out (OPEN-250), so a worktree holding only the gate's logs is clean.
+        if entries is not None:
+            entries = [e for e in entries if not is_rudra_state(PurePath(e.path))]
         if entries is not None and not entries:
             # Clean: nothing was there to commit, nothing to merge. A no-op
             # DONE, exactly like the serial empty-diff DONE. Stays DONE.

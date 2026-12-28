@@ -413,15 +413,22 @@ def worktree_remove(
 
 
 def commit_all(worktree_path: Path, message: str, *, gate: Any, console: Console, cfg: Any) -> bool:
-    """Stage everything and commit it; False when there was nothing to commit.
+    """Stage everything but Rudra's state and commit it; False when there was nothing to commit.
 
     Nothing-to-commit is decided from `status --porcelain` after staging,
     not from git's message, which is localised and prints on stdout.
+
+    Both commands carry `diff`'s pathspec: the whole tree minus `.rudra/`.
+    A worktree is a fresh checkout, so in a repository that never committed
+    `.rudra/.gitignore` (the state after `rudra init`, see `is_clean`) nothing
+    ignores the logs a parallel task's gate writes there. A bare `add -A`
+    committed them, the merge made them tracked files in the user's branch,
+    and the next sibling's merge failed on them (OPEN-250).
     """
     common = {"gate": gate, "console": console, "cfg": cfg}
-    if not _run(worktree_path, ["add", "-A"], **common).ok:
+    if not _run(worktree_path, ["add", "-A", "--", ":/", STATE_EXCLUDE], **common).ok:
         return False
-    pending = _run(worktree_path, ["status", "--porcelain"], **common)
+    pending = _run(worktree_path, ["status", "--porcelain", "--", ":/", STATE_EXCLUDE], **common)
     if not pending.ok or not pending.stdout.strip():
         return False
     return _run(worktree_path, ["commit", "-m", message], **common).ok

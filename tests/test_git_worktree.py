@@ -56,6 +56,68 @@ def test_commit_all_returns_false_when_nothing_to_commit(repo: Path, tmp_path: P
     assert core.commit_all(wt, "nothing", **env) is False
 
 
+def _write_rudra_state(root: Path) -> None:
+    """What a parallel task's gate leaves in its worktree: `.rudra/run/logs/`.
+
+    The worktree is a fresh checkout, so in a repository that never committed
+    `.rudra/.gitignore` nothing tells git to ignore these (OPEN-250).
+    """
+    logs = root / ".rudra" / "run" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "verify.log").write_text(f"command: {root}/.venv/bin/python -m pytest\n", "utf-8")
+    (logs / "tests.log").write_text("1 passed\n", encoding="utf-8")
+
+
+def _committed_files(root: Path) -> list[str]:
+    import subprocess
+
+    shown = subprocess.run(
+        ["git", "show", "--name-only", "--format=", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return shown.stdout.split()
+
+
+def test_commit_all_leaves_rudras_own_state_out_of_the_commit(
+    repo: Path, tmp_path: Path, env: dict
+):
+    """OPEN-250: only the task's work is committed, never Rudra's logs.
+
+    A bare `git add -A` staged the worktree's `.rudra/run/logs/`, the merge
+    made them tracked files in the user's branch, and the next sibling's
+    merge failed on them.
+    """
+    wt = tmp_path / "wt-state"
+    assert core.worktree_add(repo, wt, **env)
+    _write_rudra_state(wt)
+    (wt / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert core.commit_all(wt, "task work", **env) is True
+
+    assert _committed_files(wt) == ["a.py"]
+    assert (wt / ".rudra" / "run" / "logs" / "verify.log").is_file()
+
+
+def test_commit_all_has_nothing_to_commit_when_only_rudra_state_changed(
+    repo: Path, tmp_path: Path, env: dict
+):
+    """A task that wrote no file of its own commits nothing (OPEN-250).
+
+    The no-op DONE case (loop/parallel.py::_merge_back): Rudra's logs alone
+    are not work, so there is no commit to merge.
+    """
+    wt = tmp_path / "wt-state-only"
+    assert core.worktree_add(repo, wt, **env)
+    before = head_sha(wt)
+    _write_rudra_state(wt)
+
+    assert core.commit_all(wt, "nothing of the task's", **env) is False
+    assert head_sha(wt) == before
+
+
 def test_merge_conflict_detected(repo: Path, tmp_path: Path, env: dict):
     wt = tmp_path / "wt-4"
     assert core.worktree_add(repo, wt, **env)
