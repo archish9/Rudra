@@ -81,11 +81,30 @@ lowers the bar `_determine_cutoff_index` judges a tail against, so a compaction
 whose tail would still be over the ceiling is refused rather than paid for.
 With no advertised ceiling, upstream's trigger is passed through untouched.
 Pinned in `tests/middleware/test_prompt_ceiling.py`.
+
+**The cutoff is judged the way the ceiling judges it (OPEN-235).** The tail
+rule counts the kept messages alone; `_enforce_ceiling` counts system prompt
++ messages + tool schemas. So a compaction whose kept tail was under the
+ceiling but whose head plus that tail was over it paid for a summary call
+and was then refused anyway (measured: a 5,405-token head and a 7,063-token
+kept tail against a 12,384 ceiling). When the request as it stands is over
+the ceiling, the cutoff is therefore refused if the smallest request it
+could send -- the head, a summary message with an EMPTY summary, and the
+kept tail, counted by `_count_tokens` -- is still over it. A lower bound,
+not an estimate: a real summary only adds, so this never refuses a
+compaction that could fit; one whose summary text alone tips it over still
+pays, as before. It never fires on a request already under the ceiling,
+because the only way there is deepagents' `ContextOverflowError` fallback,
+which clips the kept tail AFTER this cutoff is chosen (`_aclip_overflow_tail`),
+so the tail counted here is not the one sent. `_determine_cutoff_index`
+receives only messages, so `awrap_model_call` / `wrap_model_call` hand it
+the request's head through `_REQUEST_HEAD`.
 """
 
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from deepagents.middleware.summarization import (
@@ -96,6 +115,20 @@ from deepagents.middleware.summarization import (
 from langchain_core.messages.utils import count_tokens_approximately
 
 logger = logging.getLogger(__name__)
+
+_REQUEST_HEAD: ContextVar[tuple[Any, Any] | None] = ContextVar(
+    "rudra_summary_request_head", default=None
+)
+"""The system message and tools of the request being compacted (OPEN-235).
+
+Set by `awrap_model_call` / `wrap_model_call` around deepagents' compaction
+and reset after it, so `_determine_cutoff_index` can count the head that
+`_enforce_ceiling` will count. A ContextVar, not an attribute: concurrent
+invocations sharing one instance run in different asyncio tasks, each with
+its own value, and deepagents awaits the model between setting it and the
+cutoff on its overflow path. None outside a model call, where the head is
+unknown and the check does not run.
+"""
 
 SUMMARY_CUTOFF_NOTICE = "summary-cutoff"
 """The NOTICE name a refused compaction is announced under (CLAUDE.md §8a)."""
@@ -249,7 +282,11 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
             self._enforce_ceiling(req)
             return await handler(req)
 
-        return await super().awrap_model_call(request, guarded)
+        token = _REQUEST_HEAD.set((request.system_message, request.tools))
+        try:
+            return await super().awrap_model_call(request, guarded)
+        finally:
+            _REQUEST_HEAD.reset(token)
 
     def wrap_model_call(self, request: Any, handler: Any) -> Any:
         """The sync twin of `awrap_model_call`; same guard, same placement."""
@@ -258,7 +295,11 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
             self._enforce_ceiling(req)
             return handler(req)
 
-        return super().wrap_model_call(request, guarded)
+        token = _REQUEST_HEAD.set((request.system_message, request.tools))
+        try:
+            return super().wrap_model_call(request, guarded)
+        finally:
+            _REQUEST_HEAD.reset(token)
 
     @property
     def name(self) -> str:
@@ -305,34 +346,66 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
         cutoff = super()._determine_cutoff_index(messages)
         if cutoff <= 0:
             return cutoff
+        kept = len(messages) - cutoff
         threshold = self._trigger_token_threshold()
-        if threshold is None:
-            return cutoff
-        tail = self._tail_tokens(messages[cutoff:])
-        if tail < threshold:
-            return cutoff
-        self._announce_refusal(
-            shed=self._tail_tokens(messages[:cutoff]),
-            tail=tail,
-            threshold=threshold,
-            shed_messages=cutoff,
-            kept_messages=len(messages) - cutoff,
-        )
-        return 0
+        if threshold is not None:
+            tail = self._tail_tokens(messages[cutoff:])
+            if tail >= threshold:
+                shed = self._tail_tokens(messages[:cutoff])
+                self._announce_refusal(
+                    f"declined a compaction: the safe cutoff sheds only "
+                    f"{cutoff} message(s) / {shed} tokens and leaves "
+                    f"{kept} message(s) / {tail} tokens, still over "
+                    f"the {threshold}-token trigger, so the next turn would "
+                    f"summarize again -- nothing was summarized and nothing "
+                    f"was offloaded"
+                )
+                return 0
+        unfit = self._cannot_fit(messages, cutoff)
+        if unfit is not None:
+            size, smallest, head, ceiling = unfit
+            self._announce_refusal(
+                f"declined a compaction: the request is {size} tokens, over "
+                f"the {ceiling}-token ceiling, and the smallest one this "
+                f"cutoff could send -- the {head}-token head (system prompt "
+                f"and tool schemas), an empty summary and the {kept} kept "
+                f"message(s) -- is {smallest} tokens, still over it, so it "
+                f"would be refused anyway -- nothing was summarized and "
+                f"nothing was offloaded"
+            )
+            return 0
+        return cutoff
 
-    def _announce_refusal(
-        self,
-        *,
-        shed: int,
-        tail: int,
-        threshold: int,
-        shed_messages: int,
-        kept_messages: int,
-    ) -> None:
+    def _cannot_fit(self, messages: list[Any], cutoff: int) -> tuple[int, int, int, int] | None:
+        """`(size, smallest, head, ceiling)` when no compaction at `cutoff` can
+        bring an over-ceiling request under the ceiling, else None (OPEN-235).
+
+        `smallest` is the request with the shed messages replaced by a
+        summary message holding an empty summary: a lower bound on what
+        `_enforce_ceiling` will count after any real summary. None off a
+        model call (no head to count), with no ceiling, and for a request
+        already under it (see the module docstring: the overflow path).
+        """
+        ceiling = self._hard_ceiling()
+        request_head = _REQUEST_HEAD.get()
+        if ceiling is None or request_head is None:
+            return None
+        system, tools = request_head
+        size = self._count_tokens(messages, system, tools)
+        if size <= ceiling:
+            return None
+        summary = self._build_new_messages_with_path("", None)
+        smallest = self._count_tokens([*summary, *messages[cutoff:]], system, tools)
+        if smallest <= ceiling:
+            return None
+        return size, smallest, self._count_tokens([], system, tools), ceiling
+
+    def _announce_refusal(self, text: str) -> None:
         """Count and say that a compaction was declined (CLAUDE.md §8a).
 
-        The NOTICE carries both token counts and the threshold they were
-        judged against, because the count alone cannot be checked: a false
+        Each caller's `text` carries the token counts and the bound they were
+        judged against (the trigger, or the ceiling), because the count alone
+        cannot be checked: a false
         positive here is a REFUSED REAL COMPACTION, and the only way to see
         one is to read what it would have shed against what it would have
         left. Both halves swallow their own failure -- a run that did its
@@ -346,16 +419,7 @@ class TailAwareSummarizationMiddleware(SummarizationMiddleware):
             logger.debug("summary refusal not counted", exc_info=True)
         try:
             if self.trace is not None:
-                self.trace.notice(
-                    f"declined a compaction: the safe cutoff sheds only "
-                    f"{shed_messages} message(s) / {shed} tokens and leaves "
-                    f"{kept_messages} message(s) / {tail} tokens, still over "
-                    f"the {threshold}-token trigger, so the next turn would "
-                    f"summarize again -- nothing was summarized and nothing "
-                    f"was offloaded",
-                    role=self.role,
-                    name=SUMMARY_CUTOFF_NOTICE,
-                )
+                self.trace.notice(text, role=self.role, name=SUMMARY_CUTOFF_NOTICE)
         except Exception:  # noqa: BLE001 - same rule
             logger.debug("summary refusal not announced", exc_info=True)
 

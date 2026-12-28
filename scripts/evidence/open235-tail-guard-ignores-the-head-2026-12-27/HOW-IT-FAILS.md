@@ -137,3 +137,34 @@ For the "before" column, put the pre-fix file in place, rerun, and restore it:
     git checkout -- src/rudra/middleware/summary_cutoff.py   # always restore
 
 `output.txt` holds both runs as recorded on 2026-12-27.
+
+## Fixed (2026-12-28, branch `open-235-tail-guard-counts-the-head`)
+
+`TailAwareSummarizationMiddleware._determine_cutoff_index` now also refuses a
+cutoff, for a request over the ceiling, when head + a summary message with an
+**empty** summary + kept tail is still over the ceiling
+(`_cannot_fit`). `awrap_model_call` and `wrap_model_call` hand the request's
+system message and tools to the cutoff through the `_REQUEST_HEAD`
+ContextVar. The refusal is counted in `summaries_refused` and announced
+with a `summary-cutoff` NOTICE that names the request, the ceiling, the head
+and the smallest request the cutoff could send.
+
+Two choices differ from the direction above:
+- **No summary budget is added.** `[agent] summary_max_tokens` is in model
+  tokens and the counter is `count_tokens_approximately`. Adding 250 would
+  turn a lower bound into a guess and could refuse a compaction whose real
+  summary is short enough to fit, which turns a wasted call into a wrong
+  outcome. So a compaction that fails only because of its summary text
+  still pays for the call, as before.
+- **Never for a request already under the ceiling.** The only way such a
+  request reaches the cutoff is deepagents' `ContextOverflowError` fallback,
+  and that path clips the kept tail after the cutoff
+  (`_aclip_overflow_tail`), so the tail counted at the cutoff is not the
+  tail sent. `test_on_the_overflow_path_the_tail_is_not_judged_final` pins
+  this; removing the restriction fails it.
+
+After the fix, `probe.py` prints:
+
+    ceiling 12384, 0.85 trigger 13926
+      fits after compaction : request 13412 (in the band), head 5405, kept tail 2063 -> summary calls 1, SENT
+      cannot fit            : request 13662 (in the band), head 5405, kept tail 7063 -> summary calls 0, PromptTooLong
