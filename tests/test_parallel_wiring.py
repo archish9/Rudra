@@ -121,3 +121,71 @@ async def test_both_gates_stamp_the_runs_session_id(
             assert json.loads(last)["run"] == agent.session_id
     finally:
         await agent.close()
+
+
+class _ToolCall:
+    """The one field RudraPermissionMiddleware reads off an allowed call."""
+
+    def __init__(self, name: str, args: dict) -> None:
+        self.tool_call = {"name": name, "args": args, "id": "call-1"}
+
+
+async def test_a_worktree_gates_decisions_outlive_the_worktree(
+    wired: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OPEN-232: a parallel task's gated calls land in the PROJECT's log.
+
+    A worktree sits outside the project and is deleted by `git worktree
+    remove --force` after the batch. A gate that kept its log under its own
+    root lost every line with it, so `rudra audit` never saw what a parallel
+    task was allowed or refused. Real repo, real worktree, the real `reroot`;
+    both of the gate's writers are driven: `run_gated` (through `gate.audit`)
+    and the middleware (which holds its own reference to the log).
+    """
+    import json
+    import sys
+
+    from rich.console import Console
+
+    from rudra.agent.main_agent import create_main_agent
+    from rudra.config.loader import reset_config
+    from rudra.git.core import worktree_add, worktree_remove
+    from rudra.loop.ledger import Task
+    from rudra.shell.runner import run_gated
+    from tests.conftest_git import make_repo
+
+    (wired / ".rudra" / "config.toml").write_text(
+        '[permissions]\nmode = "auto"\n[tools]\nshell_in_auto = true\n', encoding="utf-8"
+    )
+    reset_config()
+    make_repo(wired)
+    monkeypatch.setattr("rudra.agent.main_agent.resolve_endpoint_hints", lambda cfg, **_k: {})
+
+    agent = await create_main_agent(wired, "task")
+    try:
+        ctx = agent._loop_context
+        quiet = Console(quiet=True)
+        worktree = ctx.make_worktree(Task(id="t1", description="x"))
+        assert worktree_add(wired, worktree, gate=agent.gate, console=quiet, cfg=ctx.cfg)
+
+        _, wt_gate = ctx.reroot(worktree)
+        ran = run_gated(
+            [sys.executable, "-c", "pass"], cwd=worktree, gate=wt_gate, console=quiet, timeout=30
+        )
+        assert ran.ok
+        wt_gate.middleware.wrap_tool_call(
+            _ToolCall("write_file", {"file_path": "/b.py", "content": "x"}), lambda request: "ran"
+        )
+
+        assert worktree_remove(wired, worktree, gate=agent.gate, console=quiet, cfg=ctx.cfg)
+        assert not worktree.exists()
+
+        log = wired / ".rudra" / "run" / "logs" / "permissions.jsonl"
+        lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        executed = [line for line in lines if line["arg"].endswith(" -c pass")]
+        written = [line for line in lines if line["tool"] == "write_file"]
+        assert [(line["tool"], line["decision"]) for line in executed] == [("execute", "allow")]
+        assert [(line["arg"], line["decision"]) for line in written] == [("/b.py", "allow")]
+        assert {line["run"] for line in executed + written} == {agent.session_id}
+    finally:
+        await agent.close()
