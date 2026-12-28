@@ -123,6 +123,26 @@ def test_the_console_consumer_prints_and_escapes():
     assert "[pending]" in console.export_text()
 
 
+def test_the_console_consumer_prints_model_text_as_the_model_wrote_it():
+    """OPEN-233 / OPEN-234 on the live path (trace/sink.py's consumer), through
+    a console built as cli.py builds Rudra's: emoji and markup on."""
+    import io
+
+    for level in (TraceLevel.NORMAL, TraceLevel.VERBOSE):
+        for payload, shown in [
+            ('git commit -m ":sparkles: add"', 'git commit -m ":sparkles: add"'),
+            ("dir C:\\Users\\", "dir C:\\Users\\"),
+            ("grep -E '\\[0-9]+'", "grep -E '\\[0-9]+'"),
+            ("\x1b]0;pwned\x07 \x1b[2J", "\\x1b]0;pwned\\x07 \\x1b[2J"),
+        ]:
+            console = Console(file=io.StringIO(), width=1000, color_system=None)
+            sink = TraceSink(level=level)
+            sink.add(console_consumer(console, level))
+            sink.emit(_event(name="execute", payload=payload))
+            out = console.file.getvalue()
+            assert out == f"[coder] → [1] CALL execute  {shown}\n", (level, payload)
+
+
 def test_resolve_level_is_three_state():
     """--verbose wins, --no-verbose means errors only, absent consults config."""
     assert resolve_level(True, False) is TraceLevel.VERBOSE

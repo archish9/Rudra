@@ -138,7 +138,7 @@ class ModelRetryMiddleware(AgentMiddleware):
         """The exception CLASS and its status, and nothing else.
 
         Never `str(error)`: a provider error body can echo the request
-        back, and trace/render.py escapes but does not redact.
+        back, and trace/render.py makes text printable but does not redact.
         """
         status = status_of(error)
         detail = type(error).__name__

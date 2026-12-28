@@ -665,7 +665,7 @@ async def test_an_exhaustion_emits_one_notice_on_the_async_half(instant) -> None
 
 def test_the_exhaustion_payload_never_carries_the_provider_body(instant) -> None:
     """Same rule as the retry notice: a provider error body can echo the
-    request back, and trace/render.py escapes but does not redact."""
+    request back, and trace/render.py makes text printable but does not redact."""
     sink = _Sink()
 
     class _Leaky(Exception):

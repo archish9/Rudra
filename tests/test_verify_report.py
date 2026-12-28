@@ -171,7 +171,7 @@ def test_tool_output_with_brackets_is_neither_swallowed_nor_fatal():
     reader lost the part that matters. Worse, an output_tail containing
     `[/dim]` raised MarkupError out of render() AFTER the table had printed,
     so the user got no failure output at all. Same class as A1.67/A1.48/
-    A1.91, already escaped for in trace/render.py.
+    A1.91. Escaping fixes these two and not every case (OPEN-245).
     """
     buffer = StringIO()
     console = Console(file=buffer, width=120)

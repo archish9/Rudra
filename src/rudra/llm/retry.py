@@ -73,7 +73,7 @@ def status_of(error: BaseException) -> int | None:
 
     Public since OPEN-45, which needs it to name a failure in a trace
     notice WITHOUT using `str(error)` -- a provider error body can echo
-    the request back, and trace/render.py escapes but does not redact.
+    the request back, and trace/render.py makes text printable but does not redact.
     Public rather than imported under its old underscore, because this
     module is the one place that knows how a provider spells a status
     and a second copy of that knowledge is what `is_transient` exists to

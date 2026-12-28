@@ -339,9 +339,12 @@ src/rudra/
 │                           subagents/. ONE event vocabulary, three consumers:
 │                           console, always-on JSONL run log, transcript.
 │                           stream.py keys position by subgraph NAMESPACE.
-│                           render.py escapes every payload. Every kind but NOTICE
-│                           describes something the MODEL did; NOTICE is what Rudra
-│                           says about ITSELF (a guard halt, a retried call) —
+│                           render.py returns rich.text.Text lines: model text goes
+│                           through `printable` and is never parsed as markup or
+│                           emoji (OPEN-234; escape() cannot be exact). Every
+│                           kind but NOTICE describes something the MODEL did;
+│                           NOTICE is what Rudra says about ITSELF (a guard
+│                           halt, a retried call) —
 │                           emit through TraceSink.notice, the only path that
 │                           redacts. Token streaming (`--stream`) is the one path
 │                           into the sink that is not a values chunk:
