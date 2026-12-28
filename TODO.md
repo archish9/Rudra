@@ -15,8 +15,11 @@ are permanent and are deliberately **not** in execution order — the order is t
 > here, add it.
 >
 > **Re-checked 2026-12-28:** every open row was checked against the tree, and each
-> row says what changed. OPEN-201 was done and is deleted, OPEN-174's subject was
-> recovered, and one untracked item was filed (OPEN-242).
+> row says what changed. OPEN-201 was done and is deleted. OPEN-174's subject was
+> recovered (laya stage S2, done 2026-11-19..23) and its row deleted on the owner's
+> word. OPEN-183 was closed as by design (owner): one timeout bounding both the read
+> and the stream is OPEN-139's fix, `llm/providers.py:95-107`. One untracked item was
+> filed (OPEN-242).
 
 ---
 
@@ -32,8 +35,6 @@ before the next session starts (two branches cut from one commit conflict here).
 ```
 Owner decisions (each changes a row; none needs a session)
       OPEN-194  a review of the shipped change is on record (1f7e005, 2026-12-17): the final one?   yes -> delete
-      OPEN-174  subject recovered: laya S2, done 2026-11-19..23                                       confirm -> delete
-      OPEN-183  the shared timeout is OPEN-139's deliberate fix                                        close, or name a failure
       OPEN-181  NVIDIA 400 seen 2026-11-20, code unchanged; Vaayu-only rule blocks a re-test           allow one probe, or pick a fix
       OPEN-197  both lift signals met (synthetic projects only)                                        lift, or keep held
 
@@ -91,7 +92,7 @@ and the live-verification contract.
 | row | status | item | evidence |
 |---|---|---|---|
 | **OPEN-194** | **FINAL REVIEW** (owner decision: a review is on record, see the evidence) | Move the mutable blocks out of the system-prompt head. Both paths. | Implemented and on `main`: `806ce7e`, `80bc603`, `8981a24`, `4502788`, `af5ff81`. Only the final whole-branch review remains. Caveat for the reviewer: the ×3 planner measurement used `tempconv`, a WEAK probe for subtle planner-reasoning drift; `files_touched_empty_on_done` went 2→3 over 3 runs (coder-path, within control variance). **Verified 2026-12-28:** a review of the shipped change is on record after all. `1f7e005` and its merge `58bd249` (2026-12-17) say they were "found reviewing OPEN-194's shipped change", and they filed and fixed OPEN-206 and OPEN-207. If that was the final review, delete this row; if not, a fresh review is the next step. Owner's call. |
-| **OPEN-195** | **BLOCKED** (Rudra-side only) | Assemble the post-compaction context from `facts.json` / `ledger.json` / `AGENTS.md` / MemPalace instead of generating it. | Blocker: see the table above. The summarize call shares the run's `session_id` and **evicts that session's cached prefix**, which is why each compaction was followed by another 7-token match. **Re-argue the case before building:** the original price (~885 s decode + 197 s re-prefill) predates the 250-token summary cap. The OPEN-193-AB run (2026-12-16) measured removing compaction at ≈ 0 % wall-clock change, within noise: a ~136 s summary decode (inferred, see OPEN-201) nearly cancels the ~103 s of prefill it saves. Evidence: `scripts/out/open193-ab/REPORT.md` (local only). **No date** |
+| **OPEN-195** | **BLOCKED** (Rudra-side only) | Assemble the post-compaction context from `facts.json` / `ledger.json` / `AGENTS.md` / MemPalace instead of generating it. | Blocker: see the table above. The summarize call shares the run's `session_id` and **evicts that session's cached prefix**, which is why each compaction was followed by another 7-token match. **Re-argue the case before building:** the original price (~885 s decode + 197 s re-prefill) predates the 250-token summary cap. The OPEN-193-AB run (2026-12-16) measured removing compaction at ≈ 0 % wall-clock change, within noise: a ~136 s summary decode (inferred; since OPEN-201, 2026-12-17, each summary call is logged as a `summary: true` `model_call`, so a re-measure can read it) nearly cancels the ~103 s of prefill it saves. Evidence: `scripts/out/open193-ab/REPORT.md` (local only). **No date** |
 | **OPEN-199** | PENDING (optional) | Add `"apierror"` to `_TRANSIENT_NAME_HINTS` so a bare `openai.APIError` mid-stream drop is retried. From handoff §24 (2026-12-07). | `_TRANSIENT_NAME_HINTS` holds `remoteprotocol`/`readerror` but **not** `apierror` (`llm/retry.py:66-67`, confirmed absent 2026-12-10). Vaayu's prefill-cancel now serves a 503 `server_shutting_down` frame (`app.py:481-484`); on `stream:true` `openai` raises it as a bare `APIError` with no status, which falls through to the name hints and reads **non-transient** — ending a run the old truncated stream survived. Vaayu carries the status in the message text as a working contract (pinned by a test), so "nothing breaks if you skip it" — a robustness nicety **Verified 2026-12-28:** unchanged (`llm/retry.py:66-67`; no `apierror` anywhere in the file). |
 
 ### Parked feature
@@ -137,9 +138,7 @@ and the live-verification contract.
 
 | row | status | item | evidence |
 |---|---|---|---|
-| **OPEN-183** | PENDING | One number is both the httpx read timeout **and** the inter-chunk timeout. | `llm/providers.py:130-133` sets `kwargs["timeout"] = settings.timeout` and `kwargs[chunk_timeout_kwarg] = settings.timeout` from one value; default 300 s (`config/schema.py:345`). Adjacent to OPEN-190 — both bound a request. **Note:** the "130–200 s/token" figure once filed under this row was wrong and has been retracted; real decode is 0.504 s/token **Checked 2026-12-28: true, and deliberate.** Sharing the number was OPEN-139's fix (`9a5ec64`, 2026-09-21), and its reasoning is written at `llm/providers.py:95-107`: one number means "seconds a call may go without producing anything", with or without `--stream`, and never 0. The code is now `llm/providers.py:167-170`, and the 300 s default is at `config/schema.py:436`. No failure has been measured. Owner: close it as by design, or name the failure. |
 | **OPEN-181** | PENDING | NVIDIA endpoints answer `400 Unsupported parameter(s): session_id`. | Filed in `docs/superpowers/plans/2026-11-19-laya-decision-integration/`. `llm/factory.py:130-141` sends `extra_body={"session_id": ...}` gated on `accepts_session_id` (`llm/providers.py:192`), which is `True` for `openai_compatible` — and an NVIDIA endpoint is configured that way. **Checked 2026-12-28:** seen live on 2026-11-20 (`docs/superpowers/plans/2026-11-19-laya-decision-integration/04-LIVE-VERIFICATION.md:64-68`, `nemotron-3-ultra-550b-a55b`). The code that causes it is unchanged: `openai_compatible` has `accepts_session_id=True` (`llm/providers.py:268`), as does the named `vaayu` entry (`:290-293`), and `llm/factory.py:164-172` sends the id. It can't be re-tested live under the Vaayu-only rule |
-| **OPEN-174** | DONE — subject recovered 2026-12-28; delete when the owner confirms (it was kept deliberately) | laya integration stage **S2**: the typed question catalog (`decide/catalog.py`), the archive label audit (`LABEL-SOURCES.md`), and `decide/log.py::record_label` (`docs/superpowers/plans/2026-11-19-laya-decision-integration/03-fit-pipeline.md:16-17`). | Built on 2026-11-19: `a4532c5` (S2 Task 1, the catalog), `ef953f0` (the label audit), `0ec3062` (the `decision_label` stub). `record_label` is `decide/log.py:49`. The ledger of the time recorded it done by 2026-11-23: `git show 1d1e0f6:scratchpad/patch_todo.py` quotes "S1/OPEN-173, S2/OPEN-174, S3/OPEN-175 … now DONE". The 2026-11-25 rebuild missed it because the id appears only in file contents (`git log -S`), never in a commit message. |
 
 ---
 
