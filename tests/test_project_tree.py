@@ -254,6 +254,36 @@ def test_nested_generic_named_dirs_are_not_hidden(tmp_path: Path) -> None:
     assert "src/out/writer.py" in tree
 
 
+def test_pips_egg_info_is_hidden_from_the_walk(tmp_path: Path) -> None:
+    """OPEN-226: `pip install -e .` writes `<package>.egg-info/`, at the root
+    or under `src/`, and the ledger does not record it as the agent's work, so
+    the listing a model is shown does not carry it either."""
+    _write(tmp_path, "pyproject.toml", "[project]\nname = 'unitbox'\n")
+    _write(tmp_path, "src/unitbox/__init__.py", "")
+    _write(tmp_path, "src/unitbox.egg-info/PKG-INFO", "Metadata-Version: 2.1\n")
+    _write(tmp_path, "unitbox.egg-info/SOURCES.txt", "src/unitbox/__init__.py\n")
+
+    lines = project_tree(tmp_path).splitlines()
+
+    assert "src/unitbox/__init__.py" in lines
+    assert not [line for line in lines if "egg-info" in line], lines
+
+
+@requires_git
+def test_pips_egg_info_is_hidden_from_the_git_listing(tmp_path: Path) -> None:
+    """The same answer when git lists the files: untracked and not ignored, as
+    it is in a project whose `.gitignore` does not name it."""
+    _init_repo(tmp_path)
+    _write(tmp_path, "pyproject.toml", "[project]\nname = 'unitbox'\n")
+    _write(tmp_path, "src/unitbox/__init__.py", "")
+    _write(tmp_path, "src/unitbox.egg-info/PKG-INFO", "Metadata-Version: 2.1\n")
+
+    lines = project_tree(tmp_path).splitlines()
+
+    assert "src/unitbox/__init__.py" in lines
+    assert not [line for line in lines if "egg-info" in line], lines
+
+
 def test_skip_dirs_are_sourced_from_the_stack_registry() -> None:
     """Single source of truth: adding a stack must not require editing tree.py.
 
