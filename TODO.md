@@ -18,8 +18,9 @@ are permanent and are deliberately **not** in execution order — the order is t
 > row says what changed. OPEN-201 was done and is deleted. OPEN-174's subject was
 > recovered (laya stage S2, done 2026-11-19..23) and its row deleted on the owner's
 > word. OPEN-183 was closed as by design (owner): one timeout bounding both the read
-> and the stream is OPEN-139's fix, `llm/providers.py:95-107`. One untracked item was
-> filed (OPEN-242).
+> and the stream is OPEN-139's fix, `llm/providers.py:95-107`. OPEN-194 was deleted: the owner
+> counted the 2026-12-17 review of the shipped change (`1f7e005`, `58bd249`) as its
+> final one. One untracked item was filed (OPEN-242).
 
 ---
 
@@ -34,7 +35,6 @@ before the next session starts (two branches cut from one commit conflict here).
 
 ```
 Owner decisions (each changes a row; none needs a session)
-      OPEN-194  a review of the shipped change is on record (1f7e005, 2026-12-17): the final one?   yes -> delete
       OPEN-181  NVIDIA 400 seen 2026-11-20, code unchanged; Vaayu-only rule blocks a re-test           allow one probe, or pick a fix
       OPEN-197  both lift signals met (synthetic projects only)                                        lift, or keep held
 
@@ -91,7 +91,6 @@ and the live-verification contract.
 
 | row | status | item | evidence |
 |---|---|---|---|
-| **OPEN-194** | **FINAL REVIEW** (owner decision: a review is on record, see the evidence) | Move the mutable blocks out of the system-prompt head. Both paths. | Implemented and on `main`: `806ce7e`, `80bc603`, `8981a24`, `4502788`, `af5ff81`. Only the final whole-branch review remains. Caveat for the reviewer: the ×3 planner measurement used `tempconv`, a WEAK probe for subtle planner-reasoning drift; `files_touched_empty_on_done` went 2→3 over 3 runs (coder-path, within control variance). **Verified 2026-12-28:** a review of the shipped change is on record after all. `1f7e005` and its merge `58bd249` (2026-12-17) say they were "found reviewing OPEN-194's shipped change", and they filed and fixed OPEN-206 and OPEN-207. If that was the final review, delete this row; if not, a fresh review is the next step. Owner's call. |
 | **OPEN-195** | **BLOCKED** (Rudra-side only) | Assemble the post-compaction context from `facts.json` / `ledger.json` / `AGENTS.md` / MemPalace instead of generating it. | Blocker: see the table above. The summarize call shares the run's `session_id` and **evicts that session's cached prefix**, which is why each compaction was followed by another 7-token match. **Re-argue the case before building:** the original price (~885 s decode + 197 s re-prefill) predates the 250-token summary cap. The OPEN-193-AB run (2026-12-16) measured removing compaction at ≈ 0 % wall-clock change, within noise: a ~136 s summary decode (inferred; since OPEN-201, 2026-12-17, each summary call is logged as a `summary: true` `model_call`, so a re-measure can read it) nearly cancels the ~103 s of prefill it saves. Evidence: `scripts/out/open193-ab/REPORT.md` (local only). **No date** |
 | **OPEN-199** | PENDING (optional) | Add `"apierror"` to `_TRANSIENT_NAME_HINTS` so a bare `openai.APIError` mid-stream drop is retried. From handoff §24 (2026-12-07). | `_TRANSIENT_NAME_HINTS` holds `remoteprotocol`/`readerror` but **not** `apierror` (`llm/retry.py:66-67`, confirmed absent 2026-12-10). Vaayu's prefill-cancel now serves a 503 `server_shutting_down` frame (`app.py:481-484`); on `stream:true` `openai` raises it as a bare `APIError` with no status, which falls through to the name hints and reads **non-transient** — ending a run the old truncated stream survived. Vaayu carries the status in the message text as a working contract (pinned by a test), so "nothing breaks if you skip it" — a robustness nicety **Verified 2026-12-28:** unchanged (`llm/retry.py:66-67`; no `apierror` anywhere in the file). |
 
