@@ -1,0 +1,28 @@
+OPEN-219: the bare path never matches; the logged spelling does
+  logged arg body: '/home/you/a space/.venv/bin/python' -m pytest
+  bare path rule (a space)                                   -> deny   [as expected]
+  logged arg pasted into TOML (a space)                      -> allow   [as expected]
+  logged arg body: '/home/you/it'\"'\"'s mine/.venv/bin/python' -m pytest
+  bare path rule (it's mine)                                 -> deny   [as expected]
+  logged arg pasted into TOML (it's mine)                    -> allow   [as expected]
+  logged arg body: 'C:\\Users\\you\\todo\\python.exe' -m pytest
+  bare path rule (C:\Users\you\todo)                         -> deny   [as expected]
+  logged arg pasted into TOML (C:\Users\you\todo)            -> allow   [as expected]
+
+OPEN-247: JSON's \ud800-\udfff escapes are not TOML
+  logged arg body: '/home/you/\ud83d\ude00 apps/.venv/bin/python' -m pytest
+  logged arg pasted into TOML                                -> config error: <project>/.rudra/config.toml: invalid TOML — Escaped character is not a Unicode scalar value (at line 4, column 29)   [as expected]
+  each escaped character written as ?                        -> allow   [as expected]
+  logged arg body: '/home/you/r\udcff/.venv/bin/python' -m pytest
+  logged arg pasted into TOML                                -> config error: <project>/.rudra/config.toml: invalid TOML — Escaped character is not a Unicode scalar value (at line 4, column 30)   [as expected]
+  each escaped character written as ?                        -> allow   [as expected]
+
+OPEN-248: a rule is a glob, so a copied [ starts a set
+  logged arg body: '/home/you/proj [1]/.venv/bin/python' -m pytest
+  logged arg pasted into TOML                                -> deny   [as expected]
+  the [ written as [[]                                       -> allow   [as expected]
+
+OPEN-246: `rudra audit` wraps a long arg across lines
+  COLUMNS=100: one output line holds the whole command       -> False   [as expected]
+  COLUMNS=1000: one output line holds the whole command      -> True   [as expected]
+  Rich soft_wrap=True at width 100 keeps it on one line      -> True   [as expected]
