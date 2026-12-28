@@ -694,6 +694,43 @@ allow = [
 ]
 ```
 
+**Copy the `arg` from the file; don't type the path yourself.** The `arg` is
+the command as a shell reads it. A path holding a space, a quote or a
+backslash (every Windows path Rudra writes holds one) is wrapped in single
+quotes, and an apostrophe in it is written `'"'"'`. A rule matches only if it
+has the same quotes. A rule naming the bare path matches nothing, and nothing
+tells you: the command is refused as before. For a project in
+`/home/you/Jo's apps/todo`, the refused test command is logged as
+
+```json
+{"ts": "…", "tool": "execute", "arg": "'/home/you/Jo'\"'\"'s apps/todo/.venv/bin/python' -m pytest", "rule": "<auto:shell-not-opted-in>", "mode": "auto", "decision": "deny", "source": "auto-shell", "run": "450541f6cf10"}
+```
+
+and its rule is that `arg` with a `*` after it, pasted between the TOML
+string's quotes exactly as it stands in the file, backslashes included:
+
+```toml
+[permissions]
+allow = [
+  "execute:'/home/you/Jo'\"'\"'s apps/todo/.venv/bin/python' -m pytest*",
+]
+```
+
+That works because `\"` and `\\` mean the same in JSON and in a TOML `"…"`
+string. Two things in a copied `arg` still have to be changed by hand:
+
+- **An escape from `\ud800` to `\udfff`.** The file writes an emoji this way,
+  and a byte of the path that is not UTF-8. TOML has no such escape, so Rudra
+  stops with `invalid TOML` and names the line. Write one `?` for each such
+  character (a pair like `\ud83d\ude00` is one character). In a rule, `?`
+  matches any one character.
+- **A `[`.** A rule is a glob, so `[1]` matches the character `1`, never the
+  text `[1]`. Write each `[` as `[[]`. A `*` or `?` in the path still matches
+  itself, and other text too.
+
+`rudra audit` lists the same commands, but prints them without the file's
+escapes and wraps a long one across lines, so copy from the file.
+
 `execute:pytest*` does **not** do this: it matches a command that starts with
 the word `pytest`, which an agent may type, and the gate never runs.
 

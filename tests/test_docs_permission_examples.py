@@ -25,12 +25,16 @@ import re
 import shlex
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 import rudra.permissions as permissions_package
+from rudra.permissions.audit import AuditLog
 from rudra.permissions.rules import WRAPPED_EXECUTE_TOOLS, PermissionEngine, gated_arg
+from rudra.shell.runner import run_gated
 from rudra.stacks.detect import PROFILES, resolve_test_command, resolve_typecheck_command
 
 REPO = Path(__file__).resolve().parent.parent
@@ -38,8 +42,13 @@ TROUBLESHOOTING = REPO / "Documentation" / "06-troubleshooting.md"
 HEADING = '### `run_tests` says "Running tests was not permitted"'
 # The section's example paths, replaced by real ones before the engine sees them.
 PROJECT_PLACEHOLDER = "/home/you/todo"
+PROJECT_PYTHON_PLACEHOLDER = f"{PROJECT_PLACEHOLDER}/.venv/bin/python"
 RUDRA_PLACEHOLDER = "/home/you/.local/share/pipx/venvs/rudra/bin/python"
+# The section's example of a path the log has to quote (OPEN-219).
+QUOTED_PROJECT_PLACEHOLDER = "/home/you/Jo's apps/todo"
 PYTHON = next(profile for profile in PROFILES if profile.name == "python")
+# A body string's text as it stands in JSON or in a TOML "..." string.
+_STRING_BODY = r'((?:[^"\\]|\\.)*)'
 
 
 def _section() -> str:
@@ -90,6 +99,61 @@ def _allows(project: Path, rules: list[str] | tuple[str, ...], command: str) -> 
     return engine.decide("execute", {"command": command}).effect == "allow"
 
 
+class _RefusingGate:
+    """`--auto` without shell: a real engine that refuses every command, and a
+    real audit log. Only the prompt is absent, and a refusal never asks."""
+
+    mode = "auto"
+
+    def __init__(self, root: Path) -> None:
+        self.engine = PermissionEngine(
+            mode=self.mode, allow=(), deny=(), floor_disable=(), project_root=root
+        )
+        self.audit = AuditLog(root / "permissions.jsonl")
+
+    def prompt(self, requests, console):
+        raise AssertionError("a refusal under --auto never prompts")
+
+
+def _logged_line(root: Path, argv: Sequence[str]) -> str:
+    """The line `permissions.jsonl` gets when the gate refuses `argv`, as written.
+
+    Through `shell/runner.py::run_gated`, the one place a command is spelled,
+    so a test reads the spelling a user copies rather than restating it."""
+    gate = _RefusingGate(root)
+    result = run_gated(argv, cwd=root, gate=gate, console=Console(quiet=True), timeout=5)
+    assert result.denied, result
+    return gate.audit.path.read_text(encoding="utf-8").splitlines()[-1]
+
+
+def _logged(root: Path, argv: Sequence[str]) -> str:
+    """The command the gate was asked about, as `permissions.jsonl` records it."""
+    return json.loads(_logged_line(root, argv))["arg"]
+
+
+def _raw_arg(line: str) -> str:
+    """A JSON line's `arg` exactly as it stands in the text, escapes and all."""
+    match = re.search(rf'"arg": "{_STRING_BODY}"', line)
+    assert match is not None, line
+    return match.group(1)
+
+
+def _pasted(body: str) -> str:
+    """`execute:<body>*` written into a TOML "..." string and read back."""
+    return tomllib.loads(f'rule = "execute:{body}*"')["rule"]
+
+
+def _as_copied(rules: list[str], root: Path, paths: dict[str, str]) -> list[str]:
+    """The section's rules with each placeholder path replaced by a real one
+    SPELLED AS permissions.jsonl SPELLS IT, which is what a user who copies
+    from the log gets. The bare path is not (OPEN-219): `shlex.join` quotes
+    a path holding a space, a quote or a backslash."""
+    spelled = {placeholder: _logged(root, (real,)) for placeholder, real in paths.items()}
+    for placeholder, logged in spelled.items():
+        rules = [rule.replace(placeholder, logged) for rule in rules]
+    return rules
+
+
 def test_the_section_documents_allow_rules_and_where_to_copy_them_from():
     rules = _documented_allow_rules()
     assert rules, "the section's TOML block lost its allow list"
@@ -100,14 +164,43 @@ def test_the_section_documents_allow_rules_and_where_to_copy_them_from():
     assert "permissions.jsonl" in _section()
 
 
-def test_with_a_venv_the_documented_rules_allow_the_tests_and_the_type_check(tmp_path):
-    project = _project(tmp_path, venv=True)
-    rules = [
-        rule.replace(PROJECT_PLACEHOLDER, str(project)).replace(RUDRA_PLACEHOLDER, sys.executable)
-        for rule in _documented_allow_rules()
-    ]
+# Where the project lives and where Rudra is installed. Paths needing no quotes,
+# then the OPEN-219 shapes, which shlex.join wraps in single quotes: a space and
+# an apostrophe (this repo's own checkout is under `God's-Stack`), and Windows,
+# whose every path holds a backslash.
+_INSTALLS = {
+    "plain": ("plain", "/opt/rudra/bin/python"),
+    "space-and-apostrophe": ("Jo's apps", "/opt/Jo's tools/rudra/bin/python"),
+    "windows-path": ("plain", r"C:\Program Files\Rudra\python.exe"),
+}
 
-    for command in (_test_command(project), _typecheck_command(project)):
+
+@pytest.mark.parametrize("install", sorted(_INSTALLS))
+def test_with_a_venv_the_documented_rules_allow_the_tests_and_the_type_check(
+    tmp_path, monkeypatch, install
+):
+    folder, rudra_python = _INSTALLS[install]
+    # Rudra's type-check runs under its own interpreter (stacks/detect.py::_bundled).
+    monkeypatch.setattr(sys, "executable", rudra_python)
+    project = _project(tmp_path / folder, venv=True)
+    # The example's own paths need no quotes, so its rules are log lines copied.
+    for placeholder in (PROJECT_PYTHON_PLACEHOLDER, RUDRA_PLACEHOLDER):
+        assert _logged(tmp_path, (placeholder,)) == placeholder
+    rules = _as_copied(
+        _documented_allow_rules(),
+        tmp_path,
+        {
+            PROJECT_PYTHON_PLACEHOLDER: str(project / ".venv" / "bin" / "python"),
+            RUDRA_PLACEHOLDER: rudra_python,
+        },
+    )
+
+    for argv in (
+        resolve_test_command(project, PYTHON),
+        resolve_typecheck_command(project, PYTHON).argv,
+    ):
+        assert argv is not None
+        command = _logged(tmp_path, argv)
         assert _allows(project, rules, command), (command, rules)
 
 
@@ -115,7 +208,8 @@ def test_without_a_venv_the_tests_run_under_another_interpreter(tmp_path):
     """Rudra's own `.venv` build is a command, denied under `--auto` without
     shell (run E1), so the section must say so: its test rule names `.venv`."""
     project = _project(tmp_path, venv=False)
-    rules = [rule.replace(PROJECT_PLACEHOLDER, str(project)) for rule in _documented_allow_rules()]
+    python = str(project / ".venv" / "bin" / "python")
+    rules = _as_copied(_documented_allow_rules(), tmp_path, {PROJECT_PYTHON_PLACEHOLDER: python})
     command = _test_command(project)
 
     assert not command.startswith(str(project / ".venv")), command
@@ -146,6 +240,100 @@ def test_the_old_advice_really_did_match_nothing(tmp_path, venv):
     project = _project(tmp_path, venv=venv)
 
     assert not _allows(project, ("execute:pytest*",), _test_command(project))
+
+
+# --- OPEN-219: a path the log quotes, copied as the log writes it ---
+
+
+def _example_line() -> str:
+    """The section's one refused command, shown as permissions.jsonl writes it."""
+    blocks = re.findall(r"```json\n(.*?)```", _section(), flags=re.S)
+    assert len(blocks) == 1, "the section shows one refused command as the log writes it"
+    (line,) = blocks[0].strip().splitlines()
+    return line
+
+
+def _raw_toml_rules() -> list[str]:
+    """Each `execute:` string in the section's TOML, as written: escapes unread."""
+    blocks = re.findall(r"```toml\n(.*?)```", _section(), flags=re.S)
+    found = (re.findall(rf'"execute:{_STRING_BODY}"', block) for block in blocks)
+    return [f"execute:{body}" for bodies in found for body in bodies]
+
+
+def _quoted_example_argv(tmp_path: Path) -> tuple[str, ...]:
+    """The test command for a venv project at the example's path: the
+    resolver's own argv for a real project, at the example's path instead."""
+    argv = resolve_test_command(_project(tmp_path / "resolver", venv=True), PYTHON)
+    assert argv is not None
+    return (f"{QUOTED_PROJECT_PLACEHOLDER}/.venv/bin/python", *argv[1:])
+
+
+def test_the_quoted_example_is_the_line_the_log_writes_for_that_path(tmp_path):
+    """The example's `arg` is the text a user copies, so it must be what the
+    log holds, escapes and all: `'"'"'` for the apostrophe, `\\"` for JSON."""
+    written = _logged_line(tmp_path, _quoted_example_argv(tmp_path))
+    shown = _example_line()
+
+    assert _raw_arg(shown) == _raw_arg(written)
+    unstable = {"ts", "run"}
+    assert {k: v for k, v in json.loads(shown).items() if k not in unstable} == {
+        k: v for k, v in json.loads(written).items() if k not in unstable
+    }
+
+
+def test_the_quoted_example_rule_is_its_arg_pasted_into_toml_and_is_allowed(tmp_path):
+    """The recipe the section gives: the `arg` between the TOML string's
+    quotes exactly as it stands in the file, then `*`."""
+    shown = _example_line()
+    pasted = f"execute:{_raw_arg(shown)}*"
+
+    assert pasted in _raw_toml_rules()  # as written in the TOML, not as decoded
+    assert _pasted(_raw_arg(shown)) in _documented_allow_rules()
+    assert _allows(tmp_path, [_pasted(_raw_arg(shown))], json.loads(shown)["arg"])
+
+
+def test_a_rule_naming_the_quoted_path_bare_matches_nothing(tmp_path):
+    """What the section warns of. An allow rule is matched as written and
+    never canonicalised (permissions/rules.py::canonical_command), so the
+    bare path is not the logged command. If allow matching ever stops caring
+    about quotes, the section's warning is wrong: change it with the matcher."""
+    command = json.loads(_example_line())["arg"]
+    bare = f"execute:{QUOTED_PROJECT_PLACEHOLDER}/.venv/bin/python -m pytest*"
+
+    assert not _allows(tmp_path, [bare], command)
+
+
+@pytest.mark.parametrize(
+    "python",
+    ["/home/you/\U0001f600 apps/.venv/bin/python", "/home/you/r\udcff/.venv/bin/python"],
+    ids=["emoji", "byte-not-utf-8"],
+)
+def test_a_character_the_log_escapes_as_a_surrogate_is_refused_by_toml_and_a_question_mark_is_not(
+    tmp_path, python
+):
+    """OPEN-247. The log's `json.dumps` (permissions/audit.py) writes an emoji
+    as a surrogate pair and a byte argv decoded with surrogateescape as a lone
+    surrogate; TOML has no such escape. The section says to write one `?`, a
+    glob's any-one-character, in place of each such character."""
+    line = _logged_line(tmp_path, (python, "-m", "pytest"))
+    body = _raw_arg(line)
+
+    with pytest.raises(tomllib.TOMLDecodeError):
+        _pasted(body)
+    surrogate = r"\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}|\\ud[89a-f][0-9a-f]{2}"
+    assert len(re.findall(surrogate, body)) == 1, body
+    assert _allows(tmp_path, [_pasted(re.sub(surrogate, "?", body))], json.loads(line)["arg"])
+
+
+def test_a_bracket_in_the_path_is_a_glob_set_until_written_as_a_set_holding_it(tmp_path):
+    """OPEN-248. A rule is a glob (`Documentation/09-permissions.md`), so a
+    copied `[1]` matches the character `1`, never the text `[1]`: the rule
+    copied as the section says matches nothing. Written `[[]`, it matches."""
+    line = _logged_line(tmp_path, ("/home/you/proj [1]/.venv/bin/python", "-m", "pytest"))
+    command, body = json.loads(line)["arg"], _raw_arg(line)
+
+    assert not _allows(tmp_path, [_pasted(body)], command)
+    assert _allows(tmp_path, [_pasted(body.replace("[", "[[]"))], command)
 
 
 # --- OPEN-145: the audit-log examples show what permissions.jsonl holds ---
