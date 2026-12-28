@@ -401,7 +401,7 @@ class UsageMiddleware(AgentMiddleware):
         """Print one line for a slow call, or nothing. Never raises (OPEN-113).
 
         Printed rather than emitted as a NOTICE, which renders at VERBOSE
-        only (`trace/render.py:38`): the person this is for is the one
+        only (`trace/render.py::_MIN_LEVEL`): the person this is for is the one
         waiting at a default console. It still reaches `debug-<id>.jsonl`,
         through the console recorder (OPEN-76), beside the `model_call` line
         carrying the same number.

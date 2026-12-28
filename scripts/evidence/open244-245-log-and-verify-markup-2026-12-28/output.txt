@@ -1,0 +1,11 @@
+OPEN-244: rudra log's own lines
+  directory  '/private/var/folders/xc/88jzz3095k39cs1jnr614n2h0000gn/T/tmp391e9bkq/q\\[1]' -> 'No transcripts in /private/var/folders/xc/88jzz3095k39cs1jnr614n2h0000gn/T/tmp391e9bkq/q[1]/.rudra/run/transcripts' DIFFERS
+  known runs '[bold]b' -> 'Known runs: b' DIFFERS
+  --run b'r\xff' -> exit 1, "UnicodeEncodeError: 'utf-8' codec can't encode character '\\udcff' in position 23: surrogates not allowed *** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+OPEN-245: rudra verify's report (verify/report.py:161, :163)
+  finding at line 100  'tests/test_a.py:100: AssertionError' -> 'tests/test_a.py💯 AssertionError' DIFFERS
+  finding, \[          "a.py:3: assert '\\[' == 'x'" -> "a.py:3: assert '[' == 'x'" DIFFERS
+  finding, trailing \  'a.py: ends in C:\\Users\\' -> 'a.py: ends in C:\\Users\\\\' DIFFERS
+  tail, pytest frame   'tests/test_a.py:100: in test_x' -> 'tests/test_a.py💯 in test_x' DIFFERS
+  tail, regex          "grep -E '\\[0-9]+'" -> "grep -E '[0-9]+'" DIFFERS
+  tail, ESC            'ok\\x1b[2J' -> 'ok\x1b[2J' DIFFERS

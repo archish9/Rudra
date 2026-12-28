@@ -96,6 +96,13 @@ OPEN-234 is the same family in the trace renderer (`trace/render.py::_clip`,
 too. The same `Text` approach may suit it, but it has a markup-returning
 interface with more callers, so it stays a separate row.
 
+**2026-12-28:** OPEN-234 (and OPEN-233, OPEN-243) was fixed this way on
+branch `open-233-234-trace-text-lines`. `trace/render.py::render` returns
+`Text` lines, and the tool name and namespace go through `printable` too.
+`rudra log`'s own lines and `rudra verify`'s report still print as markup:
+OPEN-244 and OPEN-245, explained in
+`scripts/evidence/open244-245-log-and-verify-markup-2026-12-28/HOW-IT-FAILS.md`.
+
 ## Replay
 
     PATH="$PWD/.venv/bin:$PATH" .venv/bin/python \

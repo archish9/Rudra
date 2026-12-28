@@ -136,6 +136,26 @@ def test_markup_in_a_recorded_payload_survives_the_replay(tmp_path: Path):
     assert "[pending]" in result.output
 
 
+def test_the_replay_prints_model_text_as_the_model_wrote_it(tmp_path: Path):
+    """OPEN-233 / OPEN-234 through cli.py's own console, whose emoji is on."""
+    project = _project(tmp_path)
+    payloads = [
+        'git commit -m ":sparkles: add"',
+        "dir C:\\Users\\",
+        "grep -E '\\[0-9]+'",
+        "\x1b]0;pwned\x07 \x1b[2J",
+    ]
+    _transcript(project, "aaa", [_event(name="execute", payload=p) for p in payloads])
+
+    result = runner.invoke(app, ["log", "--last", "--project-dir", str(project)])
+
+    assert result.exit_code == 0
+    lines = result.output.splitlines()
+    for shown in payloads[:3] + ["\\x1b]0;pwned\\x07 \\x1b[2J"]:
+        assert f"[coder] → [1] CALL execute  {shown}" in lines
+    assert "\x1b" not in result.output
+
+
 def test_a_subagents_namespace_is_visible_in_the_replay(tmp_path: Path):
     project = _project(tmp_path)
     _transcript(project, "aaa", [_event(namespace=["tools", "task:1"], name="write_file")])

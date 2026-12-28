@@ -156,8 +156,8 @@ def render(report: VerifyReport, console: Console) -> None:
             # part that matters -- and an output_tail containing `[/dim]`
             # raised MarkupError out of render() AFTER the table printed, so
             # the user saw no failure output at all. Same class as A1.67 /
-            # A1.48 / A1.91, which trace/render.py already escapes for
-            # (CR-E4).
+            # A1.48 / A1.91 (CR-E4). Escaping is not exact: trace/render.py
+            # prints Text lines instead (OPEN-234); this module does not yet (OPEN-245).
             console.print(f"  {escape(location)}: {escape(finding.message)}")
         if not stage.findings and stage.output_tail:
             console.print(escape(stage.output_tail))

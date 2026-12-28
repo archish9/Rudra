@@ -434,7 +434,7 @@ async def test_a_broken_sink_does_not_break_the_halt(monkeypatch):
 
 async def test_a_model_written_tool_name_cannot_inject_console_markup(monkeypatch):
     """The halt line interpolates `tc["name"]`, which the MODEL writes.
-    `trace/render.py` escapes every payload for this reason (A1.67, A1.48,
+    `trace/render.py` never parses a payload as markup for this reason (A1.67, A1.48,
     A1.91) and this console print did not."""
     trace = FakeTrace()
     names = ["read_ledger[/bold yellow][red]pwned"] * 4
