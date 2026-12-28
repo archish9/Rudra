@@ -61,6 +61,20 @@ class _AgentBackend:
         Plain ``agent.predict`` omits the ``abstention`` key, which the
         normalizer reads as abstain; only the gated ``decide`` carries it.
         """
+        return self.predict_with_usage(state, questions, min_confidence)[0]
+
+    def predict_with_usage(
+        self, state: Any, questions: dict, min_confidence: float
+    ) -> tuple[dict, dict | None]:
+        """``predict``'s values, plus laya's own ``usage`` for the call (OPEN-238).
+
+        laya cuts an over-long state to the room its question leaves and says
+        so only here: ``state_tokens``, ``state_tokens_dropped`` and
+        ``truncated_questions`` (laya-mlx 0.8.1 ``runtime.py:774-784``, carried
+        on ``DecisionResult.usage``, ``structured.py:67``). ``None`` when the
+        result carries no usage, which is "not measured", never "nothing
+        dropped".
+        """
         if self.name == "mlx":
             import laya_mlx
 
@@ -71,17 +85,19 @@ class _AgentBackend:
                 return_details=True,
                 min_confidence=min_confidence,
             )
-            return result.values
-        # TODO(S3): onnx gated call is unverified on this machine
+            return result.values, getattr(result, "usage", None)
+        # TODO(S3): onnx gated call is unverified on this machine, and so is
+        # whether its result carries `usage` at all; absent, it reads as None.
         import laya
 
-        return laya.decide(
+        result = laya.decide(
             self._agent,
             state,
             questions=questions,
             return_details=True,
             min_confidence=min_confidence,
-        ).values
+        )
+        return result.values, getattr(result, "usage", None)
 
 
 def _decide_setting(cfg: Any, field: str, default: Any) -> Any:

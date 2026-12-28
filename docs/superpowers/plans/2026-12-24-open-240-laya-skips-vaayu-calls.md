@@ -93,7 +93,7 @@ laya already has gates that remove a call when it is confident: clarify in inter
 - laya can only remove a call. Never cause one.
 - Unsure, unavailable or malformed means today's path.
 - Act only when `should_act(d)` is true *and* the answer clears a margin in the skip direction (P ≥ 0.75, like `AMBIGUITY_MARGIN`, `gates.py:45`).
-- **Before asking, check the state fits laya's budget** with `decide/catalog.py::fits_budget` (`:157-170`). If it does not fit, don't ask: take today's path. This closes OPEN-238's risk for these three gates. G2's state is a request plus a task list and can be long.
+- **Before asking, check the state fits laya's budget** with `decide/catalog.py::fits_budget` (`:157-170`). If it does not fit, don't ask: take today's path. This closes OPEN-238's risk for these three gates. **Measured 2026-12-28 (OPEN-238):** `fits_budget`'s estimate let no clipped state through over 594 archived states, but it refused 56 that laya read in full, including 43 of 80 requests (`docs/superpowers/specs/2026-12-28-open-238-laya-clips-input/HOW-IT-WORKS.md` §6). Which guard to use is OPEN-257 (owner). G2's state is a request plus a task list and can be long.
 
 ### G1 — clarify in `--auto`
 
