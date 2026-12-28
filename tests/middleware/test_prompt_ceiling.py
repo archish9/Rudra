@@ -456,3 +456,201 @@ def test_prompt_too_long_message_names_the_window_and_the_overshoot(tmp_path: Pa
     assert "33381" in text.replace(",", "")
     assert "30768" in text.replace(",", "")
     assert "coder" in text
+
+
+# --- OPEN-235: the tail guard judges the request the ceiling will judge -----
+#
+# The ceiling counts system + messages + tools (`_enforce_ceiling`); the
+# OPEN-203 tail guard counted the kept tail alone. So a compaction whose head
+# plus kept tail is already over the ceiling paid for its summary call and was
+# then refused anyway. Replayed by scripts/evidence/open235-tail-guard-ignores-
+# the-head-2026-12-27/probe.py, whose numbers these premises restate. Every
+# request carries a 5,400-token head (the coder's measured head was 5,403,
+# CLAUDE.md section 5a).
+
+HEAD_CHARS = 21600  # 5,405 tokens under count_tokens_approximately
+
+
+def _head() -> Any:
+    from langchain_core.messages import SystemMessage
+
+    return SystemMessage(content="s" * HEAD_CHARS)
+
+
+def _turn(tag: str, n: int, chars: int) -> list[Any]:
+    """One AI turn fanning out `n` parallel reads, and their results."""
+    calls = [
+        {
+            "name": "read_file",
+            "args": {"file_path": f"/{tag}{i}.py"},
+            "id": f"{tag}c{i}",
+            "type": "tool_call",
+        }
+        for i in range(n)
+    ]
+    return [
+        AIMessage(content=f"reading {tag}", tool_calls=calls, id=f"{tag}a"),
+        *[
+            ToolMessage(content="x" * chars, tool_call_id=f"{tag}c{i}", id=f"{tag}t{i}")
+            for i in range(n)
+        ],
+    ]
+
+
+def _request(mw: Any, messages: list[Any], system: Any) -> Any:
+    from langchain.agents.middleware.types import ModelRequest
+
+    return ModelRequest(
+        model=mw.model,
+        messages=messages,
+        system_message=system,
+        tool_choice=None,
+        tools=[],
+        response_format=None,
+        state={"messages": messages},
+        runtime=None,
+    )
+
+
+class _Usage:
+    def __init__(self) -> None:
+        self.refusals: list[str] = []
+
+    def record_summary_refused(self, role: str) -> None:
+        self.refusals.append(role)
+
+
+class _Trace:
+    def __init__(self) -> None:
+        self.notices: list[tuple[str, str, str]] = []
+
+    def notice(self, text: str, *, role: str = "", name: str = "") -> None:
+        self.notices.append((text, role, name))
+
+
+def _cannot_fit() -> list[Any]:
+    """13,662 tokens with the head: turn A sheds, turn B is two parallel reads
+    the cutoff keeps as one batch, 7,063 tokens. 5,405 + 7,063 > 12,384."""
+    return [_task_prompt(), *_turn("A", 1, 1000), *_turn("B", 2, 14000)]
+
+
+def _fits() -> list[Any]:
+    """13,412 tokens with the head; its kept tail is 2,063, so head + summary +
+    tail is far under the ceiling."""
+    return [_task_prompt(), *_turn("A", 1, 20000), *_turn("B", 2, 4000)]
+
+
+async def test_a_compaction_that_cannot_fit_makes_no_summary_call(tmp_path: Path) -> None:
+    """The acceptance: refused with PromptTooLong, as before, but with no
+    summary call paid for first. Only the summary MODEL call is stubbed."""
+    from rudra.middleware.summary_cutoff import SUMMARY_CUTOFF_NOTICE, PromptTooLong
+
+    mw = _reviewer(tmp_path)
+    mw.usage, mw.trace = _Usage(), _Trace()
+    messages, system = _cannot_fit(), _head()
+    # premises, as probe.py measured them
+    assert mw._count_tokens(messages, system, []) == 13662
+    assert mw._count_tokens([], system, []) == 5405
+    assert SMALL_CEILING < 13662 < SMALL_TRIGGER
+
+    calls = {"summary": 0, "handler": 0}
+
+    async def _summary(_messages: list[Any]) -> str:
+        calls["summary"] += 1
+        return "earlier reads summarised"
+
+    async def handler(_request: Any) -> Any:
+        calls["handler"] += 1
+        return "sent"
+
+    mw._acreate_summary = _summary
+    raised: PromptTooLong | None = None
+    try:
+        await mw.awrap_model_call(_request(mw, messages, system), handler)
+    except PromptTooLong as exc:
+        raised = exc
+    assert raised is not None and raised.size == 13662
+    assert calls == {"summary": 0, "handler": 0}
+    # the refusal is still counted and announced (CLAUDE.md 8a), naming the
+    # ceiling it was judged against
+    assert mw.usage.refusals == ["reviewer"]
+    ((text, role, name),) = mw.trace.notices
+    assert (role, name) == ("reviewer", SUMMARY_CUTOFF_NOTICE)
+    assert "12384" in text.replace(",", "")
+
+
+def test_the_sync_path_makes_no_summary_call_either(tmp_path: Path) -> None:
+    from rudra.middleware.summary_cutoff import PromptTooLong
+
+    mw = _reviewer(tmp_path)
+    calls = {"summary": 0, "handler": 0}
+
+    def _summary(_messages: list[Any]) -> str:
+        calls["summary"] += 1
+        return "earlier reads summarised"
+
+    def handler(_request: Any) -> Any:
+        calls["handler"] += 1
+        return "sent"
+
+    mw._create_summary = _summary
+    raised = False
+    try:
+        mw.wrap_model_call(_request(mw, _cannot_fit(), _head()), handler)
+    except PromptTooLong:
+        raised = True
+    assert raised
+    assert calls == {"summary": 0, "handler": 0}
+
+
+async def test_a_compaction_that_fits_is_still_paid_for_and_sent(tmp_path: Path) -> None:
+    """The guard: OPEN-222's fix must survive. Head + summary + tail fits, so
+    the summary call is made and the compacted request goes out."""
+    mw = _reviewer(tmp_path)
+    messages, system = _fits(), _head()
+    assert mw._count_tokens(messages, system, []) == 13412  # premise
+    calls = {"summary": 0}
+    seen: dict[str, Any] = {}
+
+    async def _summary(_messages: list[Any]) -> str:
+        calls["summary"] += 1
+        return "earlier reads summarised"
+
+    async def handler(request: Any) -> Any:
+        seen["messages"] = list(request.messages)
+        return "sent"
+
+    mw._acreate_summary = _summary
+    await mw.awrap_model_call(_request(mw, messages, system), handler)
+    assert calls["summary"] == 1
+    assert seen["messages"][0].additional_kwargs.get("lc_source") == "summarization"
+    assert mw._count_tokens(seen["messages"], system, []) <= SMALL_CEILING
+
+
+async def test_on_the_overflow_path_the_tail_is_not_judged_final(tmp_path: Path) -> None:
+    """A request UNDER the ceiling that the server refused with
+    ContextOverflowError reaches the cutoff too, and there deepagents clips
+    the kept tail AFTER the cutoff is chosen (`_aclip_overflow_tail`). Head +
+    summary + tail is no floor on that path, so the guard must not refuse it.
+    Here the shed message is smaller than the summary that replaces it: 12,378
+    tokens sent, 12,389 counted as "summary + tail"."""
+    from langchain_core.exceptions import ContextOverflowError
+
+    mw = _reviewer(tmp_path)
+    messages = [HumanMessage(content="go", id="h0"), *_turn("B", 2, 24620)]
+    assert mw._count_tokens(messages, None, []) == 12378  # premise: under 12,384
+    sent: list[list[Any]] = []
+
+    async def _summary(_messages: list[Any]) -> str:
+        return ""
+
+    async def handler(request: Any) -> Any:
+        sent.append(list(request.messages))
+        if len(sent) == 1:
+            raise ContextOverflowError("the server's count was higher")
+        return "sent"
+
+    mw._acreate_summary = _summary
+    assert await mw.awrap_model_call(_request(mw, messages, None), handler) is not None
+    assert len(sent) == 2
+    assert sent[1][0].additional_kwargs.get("lc_source") == "summarization"

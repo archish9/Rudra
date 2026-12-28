@@ -544,7 +544,18 @@ src/rudra/
 │                             reserve over 0.15 × window put that ceiling under
 │                             the 0.85 trigger, so a request between the two was
 │                             refused uncompacted. It also lowers the bar the
-│                             tail rule above judges against. Does NOT pin the task
+│                             tail rule above judges against. OPEN-235: that
+│                             rule counts the kept tail alone, the ceiling
+│                             counts head + messages + tools, so for a request
+│                             OVER the ceiling the cutoff is also refused when
+│                             head + an EMPTY summary message + kept tail is
+│                             still over it — a lower bound, so a compaction
+│                             that could fit is never refused. Never for one
+│                             UNDER the ceiling: that is deepagents'
+│                             ContextOverflowError path, which clips the tail
+│                             after the cutoff. The head reaches the cutoff
+│                             through the `_REQUEST_HEAD` ContextVar set in
+│                             (a)wrap_model_call. Does NOT pin the task
 │                             prompt against a compaction that sheds real
 │                             content too; that needs OPEN-202's two summarizer
 │                             paths unified first (boundary pinned by a test).
