@@ -260,7 +260,7 @@ def test_a_lone_surrogate_the_gate_recorded_can_still_be_printed(tmp_path):
         outcome="deny",
     )
     records, _ = read_records(path)
-    text = "\n".join(render_run("r1", records))
+    text = "\n".join(line.plain for line in render_run("r1", records))
     text.encode("utf-8")  # raised UnicodeEncodeError
     assert "a\\ud83d.py" in text
 
@@ -282,3 +282,68 @@ def test_a_trailing_backslash_prints_once(tmp_path):
     assert "deny execute:dir*\\" in text and "[/dim]" not in text
     assert f"{long_arg}  blocked" in text
     assert "\\\\" not in text
+
+
+# OPEN-236: recorded text must print exactly as recorded. Rich's markup parser
+# turns every `\[` in plain text into `[` (rich/markup.py:156) while
+# `escape` protects only tag-shaped text, so no escaping of markup is an
+# exact inverse of the parser. These pin the cases that misprinted.
+
+
+def _rejected_rows(arg: str) -> list[str]:
+    record = AuditRecord(
+        ts="", tool="execute", arg=arg, rule=None, mode="ask",
+        decision="reject", source="prompt", run="r1",
+    )  # fmt: skip
+    return _plain(render_run("r1", [record])).splitlines()
+
+
+@pytest.mark.parametrize(
+    "arg",
+    ["grep -E '\\[0-9]+' app.log", "sed 's/\\[@x//' f", "echo \\\\[red]x"],
+)
+def test_a_backslash_before_a_bracket_prints_as_recorded(arg):
+    assert f"  --:--  execute  {arg}" in _rejected_rows(arg)
+
+
+@pytest.mark.parametrize("rule", ["execute:dir*\\\\", "execute:dir*\\\\\\"])
+def test_a_rule_ending_in_several_backslashes_prints_as_recorded(rule):
+    record = AuditRecord(
+        ts="", tool="execute", arg="dir a", rule=rule, mode="ask",
+        decision="deny", source="deny", run="r1",
+    )  # fmt: skip
+    rows = _plain(render_run("r1", [record])).splitlines()
+    assert f"  --:--  execute  dir a  blocked by your rule: deny {rule}" in rows
+
+
+def test_recorded_text_prints_as_recorded_in_every_field():
+    """fuzz.py's property (scripts/evidence/open236-...), seeded and smaller.
+
+    Printed through a console with markup, emoji and highlighting all on, so
+    the lines cannot depend on how a caller prints them.
+    """
+    import random
+
+    alphabet = ["\\", "\\", "[", "]", "/", "@", "#", ":", "=", "a", "b", "x", " "]
+    rng = random.Random(236)
+    wrong = []
+    for _ in range(1500):
+        s = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 12))).strip() or "a"
+        base = dict(ts="", tool="execute", arg=s, rule=s, mode="ask", source="deny", run=s)
+        records = [
+            AuditRecord(**base, decision="deny"),
+            AuditRecord(**{**base, "source": "prompt"}, decision="reject"),
+            AuditRecord(**base, decision="allow"),
+        ]
+        console = Console(file=io.StringIO(), width=10_000, color_system=None)
+        for line in render_run(s, records):
+            console.print(line)
+        rows = [row.rstrip() for row in console.file.getvalue().split("\n")]
+        want = [
+            f"Run {s} · time unknown · mode ask · 3 decisions",
+            f"  --:--  execute  {s}  blocked by your rule: deny {s}",
+            f"  --:--  execute  {s}",
+        ]
+        if not all(line in rows for line in want):
+            wrong.append(s)
+    assert wrong == [], f"{len(wrong)} of 1500 misprint, e.g. {wrong[:3]!r}"

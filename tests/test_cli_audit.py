@@ -146,3 +146,46 @@ def test_emoji_codes_print_as_written(tmp_path):
     output = " ".join(_audit(tmp_path).output.split())
     assert ":sparkles:" in output and "[1:100:2]" in output
     assert "\u2728" not in output and "\U0001f4af" not in output
+
+
+# OPEN-236: the command's own lines print recorded and typed text as given,
+# and never crash on it (spec: "never a crash").
+
+
+def test_an_unknown_run_lists_a_recorded_id_holding_a_lone_surrogate(tmp_path):
+    """Only a tampered log holds one; json.dumps writes it as `\\ud83d`."""
+    _log(tmp_path, [_line("reject", "execute", "x", source="prompt", run="r\ud83d")])
+    result = _audit(tmp_path, "--run", "nope")
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 1
+    assert "Recent runs: r\\ud83d" in result.output
+
+
+def test_a_typed_run_id_that_is_not_utf8_is_shown_not_crashed_on(tmp_path):
+    """Python decodes argv with surrogateescape: `--run $'r\\xff'` is `r\\udcff`."""
+    _log(tmp_path, [_line("reject", "execute", "x", source="prompt", run="r1")])
+    result = _audit(tmp_path, "--run", "r\udcff")
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 1
+    assert "No decisions recorded for run r\\udcff" in result.output
+
+
+def test_the_log_path_prints_as_written(tmp_path):
+    """`q\\[1]` is one directory on POSIX and two on Windows; both spell `\\[`."""
+    project = tmp_path / "q\\[1]"
+    project.mkdir(parents=True)
+    output = "".join(_audit(project).output.split())  # undo the 80-column wrap
+    assert "q\\[1]" in output
+
+
+def test_an_unreadable_log_prints_the_error_as_written(tmp_path):
+    project = tmp_path / "q\\[1]"
+    log = project / ".rudra" / "run" / "logs" / "permissions.jsonl"
+    log.mkdir(parents=True)  # a directory: reading it raises an OSError
+    try:
+        log.read_text(encoding="utf-8")
+    except OSError as exc:
+        want = str(exc)
+    result = _audit(project)
+    assert result.exit_code == 1
+    assert "".join(want.split()) in "".join(result.output.split())

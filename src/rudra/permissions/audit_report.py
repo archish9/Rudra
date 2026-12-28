@@ -9,9 +9,13 @@ Lines without one, from `rudra verify` or from an older Rudra, form their own
 group and are never taken for the last run.
 
 Every field a model can write -- `arg`, and `rule`, which can echo a model's
-spelling -- goes through `trace.render.printable` and then
-`rich.markup.escape`. Escaping alone is not enough: Rich passes ESC through,
+spelling -- goes through `trace.render.printable`: Rich passes ESC through,
 so a command holding `\\x1b[2J` would clear the user's terminal (OPEN-233).
+The lines are `rich.text.Text`, never markup, so recorded text is never
+parsed (OPEN-236). No escaping of markup is an exact inverse of Rich's
+parser: it turns every `\\[` in plain text into `[`, and `escape` protects
+only text shaped like a tag, so `grep -E '\\[0-9]+'` printed as a different
+regex. Unparsed, it also cannot become an emoji.
 
 Imports nothing from agent/, loop/ or subagents/.
 """
@@ -25,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from rich.markup import escape
+from rich.text import Text
 
 from rudra.trace.render import printable
 
@@ -128,31 +132,19 @@ def _one_line(text: str) -> str:
     return printable(text.replace("\n", " ").replace("\t", " "))
 
 
-def _markup_safe(text: str, *, tag_follows: bool = False) -> str:
-    """`escape(text)`, except where no tag follows.
-
-    Rich's `escape` appends a backslash to text that ends in one, so the
-    backslash cannot escape the tag after it. Where nothing follows, or a
-    space does, both backslashes print and `dir C:\\Users\\` reads back
-    with one too many. Only a field that ends a `[dim]...[/dim]` label needs
-    the extra one.
-    """
-    return escape(text) if tag_follows else escape(text + " ")[:-1]
+def _field(text: str | None) -> str:
+    """Model-written text as one line of visible characters."""
+    return _NONE if text is None else _one_line(text)
 
 
-def _field(text: str | None, *, tag_follows: bool = False) -> str:
-    """Model-written text as one line of markup-safe, visible characters."""
-    return _NONE if text is None else _markup_safe(_one_line(text), tag_follows=tag_follows)
-
-
-def _floor_name(rule: str | None, *, tag_follows: bool = False) -> str:
+def _floor_name(rule: str | None) -> str:
     if rule is not None and rule.startswith(_FLOOR_PREFIX) and rule.endswith(">"):
         rule = rule[len(_FLOOR_PREFIX) : -1]
-    return _field(rule, tag_follows=tag_follows)
+    return _field(rule)
 
 
 def blocked_reason(record: AuditRecord) -> str:
-    """Why the gate blocked this call, as markup-safe text a tag may follow.
+    """Why the gate blocked this call, as plain text (not markup).
 
     One label per `source` the engine denies with (`PermissionEngine.decide`,
     `permissions/rules.py`). A source this table does not know prints its raw
@@ -160,9 +152,9 @@ def blocked_reason(record: AuditRecord) -> str:
     """
     source = record.source
     if source == "deny":
-        return f"blocked by your rule: deny {_field(record.rule, tag_follows=True)}"
+        return f"blocked by your rule: deny {_field(record.rule)}"
     if source == "floor":
-        return f"blocked by built-in rule: {_floor_name(record.rule, tag_follows=True)}"
+        return f"blocked by built-in rule: {_floor_name(record.rule)}"
     if source == "floor-disabled":
         name = _floor_name(record.rule)
         return f"blocked by the mode default (built-in rule {name} is switched off)"
@@ -201,7 +193,7 @@ def _arg_cell(arg: str | None) -> str:
     return _NONE if arg is None else _one_line(arg)
 
 
-def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[str]:
+def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[Text]:
     width = max(len(_one_line(r.tool)) for r in records)
     arg_width = max(
         (n for n in (len(_arg_cell(r.arg)) for r in records) if n <= _ALIGN_ARG_CHARS),
@@ -209,12 +201,12 @@ def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[str]:
     )
     lines = []
     for r in records:
-        tool = _markup_safe(_one_line(r.tool).ljust(width))
+        tool = _one_line(r.tool).ljust(width)
         if reason:
-            arg = _markup_safe(_arg_cell(r.arg).ljust(arg_width))
-            line = f"  {_hhmm(r.ts)}  {tool}  {arg}  [dim]{blocked_reason(r)}[/dim]"
+            arg = _arg_cell(r.arg).ljust(arg_width)
+            line = Text.assemble(f"  {_hhmm(r.ts)}  {tool}  {arg}  ", (blocked_reason(r), "dim"))
         else:
-            line = f"  {_hhmm(r.ts)}  {tool}  {_field(r.arg)}"
+            line = Text(f"  {_hhmm(r.ts)}  {tool}  {_field(r.arg)}")
         lines.append(line)
     return lines
 
@@ -227,16 +219,17 @@ def _counted(records: Sequence[AuditRecord]) -> str:
 
 def render_run(
     run_id: str | None, records: Sequence[AuditRecord], *, last: bool = False
-) -> list[str]:
-    """Rich-markup lines for one run's records, or for the run-less group.
+) -> list[Text]:
+    """Lines for one run's records, or for the run-less group.
 
-    Print them with `emoji=False`: `escape` leaves `:name:` codes alone, so
-    with emoji on `:sparkles:` in a command would print as an emoji.
+    `Text`, not markup: print them with `console.print` and every recorded
+    character prints as recorded, whatever the console's markup and emoji
+    settings.
     """
     if run_id is None:
         lines = [
-            f"[bold]Not tied to a run[/bold] · {_decisions(len(records))}",
-            "[dim]rudra verify, or written before Rudra recorded run ids[/dim]",
+            Text.assemble(("Not tied to a run", "bold"), f" · {_decisions(len(records))}"),
+            Text("rudra verify, or written before Rudra recorded run ids", style="dim"),
         ]
     else:
         first = _local(records[0].ts) if records else None
@@ -244,25 +237,27 @@ def render_run(
         modes = ", ".join(dict.fromkeys(_field(r.mode) for r in records))
         title = "Last run" if last else "Run"
         lines = [
-            f"[bold]{title}[/bold] {_field(run_id)} · {when} · mode {modes} · "
-            f"{_decisions(len(records))}"
+            Text.assemble(
+                (title, "bold"),
+                f" {_field(run_id)} · {when} · mode {modes} · {_decisions(len(records))}",
+            )
         ]
-    lines.append("")
+    lines.append(Text())
 
     blocked = [r for r in records if r.decision == "deny"]
     rejected = [r for r in records if r.decision == "reject"]
     approved = [r for r in records if r.decision == "approve"]
     allowed = [r for r in records if r.decision == "allow"]
     if blocked:
-        lines.append(f"[red]Blocked ({len(blocked)})[/red]")
+        lines.append(Text(f"Blocked ({len(blocked)})", style="red"))
         lines.extend(_listed(blocked, reason=True))
     if rejected:
-        lines.append(f"[yellow]You rejected ({len(rejected)})[/yellow]")
+        lines.append(Text(f"You rejected ({len(rejected)})", style="yellow"))
         lines.extend(_listed(rejected, reason=False))
     if approved:
-        lines.append(f"You approved ({len(approved)})   {_counted(approved)}")
+        lines.append(Text(f"You approved ({len(approved)})   {_counted(approved)}"))
     if allowed:
-        lines.append(f"Allowed ({len(allowed)})   {_counted(allowed)}")
+        lines.append(Text(f"Allowed ({len(allowed)})   {_counted(allowed)}"))
     return lines
 
 
