@@ -3,6 +3,13 @@
 One line per decision on the ``rudra.decide`` logger, promoted to the top level
 of ``debug-<id>.jsonl`` by ``_JsonLines.format``. Metadata only: the raw
 ``state`` a decision was made from is never logged.
+
+What IS logged about the state is laya's own count of it (OPEN-238):
+``state_tokens``, ``state_tokens_dropped`` (the most any question in the same
+laya call lost) and ``truncated`` (whether THIS question's state was cut).
+laya cuts an over-long state without an error, so this is the only place a
+clipped decision can be told from a whole one. The keys are always present;
+null means laya reported nothing, which is not the same claim as 0.
 """
 
 from __future__ import annotations
@@ -39,6 +46,9 @@ def record(decision: Decision, *, acted: bool) -> None:
                     "confidence": decision.confidence,
                     "value": _scalar(decision.value),
                     "acted": acted,
+                    "state_tokens": decision.state_tokens,
+                    "state_tokens_dropped": decision.state_tokens_dropped,
+                    "truncated": decision.truncated,
                 }
             },
         )

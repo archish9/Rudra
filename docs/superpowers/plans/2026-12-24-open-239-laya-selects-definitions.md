@@ -69,7 +69,7 @@ So cutting ~2,500 head tokens saves roughly 18 s on every call that has to re-re
 
 **Prefix cache.** On the local Qwen3 chat template, tool schemas render inside the system block, before the conversation. The template is `~/Documents/ai-ml/models/mlx-community--Qwen3-Next-80B-A3B-Instruct-4bit/chat_template.jinja`, and Vaayu passes `tools=` to `apply_chat_template` (`Vaayu/vaayu/server/chat.py:76-77, :142` @ `d4bcca1`). So changing the tool set mid-invocation changes the prefix and forces a re-read. Which template Vaayu serves today is not verified.
 
-**What laya can see.** laya-mlx reads `max_len` (512) and `head_max_len` (192) from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). The question text and options share the 192-token head, and the state is cut to whatever room is left without an error (OPEN-238). Zero-shot confidence on Rudra's pick questions is low: 0.09–0.13 for the skill pick over 14 skills, and ~0.025 for MCP over 40 tools (`docs/superpowers/plans/2026-11-19-laya-decision-integration/07a-mcp-skill-preselect-amendment.md:91-95`).
+**What laya can see.** laya-mlx reads `max_len` (512) and `head_max_len` (192) from the checkpoint's `rl_agent_config.json` (`laya_mlx/agent.py:230-233`). The question text and options share the 192-token head, and the state is cut to whatever room is left without an error. Since OPEN-238 each `decision` record carries laya's own count (`state_tokens`, `state_tokens_dropped`, `truncated`); what a gate should do about a clip is OPEN-257. Zero-shot confidence on Rudra's pick questions is low: 0.09–0.13 for the skill pick over 14 skills, and ~0.025 for MCP over 40 tools (`docs/superpowers/plans/2026-11-19-laya-decision-integration/07a-mcp-skill-preselect-amendment.md:91-95`).
 
 ## 3. Approaches considered
 
@@ -478,7 +478,7 @@ Then: record the numbers in `TODO.md`'s OPEN-239 row and ask the owner for D4. I
 - Selection for the planner (it already gets one tool set per stage, `agent/planner_agent.py::_tools_for_stage`) and for the reviewer.
 - Lowering `TOOL_ADD_MIN` below 0.75. That needs a trained, calibrated laya (OPEN-241 Task 9).
 - Skipping whole Vaayu calls: that is OPEN-240.
-- OPEN-238 (laya's silent clipping). This project's state is the same dispatch prompt `mcp_hint` and `skill_topk` already pass, so it inherits that risk and does not widen it.
+- OPEN-257 (laya clips an over-long state and the gate still acts; OPEN-238 made the clip visible in the `decision` record). This project's state is the same dispatch prompt `mcp_hint` and `skill_topk` already pass, so it inherits that risk and does not widen it.
 
 ## Closing the row
 

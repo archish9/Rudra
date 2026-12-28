@@ -71,6 +71,8 @@ Rudra already imports private names from this module: `skills/validate.py:19` (`
 Read this before shipping. It is a behaviour change, not only a repair.
 
 - **Every coder and tester dispatch gains a `## MOST RELEVANT SKILLS` block** whenever laya is installed and `[decide]` is on, which is the default. The `skills_topk` act gate is 0.75 (`decide/engine.py:66`), and zero-shot laya rates skills at 0.09-0.13 (`07a:95`), so laya will almost always abstain. On abstain the block names the four floor skills.
+  - **Measured 2026-12-28 (OPEN-238), and it does not hold for the archived states.** Rudra's own `skill_topk`, zero-shot (no calibration on this machine), over the 9 `DEFAULT_ENABLED` skills, run on the dispatch prompt of every archived coder and tester invocation, **acted on 85 of 127**: coder first dispatches 48 of 88, coder retries 6 of 8, tester 31 of 31. So on those dispatches the block lists laya's top 3 plus the floor, not the floor alone. Picks: `test-driven-development` 74, `writing-plans` 44, `executing-plans` 9. The 0.09-0.13 above was measured over 14 skills. Script and output: `docs/superpowers/specs/2026-12-28-open-238-laya-clips-input/scripts/skill_gate_end_to_end.py`, `out/skill_gate_end_to_end.txt`.
+  - **Every coder retry's state is clipped by laya** (8 of 8 in the archive, up to 2,077 of 2,514 tokens dropped). laya keeps the start (the task) and drops the blocker's tail. Since OPEN-238 each `skills_topk` decision record says so: `state_tokens`, `state_tokens_dropped`, `truncated`. Whether the gate should act on a clipped state is OPEN-257 (owner).
 - With `[agent] stable_prompt_head = true` (the default, `config/schema.py:222`), the block rides the **turn message**, not the cacheable system head (`build.py::_turn_message_for`). The prefix-cache head is unchanged.
 - **One laya forward pass per coder and tester dispatch** is added. It is offloaded with `asyncio.to_thread` and is tens of milliseconds (`Documentation/16-laya.md`).
 - **Risk to watch live:** `using-superpowers` is in the floor. Its rendered description says its content is already in the prompt. A block telling the model to "read their SKILL.md first" may cost `read_file` calls the model would not otherwise make. Task 3 counts them. It does not gate on them.
@@ -276,6 +278,6 @@ Nothing is done on unit tests alone (`TODO.md` rule 4).
 
 ## Not in scope
 
-- **OPEN-238**: no laya gate checks that its input fits laya's budget. That is a separate row.
+- **OPEN-257**: no laya gate checks that its input fits laya's budget, and a clipped state is acted on as if read whole. That is a separate row, waiting on the owner. (OPEN-238, now closed, made the clip visible: every `decision` record carries laya's own `state_tokens`, `state_tokens_dropped` and `truncated`.)
 - **Changing which skill, tool or MCP definitions the prompt carries.** A separate design is in progress; this plan only makes the existing hint path work. That design needs a correct candidate list too, so this fix comes first either way.
 - The stale docstring at `subagents/build.py::_turn_message_for`, which says `stable_prompt_head` is off "(default)". The shipped default is `True` (`config/schema.py:222`). Leave it unless a task touches it.

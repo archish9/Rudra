@@ -22,6 +22,17 @@ class Decision:
     route: str  # "auto" | "review"
     confidence: float
     backend: str  # "mlx" | "onnx" | "unavailable"
+    # laya's own count of the state it read (OPEN-238), from the call's `usage`.
+    # laya cuts an over-long state to the room the question leaves, without an
+    # error. `state_tokens_dropped` is laya's figure for the CALL: the most any
+    # question asked in that call lost (only triage asks several at once).
+    # `truncated` is THIS question's own, from laya's `truncated_questions`.
+    # All three are None when laya reported nothing (an unavailable engine, a
+    # failed call, a backend with no usage): "not measured", never "0".
+    # Recorded, never acted on; what a gate should do about a clip is OPEN-257.
+    state_tokens: int | None = None
+    state_tokens_dropped: int | None = None
+    truncated: bool | None = None
 
 
 def should_act(d: Decision) -> bool:
@@ -146,6 +157,10 @@ class DecisionEngine:
         (``QUESTION_THRESHOLDS``) and each group predicted at its own
         ``min_confidence``, because laya applies one threshold per predict call.
         A failing group abstains without taking down the others.
+
+        Each group's call also carries laya's own count of the state it dropped
+        (OPEN-238), read through ``predict_with_usage`` where the backend has it;
+        a backend with only ``predict`` reports none, and the count is None.
         """
         if self._backend is None:
             return _unavailable(questions)
@@ -156,16 +171,28 @@ class DecisionEngine:
         out: dict[str, Decision] = {}
         for threshold, group in groups.items():
             try:
-                result = self._backend.predict(state, group, threshold)
+                result, usage = _predict(self._backend, state, group, threshold)
             except Exception as exc:  # noqa: BLE001 - one bad call must not end the run
                 _log.warning("decision call failed (%s): %s", type(exc).__name__, exc)
                 out.update(_unavailable(group))
                 continue
             for qid, q in group.items():
                 out[qid] = to_decision(
-                    qid, _qdict(q).get("type", "?"), (result or {}).get(qid) or {}, name
+                    qid,
+                    _qdict(q).get("type", "?"),
+                    (result or {}).get(qid) or {},
+                    name,
+                    usage=usage,
                 )
         return out
+
+
+def _predict(backend: DecideBackend, state, group: dict, threshold: float):
+    """``(answers, usage)`` for one call; usage is None when the backend has none."""
+    with_usage = getattr(backend, "predict_with_usage", None)
+    if callable(with_usage):
+        return with_usage(state, group, threshold)
+    return backend.predict(state, group, threshold), None
 
 
 from rudra.decide.normalize import to_decision  # noqa: E402 - normalize imports Decision
