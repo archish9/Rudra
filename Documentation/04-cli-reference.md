@@ -678,7 +678,10 @@ rudra audit --all             # every recorded decision, grouped by run
 
 It reads `.rudra/run/logs/permissions.jsonl`. Each blocked or rejected call is listed with
 its time, tool and argument, and a blocked call also shows the rule that fired: "blocked by
-your rule" for one of yours, "blocked by built-in rule" for the floor. Approvals and allowed
+your rule" for one of yours, "blocked by built-in rule" for the floor. When an `execute:`
+allow rule of yours missed a blocked or rejected command only as written, two lines under it
+name the rule (`allow rule not matched:`) and say `write the rule this way if this is the
+command you meant:`, followed by the command as Rudra logged it. Approvals and allowed
 calls are counted per tool. Decisions from `rudra verify`, and from Rudra versions that did
 not yet record a run id, are not part of any run and appear only under `--all`. A line that
 cannot be read is skipped and counted. It creates nothing and needs no model.

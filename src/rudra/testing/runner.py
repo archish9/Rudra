@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 
@@ -26,6 +26,9 @@ from rudra.shell.runner import run_gated
 from rudra.stacks.detect import detect, resolve_test_command
 from rudra.state.paths import rudra_paths
 from rudra.testing.parse import parse_counts
+
+if TYPE_CHECKING:
+    from rudra.permissions.near_miss import NearMiss
 
 # Roughly a page of failure output. Enough for a traceback, small enough
 # that it does not dominate a 32B context (D6).
@@ -60,6 +63,10 @@ class TestResult:
     denied: bool = False
     timed_out: bool = False
     no_tests_collected: bool = False
+    # An allow rule that missed the refused command only as written
+    # (OPEN-249), for `rudra verify` to show the user. Never in `output_tail`,
+    # which the run_tests tool quotes to the model.
+    near_miss: NearMiss | None = None
 
 
 # pytest's exit code for "collected nothing". Distinct from 1, which means
@@ -201,6 +208,7 @@ def run_tests(
             stack=stack,
             denied=True,
             output_tail=result.denial_reason or "denied by the permission gate",
+            near_miss=result.near_miss,
         )
 
     if result.timed_out:

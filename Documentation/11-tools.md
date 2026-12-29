@@ -505,6 +505,8 @@ it — for a Python project at its full path, as the gate resolved it.
 
 `source` tells you **why** a decision went the way it did — `prompt` means you decided it, `auto-shell` means `--auto` refused a command you had not opted into, `wrapped-execute` means the tool's own call was let through so that what it runs is judged instead — `run_tests`'s command, on the `execute` line after it.
 
+`near_miss`, on a line that has it, names an `execute:` allow rule of yours that missed this command only as written, usually a path typed without the quotes the `arg` has. It changes nothing about the decision; see [Permissions](09-permissions.md#the-audit-log).
+
 `decision` is what actually happened, which is not always what the engine asked for: an engine effect of `ask` with a recorded decision of `reject` is you turning something down, and that gap is the interesting case.
 
 Full rule syntax and precedence: [Permissions](09-permissions.md).

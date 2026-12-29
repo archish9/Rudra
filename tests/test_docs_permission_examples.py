@@ -394,27 +394,34 @@ def test_every_audit_example_line_is_a_decision_the_engine_makes(tmp_path, name)
     which since CR-B4 is the project's own `etc/hosts`, allowed. Each line is
     put to the real engine, with shell opted in and not -- the log is appended
     across runs, so one file holds both -- and a human's answer is an `ask`
-    that `AuditLog` records as `prompt`."""
+    that `AuditLog` records as `prompt`.
+
+    A line carrying `near_miss` (OPEN-249) is put to an engine holding that
+    allow rule, which must decide as the line says AND report that rule as
+    the near miss; every other line, to an engine with no rules, must report
+    none."""
     for entry in _audit_example(*AUDIT_EXAMPLES[name]):
         tool, arg = entry["tool"], entry["arg"]
         args = {ARG_KEYS[tool]: arg} if tool in ARG_KEYS and arg is not None else {}
+        near_miss = entry.get("near_miss")
         decided = set()
         for shell in (False, True):
             engine = PermissionEngine(
                 mode=entry["mode"],
-                allow=(),
+                allow=(near_miss,) if near_miss is not None else (),
                 deny=(),
                 floor_disable=(),
                 project_root=tmp_path,
                 shell_in_auto=shell,
             )
             decision = engine.decide(tool, args)
-            decided.add((decision.effect, decision.rule, decision.source))
+            decided.add((decision.effect, decision.rule, decision.source, decision.near_miss))
         if entry["decision"] in ("approve", "reject"):
             assert entry["source"] == "prompt", entry
-            assert ("ask", entry["rule"], "mode-default") in decided, (entry, decided)
+            assert ("ask", entry["rule"], "mode-default", near_miss) in decided, (entry, decided)
         else:
-            assert (entry["decision"], entry["rule"], entry["source"]) in decided, (entry, decided)
+            recorded = (entry["decision"], entry["rule"], entry["source"], near_miss)
+            assert recorded in decided, (entry, decided)
 
 
 def _recordable_sources() -> set[str]:

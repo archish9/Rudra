@@ -174,6 +174,10 @@ commands go through the permission gate as `execute`. Under `--auto` without
 `--allow-shell`, they are denied — the same rule that already governs
 `run_tests`.
 
+If an allow rule of yours names a denied stage's command in different
+quoting, `rudra verify` prints that rule and the command's logged spelling
+under the verdict.
+
 An unattended run that should verify its own work needs:
 
 ```bash

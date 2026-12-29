@@ -31,6 +31,7 @@ from pathlib import Path
 
 from rich.text import Text
 
+from rudra.permissions.near_miss import notice_lines
 from rudra.trace.render import printable
 
 DECISIONS: frozenset[str] = frozenset({"allow", "deny", "approve", "reject"})
@@ -42,6 +43,9 @@ _ALIGN_ARG_CHARS = 40
 """Blocked rows pad `arg` to the longest one up to this, so the reasons line
 up as the spec's sketch shows. A longer arg is never padded to: one heredoc
 command would push every reason off the screen."""
+_NOTICE_INDENT = " " * len("  HH:MM  ")
+"""A near-miss notice sits under its row's tool column, so it reads as part
+of that row and never as a row of its own."""
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,8 @@ class AuditRecord:
     decision: str
     source: str
     run: str | None
+    near_miss: str | None = None
+    """The allow rule that missed this command only as written (OPEN-249)."""
 
 
 def _text(value: object, default: str | None) -> str | None:
@@ -80,6 +86,7 @@ def _as_record(entry: object) -> AuditRecord | None:
         decision=decision,
         source=_text(entry.get("source"), "") or "",
         run=run if isinstance(run, str) and run else None,
+        near_miss=_text(entry.get("near_miss"), None),
     )
 
 
@@ -193,6 +200,18 @@ def _arg_cell(arg: str | None) -> str:
     return _NONE if arg is None else _one_line(arg)
 
 
+def _near_miss_lines(record: AuditRecord) -> list[Text]:
+    """The notice under a refused row: the rule that missed, and the command
+    as recorded -- the spelling a rule must be written in (OPEN-249). Never a
+    claim that the rule matched. Two fields, both recorded text."""
+    if record.near_miss is None or record.arg is None:
+        return []
+    return [
+        Text(f"{_NOTICE_INDENT}{_one_line(line)}")
+        for line in notice_lines(record.near_miss, record.arg)
+    ]
+
+
 def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[Text]:
     width = max(len(_one_line(r.tool)) for r in records)
     arg_width = max(
@@ -208,6 +227,7 @@ def _listed(records: Sequence[AuditRecord], *, reason: bool) -> list[Text]:
         else:
             line = Text(f"  {_hhmm(r.ts)}  {tool}  {_field(r.arg)}")
         lines.append(line)
+        lines.extend(_near_miss_lines(r))
     return lines
 
 
