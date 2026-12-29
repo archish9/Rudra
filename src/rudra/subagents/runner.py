@@ -30,7 +30,12 @@ from rudra.context.usage import model_time_of, model_wait_note
 from rudra.llm.batching import resolve_stream_tokens
 from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import is_context_overflow
-from rudra.middleware.repeat_guard import NO_PROGRESS_READS, compaction_cutoff
+from rudra.middleware.repeat_guard import (
+    NO_PROGRESS_READS,
+    answer_mark,
+    compaction_cutoff,
+    rewritten_answers,
+)
 from rudra.permissions.approval import run_with_approvals
 from rudra.ponytail import without_left_out_lines
 from rudra.subagents.build import _turn_message_for, build_agent, resolve_prompt_hints
@@ -648,6 +653,46 @@ def _forget_shed_reads(
             repeated.pop(key, None)
 
 
+def _forget_rewritten_reads(
+    repeated: dict[tuple[str, ...], int],
+    read_at: dict[tuple[str, ...], list[tuple[tuple[str, ...], int]]],
+    answers: dict[tuple[tuple[str, ...], str], tuple[tuple[str, ...], int, Any]],
+    where: tuple[str, ...],
+    state: Any,
+) -> None:
+    """Stop counting the `read_file` calls whose answer was rewritten (OPEN-255).
+
+    `_forget_shed_reads`' argument, for the answer a compaction keeps but
+    rewrites: deepagents' overflow clip cuts the kept tail's last batch in
+    place, above the cutoff, so the model holds 4,000 characters of the
+    answer, or a pointer to a file. This loop meets it as an index it has
+    already walked whose message changed. `answers` maps (namespace,
+    tool_call_id) to the counted call's (key, message index, `answer_mark`),
+    the mark taken from the first values chunk that carried the answer.
+    `rewritten_answers` is the guard's own rule, so the two agree about what
+    the model can still see. A call already uncounted -- shed, or reset by a
+    non-read call -- is left as it is.
+    """
+    marks = {
+        call_id: mark
+        for (namespace, call_id), (_, _, mark) in answers.items()
+        if namespace == where and mark is not None
+    }
+    for call_id in rewritten_answers(state, marks):
+        key, index, _ = answers.pop((where, call_id))
+        entries = read_at.get(key)
+        if not entries or (where, index) not in entries:
+            continue
+        entries.remove((where, index))
+        if not entries:
+            del read_at[key]
+        left = repeated.get(key, 0) - 1
+        if left > 0:
+            repeated[key] = left
+        else:
+            repeated.pop(key, None)
+
+
 def _payload_key(args: dict) -> str:
     """A digest of what a call would put on disk, or "" if it carries none.
 
@@ -757,6 +802,10 @@ async def run_subagent(
     # model no longer has stops counting toward MAX_REPEATED_CALLS.
     read_at: dict[tuple[str, ...], list[tuple[tuple[str, ...], int]]] = {}
     shed_below: dict[tuple[str, ...], int] = {}
+    # OPEN-255: each counted `read_file` call by (namespace, tool_call_id), as
+    # (key, message index, what its answer said when this loop first saw it),
+    # so a read whose answer the overflow clip rewrote stops counting too.
+    read_answers: dict[tuple[tuple[str, ...], str], tuple[tuple[str, ...], int, Any]] = {}
     halted: str | None = None
     last_text = ""
     last_text_truncated = False
@@ -846,6 +895,7 @@ async def run_subagent(
             if cutoff > shed_below.get(where, 0):
                 shed_below[where] = cutoff
                 _forget_shed_reads(repeated, read_at, where, cutoff)
+            _forget_rewritten_reads(repeated, read_at, read_answers, where, event)
             while processed < len(messages):
                 message = messages[processed]
                 kind = type(message).__name__
@@ -886,18 +936,30 @@ async def run_subagent(
                             for stale in [k for k in repeated if k[0] == "read_file"]:
                                 del repeated[stale]
                                 read_at.pop(stale, None)
+                            read_answers.clear()
                         if tool_call.get("name") not in _WATCHED_TOOLS:
                             continue
                         key = _call_key(tool_call, context.project_path)
                         repeated[key] = repeated.get(key, 0) + 1
                         if key[0] == "read_file":
                             read_at.setdefault(key, []).append((where, processed))
+                            if tool_call.get("id"):
+                                read_answers[(where, tool_call["id"])] = (key, processed, None)
                         if repeated[key] >= MAX_REPEATED_CALLS:
                             halted = (
                                 f"'{key[0]}' on '{key[1]}' repeated {repeated[key]}x -- stopping"
                             )
                             break
                 elif kind == "ToolMessage":
+                    # OPEN-255: what a counted read's answer said when it
+                    # arrived, for `_forget_rewritten_reads` to compare later.
+                    answered = read_answers.get((where, getattr(message, "tool_call_id", "") or ""))
+                    if answered is not None and answered[2] is None:
+                        read_answers[(where, message.tool_call_id)] = (
+                            answered[0],
+                            answered[1],
+                            answer_mark(message),
+                        )
                     if _is_rudra_refusal(message):
                         # NO EVENT (OPEN-94). Rudra short-circuited this
                         # call, so no tool ran: it is neither a failure --

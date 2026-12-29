@@ -194,6 +194,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -273,6 +274,71 @@ def _shed_answers(state: Any) -> frozenset[str]:
         for message in messages[:cutoff]
         if isinstance(message, ToolMessage) and message.tool_call_id
     )
+
+
+def _text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def answer_mark(message: Any) -> tuple[int, str] | None:
+    """What an answer said when it was counted, for `rewritten_answers` (OPEN-255).
+
+    Its length and a digest of its text, never the text itself: both readers
+    keep one per counted read for a whole invocation, and `_written`'s
+    reason applies (a file's worth of memory per read). None when there is
+    no text to compare -- a `Command`, a list of content blocks -- which
+    nothing can later find rewritten, so that answer keeps counting.
+    """
+    content = getattr(message, "content", message)
+    if not isinstance(content, str):
+        return None
+    return len(content), _text_digest(content)
+
+
+def rewritten_answers(state: Any, marks: Mapping[str, tuple[int, str] | None]) -> frozenset[str]:
+    """The tool_call ids in `marks` whose answer in `state["messages"]` no
+    longer begins with what it said when it was counted (OPEN-255).
+
+    The case `_shed_answers` cannot see. When a model call raises
+    `ContextOverflowError`, deepagents 0.7.4 compacts AND clips the kept
+    tail's last ToolMessage batch in place (`middleware/summarization.py:
+    1378-1397`): a `read_file` answer is cut to 4,000 characters plus a notice
+    (`_overflow_clip.py:76-93`), any other is replaced by a pointer to
+    `/large_tool_results/` (`_message_eviction.py:119-142`). Both keep the
+    message id, so `add_messages` overwrites the original, ABOVE the cutoff.
+    The guard was left refusing a re-read with "That earlier result is still
+    current" while the model held 4,000 characters of it, or none.
+
+    It compares against what was counted rather than recognising
+    deepagents' notice text, so it holds whatever the wording. And it asks
+    whether the message still BEGINS with that text, not whether it equals
+    it, because appending loses nothing. `MachinePathMiddleware` sits
+    outside this guard and appends its hint to a successful "No files found"
+    (`machine_paths.py:337`), and a clip that kept every character of a
+    short answer only adds its notice. Neither is a rewrite.
+
+    One definition with two readers, for `compaction_cutoff`'s reason: this
+    guard asks it about a tool call's `request.state`, `subagents/runner.py`
+    about a values chunk. Not found, no id, no mark, or content that is not
+    a string is NOT rewritten, so every case this cannot place keeps counting.
+    """
+    if not marks or not isinstance(state, dict):
+        return frozenset()
+    messages = state.get("messages")
+    if not isinstance(messages, list):
+        return frozenset()
+    rewritten: set[str] = set()
+    for message in messages:
+        if not isinstance(message, ToolMessage) or not message.tool_call_id:
+            continue
+        mark = marks.get(message.tool_call_id)
+        if mark is None or not isinstance(message.content, str):
+            continue
+        length, digest = mark
+        content = message.content
+        if len(content) < length or _text_digest(content[:length]) != digest:
+            rewritten.add(message.tool_call_id)
+    return frozenset(rewritten)
 
 
 # Writes whose repeat is refusable, and it is a SEPARATE set on purpose
@@ -461,8 +527,10 @@ class RepeatGuardMiddleware(AgentMiddleware):
         # two rules read the same way. The ids are what OPEN-229 needs: an
         # answer a compaction shed is no longer in the conversation, so it
         # stops counting (`_still_in_view`). "" for a call that carried no id,
-        # which nothing can find and so is never taken for shed.
-        self._answered: dict[str, list[str]] = {}
+        # which nothing can find and so is never taken for shed. Each id
+        # carries its `answer_mark`, what the answer said when it was counted,
+        # so one the overflow clip later rewrote stops counting too (OPEN-255).
+        self._answered: dict[str, list[tuple[str, tuple[int, str] | None]]] = {}
         # What we believe is on disk at each path, as a digest of the last
         # content successfully written there, with nothing since that could
         # have changed it. A digest rather than the body: this dict lives
@@ -828,17 +896,27 @@ class RepeatGuardMiddleware(AgentMiddleware):
         compaction shed are dropped here, and the refusal fires only while
         what it points at is in the conversation.
 
-        Only a SHED answer is dropped. No state, no event, no id, or an
-        answer not found (one given earlier in the same parallel batch) all
-        keep counting, so every case this cannot place is refused exactly as
-        before: the change is to when the refusal fires, not to what it says.
+        OPEN-255 is the same claim made about an answer still in the
+        conversation but no longer whole: deepagents' overflow clip rewrites
+        the kept tail in place, above the cutoff (`rewritten_answers`). So an
+        answer whose message no longer begins with what it said when it was
+        counted is dropped as well.
+
+        Only a SHED or REWRITTEN answer is dropped. No state, no event, no id,
+        no mark, or an answer not found (one given earlier in the same
+        parallel batch) all keep counting, so every case this cannot place is
+        refused exactly as before: the change is to when the refusal fires,
+        not to what it says.
         """
         answers = self._answered.get(signature)
         if not answers:
             return 0
-        shed = _shed_answers(getattr(request, "state", None))
-        if shed:
-            kept = [call_id for call_id in answers if call_id not in shed]
+        state = getattr(request, "state", None)
+        gone = _shed_answers(state) | rewritten_answers(
+            state, {call_id: mark for call_id, mark in answers if call_id}
+        )
+        if gone:
+            kept = [answer for answer in answers if answer[0] not in gone]
             if kept:
                 self._answered[signature] = kept
             else:
@@ -1044,7 +1122,9 @@ class RepeatGuardMiddleware(AgentMiddleware):
         else:
             self._failures.pop(signature, None)
             self._last_error.pop(signature, None)
-            self._answered.setdefault(signature, []).append(str(request.tool_call.get("id") or ""))
+            self._answered.setdefault(signature, []).append(
+                (str(request.tool_call.get("id") or ""), answer_mark(result))
+            )
 
     def wrap_tool_call(self, request, handler):
         refusal = self._blocked(request)
@@ -1069,6 +1149,8 @@ __all__ = [
     "NO_PROGRESS_READS",
     "SUMMARIZATION_EVENT_KEY",
     "RepeatGuardMiddleware",
+    "answer_mark",
     "compaction_cutoff",
+    "rewritten_answers",
     "runner_shaped",
 ]
