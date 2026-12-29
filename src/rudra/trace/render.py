@@ -130,9 +130,14 @@ was markup (`tests/test_trace_render.py` pins it). A highlighter only adds
 styles; it never changes a character."""
 
 
-def _line(*parts: str | Text | tuple[str, str], style: str = "") -> Text:
+def text_line(*parts: str | Text | tuple[str, str], style: str = "") -> Text:
     """One line from `parts`, styled and highlighted as `Console.render_str`
-    styles a markup line: highlighting first, the line's own styles over it."""
+    styles a markup line: highlighting first, the line's own styles over it.
+
+    The one way a line that used to be a printed markup str is built as
+    `Text` and keeps its colours: the trace here, and `rudra log`'s and
+    `rudra verify`'s own lines (OPEN-244, OPEN-245). Pass each part through
+    `printable` first; nothing here parses it."""
     line = Text.assemble(*parts)
     if style:
         line.stylize(style)
@@ -156,31 +161,33 @@ def render(event: TraceEvent, *, level: TraceLevel) -> list[Text]:
 
     if event.kind is TraceKind.TOOL_CALL:
         args = _clip(event.payload, CALL_ARGS_CHARS, level)
-        return [_line((f"{tag} → [{index}] CALL", "bold cyan"), " ", (name, "yellow"), "  ", args)]
+        return [
+            text_line((f"{tag} → [{index}] CALL", "bold cyan"), " ", (name, "yellow"), "  ", args)
+        ]
 
     if event.kind is TraceKind.TOOL_RESULT:
         body = _clip(event.payload, CALL_ARGS_CHARS, level)
-        return [_line((f"{tag} ✓ [{index}] {name}:", "green"), " ", body)]
+        return [text_line((f"{tag} ✓ [{index}] {name}:", "green"), " ", body)]
 
     if event.kind is TraceKind.TOOL_ERROR:
         body = _clip(event.payload, CALL_ARGS_CHARS, level)
         body.stylize("red")
-        return [_line((f"{tag} ✗ [{index}] ERROR from {name}:", "bold red"), "\n", body)]
+        return [text_line((f"{tag} ✗ [{index}] ERROR from {name}:", "bold red"), "\n", body)]
 
     if event.kind is TraceKind.AI_TEXT:
         body = _clip(event.payload, AI_TEXT_CHARS, level)
-        return [_line((f"{tag} ← [{index}] AI", "bold cyan"), "  ", body)]
+        return [text_line((f"{tag} ← [{index}] AI", "bold cyan"), "  ", body)]
 
     if event.kind is TraceKind.NOTICE:
         body = _clip(event.payload, OTHER_CHARS, level)
-        return [_line((f"{tag} ! [{index}] {name}:", "yellow"), " ", body)]
+        return [text_line((f"{tag} ! [{index}] {name}:", "yellow"), " ", body)]
 
     if event.kind is TraceKind.USER:
         body = _clip(event.payload, OTHER_CHARS, level)
-        return [_line(f"{tag} [{index}] USER: ", body, style="dim")]
+        return [text_line(f"{tag} [{index}] USER: ", body, style="dim")]
 
     body = _clip(event.payload, OTHER_CHARS, level)
-    return [_line(f"{tag} [{index}] {name}: ", body, style="dim")]
+    return [text_line(f"{tag} [{index}] {name}: ", body, style="dim")]
 
 
-__all__ = ["AI_TEXT_CHARS", "CALL_ARGS_CHARS", "OTHER_CHARS", "printable", "render"]
+__all__ = ["AI_TEXT_CHARS", "CALL_ARGS_CHARS", "OTHER_CHARS", "printable", "render", "text_line"]
