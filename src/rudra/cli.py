@@ -1159,7 +1159,11 @@ def audit_command(
         # markup is never an exact round trip (OPEN-236), so such text is
         # never parsed as markup, and printable() keeps a lone surrogate from
         # crashing the write. A str here is Rudra's own fixed markup.
-        console.print(text, emoji=False)
+        # soft_wrap (OPEN-246): every line is written whole and the terminal
+        # wraps it for display. Rich's own wrap put a real newline inside a
+        # long command, so a copy of it pasted into an allow rule was a TOML
+        # parse error, or a rule that matched nothing.
+        console.print(text, emoji=False, soft_wrap=True)
 
     log = rudra_paths(get_project_path(project_dir)).logs / "permissions.jsonl"
     shown = printable(str(log))

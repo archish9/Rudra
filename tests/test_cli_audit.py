@@ -8,6 +8,7 @@ show, and its exit codes.
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,25 @@ def _log(project: Path, lines: list[str]) -> None:
 
 def _audit(project, *args):
     return runner.invoke(app, ["audit", "--project-dir", str(project), *args])
+
+
+def _wider_than_the_console() -> str:
+    """A refused command longer than the console `rudra audit` prints on.
+
+    The OPEN-246 replay's command: the project's own mypy under a path that
+    holds an apostrophe, shell-quoted as `shell/runner.py` records it, with
+    the path padded past the console's width. CliRunner's console is 80
+    columns only because pytest's fd capture leaves no terminal for Rich to
+    measure; an exported COLUMNS makes it wider. The pad keeps the command
+    longer than whatever width the console has.
+    """
+    from rudra.cli import console
+
+    python = f"/home/you/it's mine/{'deep/' * (console.width // 5)}.venv/bin/python"
+    argv = [python, "-m", "mypy", "--ignore-missing-imports", "--explicit-package-bases", "."]
+    command = shlex.join(argv)
+    assert len(command) > console.width
+    return command
 
 
 def _three_groups(project):
@@ -124,8 +144,10 @@ def test_a_log_with_no_run_ids_points_at_all(tmp_path):
     _log(tmp_path, [_line("deny", "execute", "x", source="deny", rule="execute:x", run=None)])
     result = _audit(tmp_path)
     assert result.exit_code == 0
-    # The sentence holds the tmp path, so the 80-column console wraps it.
-    assert "is tied to a run yet" in " ".join(result.output.split())
+    # The sentence holds the tmp path, longer than the 80-column console, and
+    # audit writes each line whole (OPEN-246), so it is one line of output.
+    log = tmp_path.resolve() / ".rudra" / "run" / "logs" / "permissions.jsonl"
+    assert f"No decision in {log} is tied to a run yet." in result.output.splitlines()
 
 
 def test_a_corrupt_line_is_counted_not_fatal(tmp_path):
@@ -174,8 +196,10 @@ def test_the_log_path_prints_as_written(tmp_path):
     """`q\\[1]` is one directory on POSIX and two on Windows; both spell `\\[`."""
     project = tmp_path / "q\\[1]"
     project.mkdir(parents=True)
-    output = "".join(_audit(project).output.split())  # undo the 80-column wrap
-    assert "q\\[1]" in output
+    # The line is longer than the 80-column console; audit writes it whole
+    # (OPEN-246), so the path is never broken by a newline.
+    log = project.resolve() / ".rudra" / "run" / "logs" / "permissions.jsonl"
+    assert f"No permission decisions recorded in {log}" in _audit(project).output.splitlines()
 
 
 def test_an_unreadable_log_prints_the_error_as_written(tmp_path):
@@ -189,3 +213,28 @@ def test_an_unreadable_log_prints_the_error_as_written(tmp_path):
     result = _audit(project)
     assert result.exit_code == 1
     assert "".join(want.split()) in "".join(result.output.split())
+
+
+# OPEN-246: a command copied from `rudra audit` must carry no line break. Rich
+# wrapped a long row with a real newline, and a copy holding one is a TOML
+# parse error in a "..." string and a rule that matches nothing in '''...'''.
+
+
+def test_a_blocked_command_longer_than_the_console_prints_on_one_line(tmp_path):
+    command = _wider_than_the_console()
+    _log(tmp_path, [_line("deny", "execute", command, source="auto-shell", mode="auto")])
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    rows = [line for line in result.output.splitlines() if command in line]
+    assert len(rows) == 1, result.output
+    assert rows[0].endswith("blocked: --auto runs no commands without --allow-shell")
+
+
+def test_a_rejected_command_longer_than_the_console_prints_on_one_line(tmp_path):
+    command = _wider_than_the_console()
+    _log(tmp_path, [_line("reject", "execute", command, source="prompt")])
+    result = _audit(tmp_path)
+    assert result.exit_code == 0
+    rows = [line for line in result.output.splitlines() if command in line]
+    assert len(rows) == 1, result.output
+    assert rows[0].endswith(f"  execute  {command}")
