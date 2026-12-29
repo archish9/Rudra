@@ -10,9 +10,10 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
+from rudra.trace.render import printable, text_line
 from rudra.verify.result import (
     COVERED_BY,
     DENIED,
@@ -116,7 +117,23 @@ def to_dict(report: VerifyReport) -> dict:
 
 
 def render(report: VerifyReport, console: Console) -> None:
-    """The human view: one row per stage, then the verdict and the tail."""
+    """The human view: one row per stage, then the verdict and the tail.
+
+    Every line that holds a tool's text is a `rich.text.Text`, never markup
+    (OPEN-245, OPEN-260). A finding, the output tail and a stage's detail
+    come straight from mypy/ruff/eslint/pytest; for MISSING_TOOL the detail
+    IS the tool's stderr (pipeline.py:400), and the verdict line carries it.
+    As markup, mypy's `list[int]` printed as `list` and a `[/dim]` raised
+    MarkupError after the table had printed, so the user saw no failure
+    output at all (CR-E4, same class as A1.67 / A1.48 / A1.91). `escape`
+    fixed those two and cannot fix the rest: `\\[` lost its backslash, a
+    trailing backslash printed doubled, and pytest's `file:100:` printed as
+    `file💯`. Text in a `Text` is never parsed. `printable` shows control
+    characters as visible text (OPEN-233), and `text_line` highlights a line
+    the way Console highlights a printed str, so the colours are unchanged.
+    A table cell is never highlighted, so it is a plain `Text`. A str here
+    is Rudra's own fixed markup.
+    """
     produced = {stage.name: stage for stage in report.stages}
     stopped_at = report.blocker.name if report.blocker is not None else None
 
@@ -135,14 +152,13 @@ def render(report: VerifyReport, console: Console) -> None:
         detail = stage.detail
         if stage.docs_anchor:
             detail = f"{detail} — see {stage.docs_anchor}" if detail else f"see {stage.docs_anchor}"
-        # escape: for MISSING_TOOL, `detail` IS the tool's stderr
-        # (pipeline.py:347). See the loop below for why that matters.
-        table.add_row(name, f"[{style}]{outcome}[/{style}]" if style else outcome, escape(detail))
+        outcome_cell = f"[{style}]{outcome}[/{style}]" if style else outcome
+        table.add_row(name, outcome_cell, Text(printable(detail)))
 
     console.print(table)
 
     marker = "✓" if report.passed else "✗"
-    console.print(f"\n{marker} {verdict_line(report)}")
+    console.print(text_line(f"\n{marker} {printable(verdict_line(report))}"), emoji=False)
 
     for stage in report.stages:
         if stage.outcome != FAILED or not (stage.findings or stage.output_tail):
@@ -150,17 +166,10 @@ def render(report: VerifyReport, console: Console) -> None:
         console.print(f"\n[bold]{stage.name}[/bold]")
         for finding in stage.findings[:_MAX_RENDERED_FINDINGS]:
             location = f"{finding.file}:{finding.line}" if finding.line else finding.file
-            # Every payload here comes straight from mypy/ruff/eslint/pytest
-            # and is printed through Rich with markup enabled. Unescaped,
-            # mypy's `list[int]` rendered as `list` -- the reader lost the
-            # part that matters -- and an output_tail containing `[/dim]`
-            # raised MarkupError out of render() AFTER the table printed, so
-            # the user saw no failure output at all. Same class as A1.67 /
-            # A1.48 / A1.91 (CR-E4). Escaping is not exact: trace/render.py
-            # prints Text lines instead (OPEN-234); this module does not yet (OPEN-245).
-            console.print(f"  {escape(location)}: {escape(finding.message)}")
+            line = text_line(f"  {printable(location)}: {printable(finding.message)}")
+            console.print(line, emoji=False)
         if not stage.findings and stage.output_tail:
-            console.print(escape(stage.output_tail))
+            console.print(text_line(printable(stage.output_tail)), emoji=False)
 
 
 __all__ = ["exit_code", "render", "to_dict", "verdict_line"]

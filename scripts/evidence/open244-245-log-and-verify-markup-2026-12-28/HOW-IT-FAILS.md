@@ -102,3 +102,75 @@ Each case prints the text it gave, what came out, and SAME or DIFFERS. On
 (`output.txt`). After a fix, all eight should print SAME. The ESC case
 expects the visible `\x1b`. The crash case should print the id, made
 visible, and exit 1 with no traceback.
+
+## Fixed (2026-12-29, branch `open-244-245-log-verify-text`)
+
+The direction above was taken. `cli.py::log_command` prints every line that
+holds a path or a run id as `Text`, through `printable`, with a `say()`
+copied from `rudra audit`'s. `verify/report.py::render` builds the detail
+cell, the verdict line, each finding and the output tail the same way, and
+no longer imports `escape`. A str in either is Rudra's own fixed markup.
+
+The replay found nothing new, but reading `render` did: the verdict line
+(`verify/report.py:145`) printed `verdict_line(report)` as markup with no
+escape at all, and that line carries a stage's `detail`, which for a
+missing tool is its stderr. A `[/dim]` there raised `MarkupError` after
+the table had printed. It was filed as OPEN-260 and fixed here too.
+
+One measurement changed the fix. In Rich 14.3.3, `Console.print` runs its
+highlighter over a str and never over a `Text` (a str table cell is not
+highlighted either). So a plain `Text` line loses the colours a printed str
+had on its numbers, paths and quoted strings. Built that way first, the new
+colour tests failed: two for `rudra verify`, three for `rudra log`. The
+third failed only once its run ids were all digits, which the highlighter
+colours; with hex ids it passed either way, so it now uses digits. The
+lines are built with `trace/render.py::text_line`, which was the trace's
+private `_line` and is now public. It applies the same highlighter the way
+`Console.render_str` does, so a line that holds no markup prints with
+exactly the colours it had. The trace module changed only by that rename
+and its docstring. A table cell stays a plain `Text`, since it was never
+highlighted.
+
+Also measured on 2026-12-29 before relying on it: a `Text` holding
+`q\[1] :100: x\ [bold]b :sparkles:` prints exactly through
+`console.print`, with emoji on or off, and as a table cell.
+
+After the fix, on this machine, the replay printed:
+
+    OPEN-244: rudra log's own lines
+      directory  '/private/var/folders/xc/88jzz3095k39cs1jnr614n2h0000gn/T/tmp4scdjpp0/q\\[1]' -> 'No transcripts in /private/var/folders/xc/88jzz3095k39cs1jnr614n2h0000gn/T/tmp4scdjpp0/q\\[1]/.rudra/run/transcripts' SAME
+      known runs '[bold]b' -> 'Known runs: [bold]b' SAME
+      --run b'r\xff' -> exit 1, ''
+    OPEN-245: rudra verify's report (verify/report.py:161, :163)
+      finding at line 100  'tests/test_a.py:100: AssertionError' -> 'tests/test_a.py:100: AssertionError' SAME
+      finding, \[          "a.py:3: assert '\\[' == 'x'" -> "a.py:3: assert '\\[' == 'x'" SAME
+      finding, trailing \  'a.py: ends in C:\\Users\\' -> 'a.py: ends in C:\\Users\\' SAME
+      tail, pytest frame   'tests/test_a.py:100: in test_x' -> 'tests/test_a.py:100: in test_x' SAME
+      tail, regex          "grep -E '\\[0-9]+'" -> "grep -E '\\[0-9]+'" SAME
+      tail, ESC            'ok\\x1b[2J' -> 'ok\\x1b[2J' SAME
+
+All eight print cases are SAME. The crash case's stderr is now empty: run
+directly, `rudra log -d <project> --run $'r\xff'` prints
+`No transcript for run r\udcff` and `Known runs: aaa` on stdout, writes
+nothing to stderr, and exits 1. OPEN-260's four details (`mypy: error:
+[bold]x`, `tool says [/dim] oops`, `file a.py:100: no`,
+`grep -E '\[0-9]+'`) each print on the verdict line exactly as given.
+
+Tests:
+- `tests/test_cli_log.py`: the directory, "Known runs", a typed `--run`
+  (not UTF-8, an ESC, markup), the run table, the replay heading, and an ESC
+  in a transcript name. The table, heading and ESC-name tests skip where
+  the file system cannot name such a file: Windows reads `\` as a separator
+  and refuses `:`. Four tests pin each line's colours against the old markup.
+- `tests/test_verify_report.py`: the replay's six report cases, a raw ESC in
+  the tail, the detail cell, the verdict line (OPEN-260) for a blocker and
+  for a passing stage, and a seeded property (500 strings, seed 245) over a
+  finding, the tail and a blocker's detail. Two tests pin the whole report's
+  colours against `render` as it was on 413641c. CR-E4's
+  `test_tool_output_with_brackets_is_neither_swallowed_nor_fatal` still
+  passes.
+
+What is left: about 88 other code lines across Rudra still print model or
+tool text through `escape`. They include the approval preview and the plan
+a user approves. That is OPEN-261, written up in
+`docs/superpowers/specs/2026-12-29-open-261-escape-markup-elsewhere/`.

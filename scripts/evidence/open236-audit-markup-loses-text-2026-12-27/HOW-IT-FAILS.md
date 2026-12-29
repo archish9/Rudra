@@ -103,6 +103,10 @@ branch `open-233-234-trace-text-lines`. `trace/render.py::render` returns
 OPEN-244 and OPEN-245, explained in
 `scripts/evidence/open244-245-log-and-verify-markup-2026-12-28/HOW-IT-FAILS.md`.
 
+**2026-12-29:** OPEN-244 and OPEN-245 were fixed this way on branch
+`open-244-245-log-verify-text` (that note's "Fixed" section). The rest of
+the console is OPEN-261.
+
 ## Replay
 
     PATH="$PWD/.venv/bin:$PATH" .venv/bin/python \

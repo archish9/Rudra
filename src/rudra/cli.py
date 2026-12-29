@@ -1059,19 +1059,37 @@ def log_command(
     transcript caps payloads), and a replay is read deliberately rather
     than watched going past.
     """
+    from rich.text import Text
+
     from rudra.state.paths import rudra_paths
     from rudra.trace import TraceLevel, render
+    from rudra.trace.render import printable, text_line
     from rudra.trace.transcript import read_transcript
+
+    def say(text: str | Text = "") -> None:
+        # `rudra audit`'s rule (OPEN-236), for OPEN-244: every line holding a
+        # path or a run id is Text, so it is never parsed as markup or emoji,
+        # and printable() keeps a typed id's lone surrogate (argv is decoded
+        # with surrogateescape) from crashing the write. text_line colours a
+        # line as Console colours a printed str; a table cell never was. A
+        # str here is Rudra's own fixed markup.
+        console.print(text, emoji=False)
 
     project_path = get_project_path(project_dir)
     directory = rudra_paths(project_path).transcripts
     found = sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
 
     if not found:
-        console.print(
-            f"[yellow]No transcripts in[/yellow] {escape(str(directory))}\n"
-            "[dim]Every run writes one. If this project has never been run, there is "
-            "nothing to replay yet.[/dim]"
+        say(
+            text_line(
+                ("No transcripts in", "yellow"),
+                f" {printable(str(directory))}\n",
+                (
+                    "Every run writes one. If this project has never been run, there is "
+                    "nothing to replay yet.",
+                    "dim",
+                ),
+            )
         )
         raise typer.Exit(1)
 
@@ -1080,8 +1098,9 @@ def log_command(
         if match is None:
             # An error, not an empty replay: silence would read as "that
             # run did nothing" rather than "there is no such run".
-            console.print(f"[red]No transcript for run[/red] {escape(run)}")
-            console.print(f"[dim]Known runs: {', '.join(path.stem for path in found)}[/dim]")
+            say(text_line(("No transcript for run", "red"), f" {printable(run)}"))
+            known = ", ".join(printable(path.stem) for path in found)
+            say(text_line(f"Known runs: {known}", style="dim"))
             raise typer.Exit(1)
         chosen = match
     elif last:
@@ -1095,19 +1114,19 @@ def log_command(
         for path in found:
             when = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
             lines = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-            table.add_row(escape(path.stem), when, str(lines))
+            table.add_row(Text(printable(path.stem)), when, str(lines))
         console.print(table)
-        console.print("[dim]Replay one with:[/dim] rudra log --last   [dim]or[/dim]  --run <id>")
+        say("[dim]Replay one with:[/dim] rudra log --last   [dim]or[/dim]  --run <id>")
         return
 
     events = read_transcript(chosen)
     if role:
         events = [event for event in events if event.role == role]
 
-    console.print(f"[dim]Run {escape(chosen.stem)} — {len(events)} line(s)[/dim]\n")
+    say(text_line((f"Run {printable(chosen.stem)} — {len(events)} line(s)", "dim"), "\n"))
     for event in events:
         for line in render(event, level=TraceLevel.VERBOSE):
-            console.print(line)
+            say(line)
 
 
 @app.command("audit")
