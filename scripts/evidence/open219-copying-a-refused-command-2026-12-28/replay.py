@@ -163,11 +163,10 @@ def main() -> None:
             env={**os.environ, "COLUMNS": columns},
         ).stdout
         whole = any(command in line for line in out.splitlines())
-        case(
-            f"COLUMNS={columns}: one output line holds the whole command",
-            str(whole),
-            "False" if columns == "100" else "True",
-        )
+        # True at both widths since OPEN-246's fix: `rudra audit` prints with
+        # soft_wrap=True, so Rich writes every line whole. Before it, Rich
+        # wrapped this row at 100 columns and no line held the whole command.
+        case(f"COLUMNS={columns}: one output line holds the whole command", str(whole), "True")
     width = Console(width=100, file=open(os.devnull, "w"))
     with width.capture() as captured:
         width.print(

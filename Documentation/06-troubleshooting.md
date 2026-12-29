@@ -729,7 +729,7 @@ string. Two things in a copied `arg` still have to be changed by hand:
   itself, and other text too.
 
 `rudra audit` lists the same commands, but prints them without the file's
-escapes and wraps a long one across lines, so copy from the file.
+escapes, so copy from the file.
 
 `execute:pytest*` does **not** do this: it matches a command that starts with
 the word `pytest`, which an agent may type, and the gate never runs.
