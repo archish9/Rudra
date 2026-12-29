@@ -10,6 +10,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rudra.permissions.near_miss import NearMiss
 
 PASSED = "passed"
 FAILED = "failed"
@@ -55,6 +59,10 @@ class StageResult:
     output_tail: str = ""
     detail: str = ""
     docs_anchor: str | None = None
+    # A DENIED stage's allow rule that missed the command only as written
+    # (OPEN-249). Its own field, never folded into `detail`: a denied
+    # stage's detail becomes a task's note, which models are shown.
+    near_miss: NearMiss | None = None
 
     @property
     def halts(self) -> bool:

@@ -339,6 +339,9 @@ mode:
 {"ts":"...","tool":"write_file","arg":"../../../etc/hosts",
  "rule":"<floor:outside-root>","mode":"auto","decision":"deny","source":"floor",
  "run":"450541f6cf10"}
+{"ts":"...","tool":"execute","arg":"'/home/you/Jo'\"'\"'s apps/todo/.venv/bin/mypy' .",
+ "rule":"<auto:shell-not-opted-in>","mode":"auto","decision":"deny","source":"auto-shell",
+ "run":"450541f6cf10","near_miss":"execute:/home/you/Jo's apps/todo/.venv/bin/mypy .*"}
 ```
 
 Recorded: everything denied, everything you approved or rejected, session
@@ -350,6 +353,16 @@ allowed by default, which would otherwise bury the signal under hundreds of
 Lines written by `rudra verify`, and lines from before Rudra recorded run ids,
 have none. Read the log with `rudra audit`: it shows the last run, `--run <id>`
 one run, and `--all` every line.
+
+`near_miss` names an `execute:` allow rule of yours that did not match the
+command as written but would have matched it with its quotes removed. It
+changes nothing: the rule did not apply, and `rule`, `source` and `decision`
+are what they would have been without it. It means the rule is spelled
+differently from the `arg`; write the rule from the `arg` instead
+([Troubleshooting](06-troubleshooting.md#run_tests-says-running-tests-was-not-permitted)).
+Check that the `arg` is the program you meant first: removing quotes can join
+two words into a path that names a different file. A line without one has no
+`near_miss` key.
 
 The `source` field says *why*: `prompt`, `floor`, `deny`, `allow`,
 `session-grant`, `session-grant-all` (you pressed `!`), `auto-shell`, `auto-mcp`,

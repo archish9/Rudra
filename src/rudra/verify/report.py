@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from rudra.permissions.near_miss import notice_lines
 from rudra.trace.render import printable, text_line
 from rudra.verify.result import (
     COVERED_BY,
@@ -159,6 +160,17 @@ def render(report: VerifyReport, console: Console) -> None:
 
     marker = "✓" if report.passed else "✗"
     console.print(text_line(f"\n{marker} {printable(verdict_line(report))}"), emoji=False)
+
+    # A denied stage whose command an allow rule missed only as written
+    # (OPEN-249). Here and not in `verdict_line`, which heads verify.log and
+    # the --json verdict, and never in `detail`, which a run's task note
+    # quotes to models. Whole lines (soft_wrap), so the spelling copies.
+    for stage in report.stages:
+        if stage.near_miss is None:
+            continue
+        console.print(f"\n[bold]{stage.name}[/bold]")
+        for line in notice_lines(stage.near_miss.rule, stage.near_miss.command):
+            console.print(Text(f"  {printable(line)}"), emoji=False, soft_wrap=True)
 
     for stage in report.stages:
         if stage.outcome != FAILED or not (stage.findings or stage.output_tail):

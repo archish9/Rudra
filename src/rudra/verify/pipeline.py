@@ -377,6 +377,7 @@ def _run_command_stage(
             command=result.argv,
             stack=stack,
             detail=result.denial_reason or "denied by the permission gate",
+            near_miss=result.near_miss,
         )
     if result.timed_out:
         return StageResult(
@@ -500,6 +501,7 @@ def _node_syntax_stage(
                 escalate=True,
                 stack=stack,
                 detail=result.denial_reason or "denied by the permission gate",
+                near_miss=result.near_miss,
             )
         if result.exit_code is None:
             # No verdict: the command timed out, or node could not be
@@ -697,6 +699,7 @@ def test_stage(
             command=result.command,
             stack=result.stack,
             detail=result.output_tail or "denied by the permission gate",
+            near_miss=result.near_miss,
         )
     if result.launch_error is not None:
         return StageResult(

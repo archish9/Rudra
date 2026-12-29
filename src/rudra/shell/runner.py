@@ -25,9 +25,15 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
+
+if TYPE_CHECKING:
+    # Type-only: importing any `rudra.permissions` module runs the package's
+    # __init__, which loads langgraph, and this module is imported where no
+    # gate is built. `_denied` imports it at runtime, behind a gate.
+    from rudra.permissions.near_miss import NearMiss
 
 
 @dataclass(frozen=True)
@@ -37,6 +43,10 @@ class CommandResult:
     `exit_code` is None whenever the command never produced one: denied,
     timed out, or the binary was not found. Callers tell those apart via
     `denied` and `timed_out`.
+
+    `near_miss` is an allow rule that missed this refused command only as
+    written (OPEN-249), for `rudra verify` to show the USER. It is its own
+    field and never part of `denial_reason`, which callers quote to models.
     """
 
     argv: tuple[str, ...]
@@ -47,13 +57,18 @@ class CommandResult:
     denied: bool = False
     denial_reason: str | None = None
     timed_out: bool = False
+    near_miss: NearMiss | None = None
 
     @property
     def ok(self) -> bool:
         return self.exit_code == 0
 
 
-def _denied(argv: tuple[str, ...], command: str, reason: str) -> CommandResult:
+def _denied(
+    argv: tuple[str, ...], command: str, reason: str, near_miss: str | None = None
+) -> CommandResult:
+    from rudra.permissions.near_miss import NearMiss
+
     return CommandResult(
         argv=argv,
         command=command,
@@ -62,6 +77,7 @@ def _denied(argv: tuple[str, ...], command: str, reason: str) -> CommandResult:
         stderr="",
         denied=True,
         denial_reason=reason,
+        near_miss=NearMiss(near_miss, command) if near_miss is not None else None,
     )
 
 
@@ -73,7 +89,9 @@ def _permitted(
 
     if decision.effect == "deny":
         gate.audit.record("execute", command, decision, mode=gate.mode, outcome="deny")
-        return _denied(argv, command, decision.rule or "denied by the permission gate")
+        return _denied(
+            argv, command, decision.rule or "denied by the permission gate", decision.near_miss
+        )
 
     if decision.effect == "ask":
         # Gate.prompt audits whatever the user chose, so this branch
@@ -81,7 +99,7 @@ def _permitted(
         # the one decision a human actually made.
         answers = gate.prompt([{"name": "execute", "args": {"command": command}}], console)
         if not answers or answers[0].get("type") != "approve":
-            return _denied(argv, command, "the user rejected this command")
+            return _denied(argv, command, "the user rejected this command", decision.near_miss)
         return None
 
     gate.audit.record("execute", command, decision, mode=gate.mode, outcome="allow")

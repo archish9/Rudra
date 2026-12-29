@@ -150,11 +150,17 @@ class Decision:
     `rule` is the rule text that fired -- a user rule verbatim, or
     `<floor:name>` -- so an audit line and an error message can both name it
     without reconstructing anything.
+
+    `near_miss` is an `execute:` allow rule that did NOT fire but would have
+    on the command's unquoted reading (`near_miss_rule`, OPEN-249). It
+    changes nothing about `effect`, `rule` or `source`; it exists so the
+    record sites can tell the USER, and no model is ever shown it.
     """
 
     effect: str  # "allow" | "deny" | "ask"
     rule: str | None
     source: str
+    near_miss: str | None = None
 
 
 def parse_rule(text: str) -> Rule:
@@ -459,6 +465,54 @@ def _execute_matches(pattern: str, commands: tuple[str, ...], *, permissive: boo
     return False
 
 
+def _unquoted_reading(segment: str) -> str | None:
+    """The segment's words as a shell reads them, joined by single spaces.
+
+    None when `shlex` cannot split it (an unclosed quote): such a segment
+    has no reading to offer, so it can never be a near miss.
+    """
+    try:
+        return " ".join(shlex.split(segment))
+    except ValueError:
+        return None
+
+
+def near_miss_rule(allow: tuple[Rule, ...], command: str) -> str | None:
+    """The first `execute:` allow rule that misses `command` only as written.
+
+    Asked only after the allow step found nothing (`PermissionEngine.decide`),
+    so no rule here matched the command AS WRITTEN. This tries each one
+    against every segment's unquoted reading, with the permissive branch's
+    own matcher and its own refusals (`_execute_matches`): a substitution
+    mark anywhere refuses, and every segment must match. A segment `shlex`
+    cannot split refuses too.
+
+    The answer is a REPORT, never consent: nothing reads it to decide
+    anything, so it cannot widen what a rule allows (`canonical_command`'s
+    asymmetry stands). The unquoted reading can name a different program --
+    `'/x/my' 'apps/python'` reads as `/x/my apps/python` -- which is why the
+    notice built from it says "if this is the command you meant" (OPEN-249).
+    """
+    if any(mark in command for mark in SUBSTITUTION_MARKS):
+        return None
+    segments = command_segments(command)
+    if not segments:
+        return None
+    readings: list[str] = []
+    for segment in segments:
+        reading = _unquoted_reading(segment)
+        if reading is None:
+            return None
+        readings.append(reading)
+    for rule in allow:
+        if rule.tool != "execute" or rule.pattern is None:
+            continue
+        pattern = rule.pattern
+        if all(fnmatch.fnmatchcase(reading, pattern) for reading in readings):
+            return str(rule)
+    return None
+
+
 def _denied_segment(pattern: str, segment: str) -> bool:
     """Does a deny pattern cover this text, in any spelling it may wear?"""
     return any(fnmatch.fnmatchcase(spelling, pattern) for spelling in deny_spellings(segment))
@@ -626,7 +680,9 @@ class PermissionEngine:
                 return Decision("deny", f"<floor:{hit}>", "floor")
             suppressed = hit
 
-        def _final(effect: str, rule: str | None, source: str) -> Decision:
+        def _final(
+            effect: str, rule: str | None, source: str, near_miss: str | None = None
+        ) -> Decision:
             # Every effect, not just allow. `disabled_floor_notice` promises
             # "Calls they would have blocked are still recorded in the audit
             # log", but the plan and ask branches returned without this
@@ -635,8 +691,10 @@ class PermissionEngine:
             # violated and suppressed. Only the auto path was tested
             # (CR-B6).
             if suppressed is not None:
-                return Decision(effect, f"<floor:{suppressed}>", "floor-disabled")
-            return Decision(effect, rule, source)
+                return Decision(
+                    effect, f"<floor:{suppressed}>", "floor-disabled", near_miss=near_miss
+                )
+            return Decision(effect, rule, source, near_miss=near_miss)
 
         # 2. user deny
         for rule in self.deny:
@@ -663,7 +721,11 @@ class PermissionEngine:
             if rule_matches(rule, tool, absolute, relative, permissive=True):
                 return _final("allow", str(rule), "allow")
 
-        # 5. mode default
+        # 5. mode default. For a command no allow rule covered as written,
+        # first look for one that covers its unquoted reading: a REPORT for
+        # the user, carried on the Decision and read by nothing that decides
+        # (OPEN-249). Every effect below is the one it was without it.
+        near = near_miss_rule(self.allow, arg) if tool == "execute" and arg is not None else None
         if tool in READ_ONLY_TOOLS or tool in _OTHER_TOOLS:
             return _final("allow", None, "mode-default")
         if self.mode == "auto":
@@ -676,17 +738,17 @@ class PermissionEngine:
             # `allow = ["execute:pytest*"]` has named exactly what may run,
             # which is opting in for that command.
             if tool == "execute" and not self.shell_in_auto:
-                return Decision("deny", "<auto:shell-not-opted-in>", "auto-shell")
+                return Decision("deny", "<auto:shell-not-opted-in>", "auto-shell", near_miss=near)
             # Same measured argument, one layer out: an MCP server is a
             # separate process Rudra does not confine, and under --auto
             # nobody reads the call before it runs. After the allow rules
             # for the same reason -- naming an id there is consent for it.
             if tool == "call_mcp_tool" and not self.mcp_in_auto:
                 return Decision("deny", "<auto:mcp-not-opted-in>", "auto-mcp")
-            return _final("allow", None, "mode-default")
+            return _final("allow", None, "mode-default", near_miss=near)
         if self.mode == "plan":
-            return _final("deny", None, "mode-default")
-        return _final("ask", None, "mode-default")
+            return _final("deny", None, "mode-default", near_miss=near)
+        return _final("ask", None, "mode-default", near_miss=near)
 
 
 __all__ = [
@@ -703,6 +765,7 @@ __all__ = [
     "command_segments",
     "gated_arg",
     "gated_arg_names",
+    "near_miss_rule",
     "parse_rule",
     "rule_matches",
 ]

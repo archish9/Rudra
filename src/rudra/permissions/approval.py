@@ -20,10 +20,12 @@ from langgraph.types import Command
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from rudra.permissions.audit import AuditLog
 from rudra.permissions.diff import render
 from rudra.permissions.grants import SessionGrants
+from rudra.permissions.near_miss import notice_lines
 from rudra.permissions.rules import (
     SUBSTITUTION_MARKS,
     PermissionEngine,
@@ -31,6 +33,7 @@ from rudra.permissions.rules import (
     command_segments,
     gated_arg,
 )
+from rudra.trace.render import printable
 from rudra.ui import Cancelled, Choice, Chosen, initial
 from rudra.ui.prompt import ask as ask_selection
 
@@ -145,12 +148,26 @@ def suggest_grant(tool: str, arg: str | None) -> Rule:
 
 
 def _render_request(
-    console: Console, tool: str, args: dict[str, Any], project_root: Path, *, full: bool
+    console: Console,
+    tool: str,
+    args: dict[str, Any],
+    project_root: Path,
+    *,
+    full: bool,
+    near_miss: str | None = None,
+    arg: str | None = None,
 ) -> None:
     preview = render(tool, args, project_root, full=full)
     console.print(Panel(escape(preview.header), title="approval required", border_style="yellow"))
     if preview.body:
         console.print(escape(preview.body))
+    # An allow rule that missed this command only as written (OPEN-249): the
+    # user is asked about a command they may believe they allowed. Shown to
+    # the user only -- a rejection still tells the agent _REJECT_MESSAGE.
+    # Text, never markup, and whole, so the spelling copies (OPEN-246).
+    if near_miss is not None and arg is not None:
+        for line in notice_lines(near_miss, arg):
+            console.print(Text(printable(line)), emoji=False, soft_wrap=True)
 
 
 def decide_action_requests(
@@ -191,7 +208,15 @@ def decide_action_requests(
         grant = suggest_grant(tool, arg)
         full = False
         while True:
-            _render_request(console, tool, args, project_root, full=full)
+            _render_request(
+                console,
+                tool,
+                args,
+                project_root,
+                full=full,
+                near_miss=decision.near_miss,
+                arg=arg,
+            )
 
             # The grant is per request, so the "Always" row is built here
             # rather than held in the module-level tuple.

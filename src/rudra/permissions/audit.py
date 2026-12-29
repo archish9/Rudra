@@ -12,11 +12,23 @@ after a surprising run (spec §6.7).
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from rudra.permissions.rules import CONTROL_PLANE_TOOLS, READ_ONLY_TOOLS, Decision
+from rudra.trace.redact import redact
+
+_LOG = logging.getLogger(__name__)
+
+PERMISSION_NEAR_MISS_KIND = "permission_near_miss"
+"""The `kind` of the debug-log record written for every recorded decision
+that carries a near miss (OPEN-249): an `execute:` allow rule that missed
+the command only as written. One spelling, because it is what a maintainer
+greps `debug-<id>.jsonl` for. A measurement of the gate, not something a
+model did, so not a TraceEvent and not a NOTICE (CLAUDE.md §8a).
+"""
 
 # Noise is reads, not routine decisions. An earlier version silenced by
 # SOURCE — anything allowed by the mode default — which emptied the log
@@ -77,6 +89,11 @@ class AuditLog:
         }
         if self.run_id is not None:
             entry["run"] = self.run_id
+        # The allow rule that missed this command only as written (OPEN-249).
+        # Like `run`: no near miss writes no key at all, never `null`.
+        if decision.near_miss is not None:
+            entry["near_miss"] = decision.near_miss
+            _log_near_miss(entry)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as handle:
@@ -89,4 +106,39 @@ class AuditLog:
                 print(f"warning: could not write the permission audit log: {exc}", file=sys.stderr)
 
 
-__all__ = ["SILENT_TOOLS", "AuditLog"]
+def _log_near_miss(entry: dict[str, str | None]) -> None:
+    """One `permission_near_miss` record in the run's debug log.
+
+    Written here, where the audit line is built, so every record site --
+    `shell/runner.py`, `permissions/middleware.py` and the approval prompt --
+    writes it without a copy of its own, and `decide` stays pure. Redacted
+    where it is built: a command can carry a credential, and this file is
+    what a user attaches to a public issue. Swallows its own failure.
+    """
+
+    def _clean(key: str) -> str | None:
+        value = entry.get(key)
+        return redact(value) if value is not None else None
+
+    try:
+        _LOG.debug(
+            "near miss: %s",
+            _clean("near_miss"),
+            extra={
+                "event": {
+                    "kind": PERMISSION_NEAR_MISS_KIND,
+                    "tool": entry.get("tool"),
+                    "arg": _clean("arg"),
+                    "near_miss": _clean("near_miss"),
+                    "rule": _clean("rule"),
+                    "mode": entry.get("mode"),
+                    "decision": entry.get("decision"),
+                    "source": entry.get("source"),
+                }
+            },
+        )
+    except Exception:  # noqa: BLE001 - bookkeeping may never end a run
+        pass
+
+
+__all__ = ["PERMISSION_NEAR_MISS_KIND", "SILENT_TOOLS", "AuditLog"]

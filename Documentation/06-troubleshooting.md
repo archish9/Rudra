@@ -698,8 +698,12 @@ allow = [
 the command as a shell reads it. A path holding a space, a quote or a
 backslash (every Windows path Rudra writes holds one) is wrapped in single
 quotes, and an apostrophe in it is written `'"'"'`. A rule matches only if it
-has the same quotes. A rule naming the bare path matches nothing, and nothing
-tells you: the command is refused as before. For a project in
+has the same quotes. A rule naming the bare path matches nothing: the command
+is refused as before. Rudra says so: `rudra verify`, `rudra audit` and the
+approval prompt print `allow rule not matched:` with your rule under the
+command, then `write the rule this way if this is the command you meant:` with
+the logged spelling, and the log line names your rule as `near_miss`. For a
+project in
 `/home/you/Jo's apps/todo`, the refused test command is logged as
 
 ```json
