@@ -142,8 +142,9 @@ that resolves to nothing -- an unknown provider, or a provider with no default -
 this floor stands in, so the ceiling still leaves the server room to generate
 rather than sitting at the wall where `prompt_len >= max_seq_len` refuses
 (`vaayu/server/stopping.py:29`, handoff §5). A backstop value, not a tuned one: in
-the common path the role's own cap (coder 2,000, planner/tester 1,500, reviewer
-4,000 since OPEN-216) is used instead.
+the common path the role's own cap is used instead: on vaayu coder 16,384 and
+planner 32,768 (OPEN-258), on openai_compatible coder 2,000 and planner 1,500;
+tester 1,500 and reviewer 4,000 (OPEN-216) on both.
 """
 
 

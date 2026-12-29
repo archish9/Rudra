@@ -550,13 +550,13 @@ OpenAI-wire endpoint, so the server can size its admission reservation to
 something real and no reply can decode unbounded. It is on by default and
 applies to **two providers only**:
 
-| role | cap |
-|---|---|
-| `planner` | 1,500 |
-| `coder` | 2,000 |
-| `tester` | 1,500 |
-| `reviewer` | 4,000 |
-| `default` | 4,000 |
+| role | `vaayu` | `openai_compatible` |
+|---|---|---|
+| `planner` | 32,768 | 1,500 |
+| `coder` | 16,384 | 2,000 |
+| `tester` | 1,500 | 1,500 |
+| `reviewer` | 4,000 | 4,000 |
+| `default` | 4,000 | 4,000 |
 
 These numbers were **measured against the Vaayu engine** and ride on the
 `vaayu` and `openai_compatible` provider entries alone. The reviewer's was 800

@@ -36,12 +36,16 @@ from rudra.llm import build_model
 from rudra.middleware.summary_cap import capped_summarization_middleware
 from tests.test_llm_factory import make_config
 
-# A Vaayu-shaped run: the configured window equals the server wall, so the
-# compaction line (0.85 x 32,768 = 27,852) sits just below the ceiling and the
-# guard is the backstop at the wall itself.
+# A 32,768 window with a 2,000-token reserve, under 0.15 x window: the compaction
+# line (0.85 x 32,768 = 27,852) sits just below the ceiling and the guard is the
+# backstop at the wall itself. 2,000 is openai_compatible's coder cap
+# (_SELF_HOSTED_ROLE_CAPS["coder"]). Vaayu's is VAAYU_CODER_CAP since OPEN-258,
+# a reserve over 0.15 x window, pinned below.
 MAX_SEQ_LEN = 32768
-CODER_RESERVE = 2000  # _SELF_HOSTED_ROLE_CAPS["coder"]
+CODER_RESERVE = 2000
 CEILING = MAX_SEQ_LEN - CODER_RESERVE  # 30,768
+VAAYU_CODER_CAP = 16384  # _VAAYU_ROLE_CAPS["coder"] (OPEN-258)
+VAAYU_CEILING = MAX_SEQ_LEN - VAAYU_CODER_CAP  # 16,384
 
 
 def _cfg(context_tokens: int | None = MAX_SEQ_LEN) -> Any:
@@ -373,11 +377,22 @@ def test_compaction_fires_one_token_over_the_ceiling(tmp_path: Path) -> None:
 def test_a_ceiling_above_the_trigger_leaves_the_fraction_trigger_in_charge(
     tmp_path: Path,
 ) -> None:
-    """The ceiling is an extra OR-ed clause, never a replacement. On the
-    Vaayu shape (window 32,768, coder reserve 2,000) the ceiling is 30,768 and
-    the 0.85 trigger is 27,852; a 28,000-token request must still compact."""
+    """The ceiling is an extra OR-ed clause, never a replacement. With a
+    32,768 window and a 2,000 reserve the ceiling is 30,768 and the 0.85
+    trigger is 27,852; a 28,000-token request must still compact."""
     mw = _guarded(tmp_path)
     assert mw._should_summarize(_fanout(), 28000) is True
+
+
+def test_vaayus_coder_cap_puts_its_ceiling_in_charge_of_compaction(tmp_path: Path) -> None:
+    """OPEN-258 raised Vaayu's coder cap to 16,384, and the cap is also the
+    coder's input reserve. On a 32,768 window the ceiling is 16,384, below the
+    0.85 trigger (27,852), so OPEN-222's clause compacts the coder from 16,385
+    tokens. The owner accepted that cost (2026-12-29); this pins it."""
+    mw = _guarded(tmp_path, output_reserve=VAAYU_CODER_CAP)
+    assert mw._hard_ceiling() == VAAYU_CEILING
+    assert mw._should_summarize(_fanout(), VAAYU_CEILING + 1) is True
+    assert mw._should_summarize(_fanout(), VAAYU_CEILING) is False
 
 
 def test_a_tail_still_over_the_ceiling_is_not_summarized(tmp_path: Path) -> None:
@@ -416,8 +431,8 @@ def test_the_subagent_stack_threads_the_hard_window_and_reserve(tmp_path: Path) 
     middleware = _middleware_for(REGISTRY["coder"], context, build_model("coder", cfg))
     summ = next(m for m in middleware if getattr(m, "name", None) == SUMMARY_MIDDLEWARE_NAME)
     assert summ.max_seq_len == MAX_SEQ_LEN
-    assert summ.output_reserve == CODER_RESERVE  # self-hosted coder cap, resolved
-    assert summ._hard_ceiling() == CEILING
+    assert summ.output_reserve == VAAYU_CODER_CAP  # vaayu's coder cap, resolved
+    assert summ._hard_ceiling() == VAAYU_CEILING
 
 
 def test_the_planner_stack_does_not_enforce_the_ceiling(tmp_path: Path) -> None:

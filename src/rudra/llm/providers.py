@@ -231,8 +231,10 @@ def effective_base_url(settings: ModelConfig) -> str | None:
 # tight (§11.5): the AGENTS.md architecture summariser runs as
 # build_model("default", ...) at the end of every run, and a cap set too low
 # there truncates Architecture Notes that every later planner call re-reads --
-# damage that outlives the run, unlike a truncated coder write the gate catches
-# the same minute. One shared mapping so both entries carry identical caps.
+# damage that outlives the run. A cut reply is not cheap either: it makes no
+# tool call at all, so the coder's write and the architect's facts in it are
+# lost (OPEN-258, OPEN-223). This mapping is openai_compatible's;
+# _VAAYU_ROLE_CAPS below raises two of its roles for vaayu alone.
 _SELF_HOSTED_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
     {
         "planner": 1500,
@@ -246,6 +248,23 @@ _SELF_HOSTED_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
         "reviewer": 4000,
         "default": 4000,
     }
+)
+
+# OPEN-258 + OPEN-223 (owner, 2026-12-29): vaayu's planner and coder caps. Two
+# live runs under these caps cut nothing; at the old caps three replies would
+# have been cut: the architect's 2,409 tokens (its record_fact calls ran) and
+# coder replies of 5,174 (reasoning, then the edit that fixed its task) and
+# 2,022 (both files of a task in one reply). The planner's is Vaayu's whole
+# 32,768 window: Vaayu serves prompt + max_tokens over its window (every
+# planner call in that run sent 32,768 and came back ok), and the planner
+# passes no max_seq_len, so it moves no Rudra ceiling. The coder's is also its
+# input reserve (subagents/build.py::_output_reserve_for), so on a 32,768
+# window its pre-send ceiling is 16,384, under the 0.85 compaction trigger, and
+# OPEN-222's clause compacts the coder from 16,385 tokens. openai_compatible
+# keeps the mapping above: a vLLM-style server is reported to refuse prompt +
+# max_tokens over its window with HTTP 400 rather than clamp.
+_VAAYU_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
+    {**_SELF_HOSTED_ROLE_CAPS, "planner": 32768, "coder": 16384}
 )
 
 
@@ -296,7 +315,7 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             needs_api_key=False,
             supports_timeout=True,
             chunk_timeout_kwarg="stream_chunk_timeout",
-            role_max_output_tokens=_SELF_HOSTED_ROLE_CAPS,
+            role_max_output_tokens=_VAAYU_ROLE_CAPS,
             max_output_via_extra_body=True,  # OPEN-200
             default_base_url="http://localhost:8000/v1",
             # Placeholder: ChatOpenAI refuses to construct without a key, and a

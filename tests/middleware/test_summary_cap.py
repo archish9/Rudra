@@ -92,10 +92,11 @@ def test_the_summary_cap_reaches_the_wire_as_body_max_tokens(tmp_path: Path) -> 
 
 
 def test_the_cap_beats_a_role_default_already_on_the_model(tmp_path: Path) -> None:
-    # the coder model carries max_tokens=2000 in extra_body (OPEN-190); the
-    # summary cap must win (§11.5: an explicit bind beats the role default).
+    # the coder model carries max_tokens=16384 in extra_body (OPEN-190, raised
+    # by OPEN-258); the summary cap must win (§11.5: an explicit bind beats the
+    # role default).
     model = _model("coder")
-    assert _wire_max_tokens(model) == 2000
+    assert _wire_max_tokens(model) == 16384
     mw = capped_summarization_middleware(
         model, _backend(tmp_path), max_tokens=250, provider="vaayu", role="coder"
     )
@@ -107,9 +108,9 @@ def test_the_agents_own_model_is_not_mutated(tmp_path: Path) -> None:
     capped_summarization_middleware(
         model, _backend(tmp_path), max_tokens=250, provider="vaayu", role="coder"
     )
-    # model_copy, never in-place: the role model keeps its own 2000 cap, so the
+    # model_copy, never in-place: the role model keeps its own 16384 cap, so the
     # agent's real calls are unaffected by the summary's smaller bound.
-    assert _wire_max_tokens(model) == 2000
+    assert _wire_max_tokens(model) == 16384
 
 
 def test_the_session_id_survives_the_cap(tmp_path: Path) -> None:
@@ -131,7 +132,7 @@ def test_zero_means_no_override(tmp_path: Path) -> None:
         _model("coder"), _backend(tmp_path), max_tokens=0, provider="vaayu", role="coder"
     )
     assert mw.name == SUMMARY_MIDDLEWARE_NAME
-    assert _wire_max_tokens(mw.model) == 2000
+    assert _wire_max_tokens(mw.model) == 16384
 
 
 def test_the_trigger_and_keep_defaults_are_unchanged(tmp_path: Path) -> None:
@@ -159,7 +160,7 @@ def _summarizers(middleware: list) -> list:
 
 def test_the_subagent_summarizer_is_the_capped_one(tmp_path: Path) -> None:
     # A real vaayu coder stack: the appended summarizer carries the 250 cap on
-    # the wire, overriding the coder's own 2000.
+    # the wire, overriding the coder's own 16384.
     from rudra.subagents.build import _middleware_for
     from rudra.subagents.registry import REGISTRY
     from tests.test_subagents_build import FakeContext, FakeGate, FakeMiddleware
