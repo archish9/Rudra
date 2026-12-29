@@ -946,10 +946,13 @@ def _nested_subagents(context: Any, *, can_delegate: bool) -> list[dict]:
     `permissions.deny`, the `git-dir` and `catastrophic-command` floor, the
     `auto-shell` block from A1.49 -- was simply not in the stack.
 
-    `registry.py:196-199` already documents this mechanism and defends
-    against it for the MAIN agent. This is the same defence for the subagent
-    path, which never had it: every Rudra subagent holds `task` (its own
-    error messages list it) and nothing said where that led.
+    The comment above `GENERAL_PURPOSE` in `registry.py` documents the same
+    mechanism. This is the only place that spec is passed: `main_agent.py`
+    builds no deep agent, and the planner passes no `subagents=` and withholds
+    `task` instead (OPEN-37, `planner_agent.py`). Every Rudra subagent holds
+    `task` (its own error messages list it), and until OPEN-14 nothing said
+    where that led. Pinned by
+    `tests/test_subagents_build.py::test_every_subagent_supplies_its_own_general_purpose`.
 
     **`can_delegate` is the parent's, and it decides whether the prompt is
     rendered at all (OPEN-58).** Passing the spec is the suppression; it is not

@@ -565,9 +565,10 @@ REVIEWER = RudraSubagent(
 )
 
 # The name is load-bearing. deepagents adds its own `general-purpose`
-# subagent -- carrying the main agent's whole tool list and no deny
+# subagent -- carrying its parent's whole tool list and no deny
 # middleware -- unless a spec with this exact name is supplied
-# (graph.py:751). Shipping a gated read-only one is how that is closed.
+# (graph.py:751). Shipping a gated read-only one is how that is closed:
+# build.py::_nested_subagents passes it to every subagent's graph.
 GENERAL_PURPOSE = RudraSubagent(
     name="general-purpose",
     description="Answers open-ended questions about the codebase by reading it. Read-only.",
