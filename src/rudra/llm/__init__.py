@@ -6,7 +6,7 @@ from rudra.llm.errors import (
     ModelConfigError,
     UnknownProviderError,
 )
-from rudra.llm.factory import build_model
+from rudra.llm.factory import build_model, output_cap_for
 from rudra.llm.providers import PROVIDERS, ProviderEntry
 
 __all__ = [
@@ -17,4 +17,5 @@ __all__ = [
     "ProviderEntry",
     "UnknownProviderError",
     "build_model",
+    "output_cap_for",
 ]

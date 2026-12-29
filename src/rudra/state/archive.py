@@ -205,7 +205,9 @@ def prune_runs(
     return kept
 
 
-def model_facts(cfg: Any) -> dict[str, dict[str, Any]]:
+def model_facts(
+    cfg: Any, output_caps: dict[str, int | None] | None = None
+) -> dict[str, dict[str, Any]]:
     """Which model each role ran, for the archive's `meta.json`.
 
     The archive is read by a session holding only the archive, and every
@@ -217,6 +219,12 @@ def model_facts(cfg: Any) -> dict[str, dict[str, Any]]:
     Three fields, and the omission is the point: `api_key` and
     `api_key_env` are never recorded. `base_url` is, because it is the
     endpoint half of that caveat and `rudra config list` already prints it.
+
+    A fourth, `output_cap`, when the caller passes `output_caps` (OPEN-258):
+    the output cap each role sends, None when it sends none. Without it an
+    archive showed which cap was in force only when a reply hit it. Passed in
+    rather than resolved here, because resolving it needs `rudra.llm`.
+    Absent means it was not recorded, which is not the same claim as None.
     """
     facts: dict[str, dict[str, Any]] = {}
     for role, model in getattr(cfg, "models", {}).items():
@@ -225,6 +233,8 @@ def model_facts(cfg: Any) -> dict[str, dict[str, Any]]:
             "model": getattr(model, "model", None),
             "base_url": getattr(model, "base_url", None),
         }
+        if output_caps is not None:
+            facts[str(role)]["output_cap"] = output_caps.get(str(role))
     return facts
 
 

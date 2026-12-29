@@ -25,7 +25,7 @@ from rudra.config import AgentConfig
 from rudra.config.loader import build_config
 from rudra.context.middleware import MODEL_CALL_KIND, UsageMiddleware
 from rudra.context.usage import RunUsage
-from rudra.llm import build_model
+from rudra.llm import build_model, output_cap_for
 from rudra.llm.providers import PROVIDERS
 from tests.test_llm_factory import make_config
 
@@ -211,6 +211,39 @@ def test_a_real_openai_provider_still_uses_the_client_field_not_extra_body() -> 
     kwargs = PROVIDERS["anthropic"].build_kwargs(_settings(max_output_tokens=777), role="coder")
     assert kwargs["max_tokens"] == 777
     assert "extra_body" not in kwargs
+
+
+# --- OPEN-258: the cap a run records is the cap it sent ---------------------
+
+
+@pytest.mark.parametrize(
+    ("output_caps", "user_value", "sent"),
+    [
+        (True, None, 2000),  # Rudra's own coder cap
+        (False, None, None),  # caps off: nothing on the wire
+        (True, 9999, 9999),  # the user's own value wins over the role cap
+        (False, 9999, 9999),  # ...and survives the caps-off switch
+    ],
+)
+def test_output_cap_for_names_the_cap_build_model_sends(
+    output_caps: bool, user_value: int | None, sent: int | None
+) -> None:
+    """meta.json records `output_cap_for`, so it must agree with the wire.
+
+    Before OPEN-258 no run recorded its caps, and an archive showed which cap
+    was in force only when a reply hit it. A record that reads the role cap
+    while `--no-output-caps` sends nothing would be a false claim, so each case
+    checks the wire and the record against the same literal."""
+    cfg = _vaayu_cfg(output_caps=output_caps, max_output_tokens=user_value)
+    assert _wire_max_tokens(build_model("coder", cfg)) == sent
+    assert output_cap_for("coder", cfg) == sent
+
+
+def test_output_cap_for_reads_a_provider_default_on_its_own_field() -> None:
+    """Ollama has no role caps; it sends its own `num_predict` default."""
+    cfg = make_config(max_output_tokens=None)  # the suite's ollama role
+    assert build_model("coder", cfg).num_predict == 131072
+    assert output_cap_for("coder", cfg) == 131072
 
 
 # --- Task 3: a truncation must be visible, not silent ---------------------
