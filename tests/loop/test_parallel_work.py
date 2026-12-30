@@ -487,7 +487,6 @@ async def test_redo_reasons_durable(tmp_path: Path):
         context=ctx,
         ledger=ledger,
         base_baseline=frozenset(),
-        baseline_failed=False,
         make_worktree=make_worktree_for(tmp_path),
         reroot=reroot_fn,
         run_task=make_run_task([]),
@@ -571,7 +570,6 @@ async def test_parallel_work_seeds_stale_baseline(tmp_path: Path, monkeypatch):
 
     # The main tree's red gate is now the stale-failure baseline.
     assert ctx.failure_baseline == red
-    assert ctx.baseline_failed is True
     # A red main with a drained ledger consulted the stale-failure stage.
     assert any(c["reason"] == "stale_failures" for c in planner.calls)
 

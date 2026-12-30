@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 
 import pytest
@@ -2535,9 +2536,6 @@ async def test_an_empty_diff_over_a_crash_that_predates_it_is_not_done(
     OPEN-132 marked it DONE; OPEN-259 D2 retries it once and blocks it, and
     the note quotes the crash so the re-plan can see what is failing."""
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: collection_crash_report())
-    # OPEN-132's evidence that the gate was already red, which no longer
-    # rescues an attempt that changed no file.
-    context.baseline_failed = True
 
     outcome, task, _ = await run_one(context)
 
@@ -2552,7 +2550,6 @@ async def test_a_crash_still_blocks_a_task_that_changed_a_file(monkeypatch, cont
     _real_diff(monkeypatch)
     _scripted_subagents(monkeypatch, context.project_path, [{"main.py": "import nope\n"}])
     _gate_sequence(monkeypatch, collection_crash_report())
-    context.baseline_failed = True
 
     outcome, task, _ = await run_one(context)
 
@@ -2572,16 +2569,10 @@ async def test_without_evidence_the_gate_was_already_red_a_crash_still_blocks(
     assert outcome is Outcome.BLOCKED
 
 
-async def test_every_gate_run_records_whether_it_failed(monkeypatch, context):
-    """What the NEXT task reads as `baseline_failed`, set beside
-    `failure_baseline` at both gate sites."""
-    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: collection_crash_report())
-    await run_one(context)
-    assert context.baseline_failed is True
-
-    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
-    await run_one(context)
-    assert context.baseline_failed is False
+def test_the_loop_context_has_no_baseline_failed_field():
+    """D2 removed its only reader: the OPEN-132 override, which passed an
+    attempt that changed nothing over a gate already red (OPEN-259)."""
+    assert "baseline_failed" not in {f.name for f in dataclasses.fields(LoopContext)}
 
 
 async def test_an_empty_diff_over_inherited_failures_is_not_done(

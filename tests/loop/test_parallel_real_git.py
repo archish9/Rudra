@@ -84,7 +84,6 @@ async def test_siblings_merge_and_rudras_own_state_never_does(tmp_path: Path) ->
         context=context,
         ledger=Ledger(tasks=list(frontier)),
         base_baseline=frozenset(),
-        baseline_failed=False,
         make_worktree=lambda task: worktrees / task.id,
         reroot=lambda path: (None, gate),
         run_task=run_task,

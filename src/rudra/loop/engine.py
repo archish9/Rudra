@@ -108,11 +108,6 @@ class LoopContext:
     # then reads as new, and the loop behaves exactly as it did before this
     # field existed. The degraded mode is the old blocking one.
     failure_baseline: frozenset[str] = frozenset()
-    # Whether that gate run FAILED (OPEN-132). `failure_baseline` cannot say:
-    # a failure with no location adds no key, so a red gate that could not
-    # place its failure and a green one both leave it empty. In memory for
-    # the same reason, and False in a fresh process -- the blocking direction.
-    baseline_failed: bool = False
     # Task ids whose known-bad upgrade the user chose to run anyway. In
     # memory, for `failure_baseline`'s reason: a fresh process asks again.
     overridden_upgrades: set[str] = field(default_factory=set)
@@ -1460,7 +1455,6 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             # What the NEXT task inherits, as on the writing path below. No
             # verdict is read here any more: nothing on this branch is DONE.
             context.failure_baseline = failure_keys(report)
-            context.baseline_failed = not report.passed
             stopped = _empty_attempt(report, result.text)
             if stopped is not None:
                 return stopped
@@ -1544,7 +1538,6 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # below so no early return can skip it.
         verdict = verdict_for(report, inherited=inherited)
         context.failure_baseline = failure_keys(report)
-        context.baseline_failed = not report.passed
 
         # OPEN-142's route gets here with an empty coder diff. If no tester
         # changed a file either, the attempt is empty and no verdict applies
@@ -1653,7 +1646,6 @@ async def recover_or_consult(
             # run_task does after any gate, so a now-green suite is not carried
             # forward as a stale red baseline.
             context.failure_baseline = failure_keys(report)
-            context.baseline_failed = not report.passed
             if getattr(report, "passed", False):
                 task.status = TaskStatus.DONE
                 task.note = "recovered: the gate passed on re-run (transient/environment failure)"
