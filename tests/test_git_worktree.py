@@ -106,8 +106,10 @@ def test_commit_all_has_nothing_to_commit_when_only_rudra_state_changed(
 ):
     """A task that wrote no file of its own commits nothing (OPEN-250).
 
-    The no-op DONE case (loop/parallel.py::_merge_back): Rudra's logs alone
-    are not work, so there is no commit to merge.
+    A DONE task can leave its worktree clean (loop/parallel.py::_merge_back):
+    an attempt's diff is measured from the attempt's own start, not from HEAD,
+    so one that undoes an earlier attempt's writes changed a file and left
+    nothing to commit. Rudra's logs alone are not work either.
     """
     wt = tmp_path / "wt-state-only"
     assert core.worktree_add(repo, wt, **env)

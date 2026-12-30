@@ -852,9 +852,9 @@ def _note_empty_attempt(task: Task, context: LoopContext, report: Any, *, in_a_r
     usage.json, and an `empty-attempt` NOTICE naming the task, the attempt
     (the ledger's own `task.attempts`, the number ledger.json shows), the
     gate it drew, and how many in a row -- so the second, which BLOCKS the
-    task, says so. The NOTICE is emitted as the attempt is judged; the
-    counter reaches usage.json at the next `flush_usage`, which `run_task`
-    calls as every attempt starts, so neither waits for the run to end.
+    task, says so. The NOTICE is written at once; the counter reaches
+    usage.json at the next `flush_usage` (the next coder dispatch) or at the
+    run's end.
 
     The gate's state is said because the two-empty note quotes the gate only
     when it is red: a green gate that judged no tests (OPEN-12/13's vacuous
@@ -1198,9 +1198,14 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # none: run a4196786280d's t2 retried with no failure text, and t9 was
         # told `No module named 'main'` two gates after that failure had gone.
         # After the note, which quotes what this attempt had been asked to
-        # fix. A vacuous gate has no blocker, and leaves it alone.
+        # fix. A gate with no blocker that judged the tests leaves nothing to
+        # fix, so the earlier failure is dropped (OPEN-275). A vacuous one (no
+        # blocker, no test judgement) leaves both alone.
         if report.blocker is not None:
             blocker_text = _blocker_text(report, context.project_path) + _env_sync_note(context)
+            sent = report
+        elif not tests_produced_no_judgement(report):
+            blocker_text = ""
             sent = report
         rejected = True
         changed_nothing = True
@@ -1468,6 +1473,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         changed = touched
 
         # An attempt that changed a file ends a run of empty ones (OPEN-259 D2).
+        # The coder's diff is enough to ask: an attempt only the tester wrote in
+        # comes by OPEN-142's route, which needs `not rejected`, and every empty
+        # attempt sets `rejected`, so the count is already 0 there.
         if touched:
             empty_in_a_row = 0
             changed_nothing = False

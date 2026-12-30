@@ -131,7 +131,7 @@ while the user stays in control.
 8. **Keep every run's archive, all of it, whenever you run Rudra + Vaayu** (owner, 2026-12-30). Every run is training data for laya's fine-tune (OPEN-241), and the archive deletes runs by itself:
    - At `RudraAgent.close()` (`agent/main_agent.py:384`) Rudra copies the run to `~/.local/state/rudra/runs/<project-slug>/<run-id>/` (`$XDG_STATE_HOME` wins; `state/archive.py::archive_home`, `:104-117`). Every copy then prunes that project to its newest 20 runs and 2 GiB (`KEEP_RUNS` `:90`, `MAX_PROJECT_BYTES`, `prune_runs` `:163`).
    - So after every run, copy the whole archive, without deleting anything, to the store the owner chose (OPEN-241 decision D1):
-     `rsync -a ~/.local/state/rudra/runs/ ~/Documents/ai-ml/God\'s-Stack/laya-train/data/runs/`
+     `rsync -a "${XDG_STATE_HOME:-$HOME/.local/state}/rudra/runs/" "$HOME/Documents/ai-ml/God's-Stack/laya-train/data/runs/"`
    - Never pass `--delete`, and never delete or prune anything in either folder.
    - Then check the run's own `<run-id>/` reached the store, and add a line to `laya-train/data/runs/SNAPSHOTS.md`: the date, the run count (`ls -d */*/ | wc -l`) and the task count (tasks across every `ledger.json`).
    - Never switch any of it off for a live run. `[agent] run_archive = false` stops the copy. `--no-debug` (or `[agent] debug_log = false`) leaves out the debug log, which holds laya's `decision` records.
@@ -759,9 +759,9 @@ too: `_permission_notice(cfg, grants)` appends `auto-accept on for this session`
 decides when a task is done and when to stop. The ledger tools *cannot express*
 `DONE`.
 
-Two edges: an **empty diff is a failed attempt**, and two in a row block the task
-(with no changed files the gate reports "0 files parsed" and would pass an
-untouched task), and `files_touched` comes from the **filesystem**, not the model
+Two edges: an **empty diff is a failed attempt** (with no changed files the gate
+reports "0 files parsed" and would pass an untouched task), and two in a row
+block the task; and `files_touched` comes from the **filesystem**, not the model
 — `git status` where there is a repo, a fingerprinted `project_files` walk where
 there is not.
 
@@ -1219,11 +1219,13 @@ project is gone:
 **`files_touched: []` on a `DONE` task is the single highest-signal line in that
 folder.** No attempt that changes no file marks a task `DONE` (OPEN-259 D2), so
 the one way left to see it is laya's gate re-run on a `BLOCKED` task, whose note
-begins `recovered:`. In an older archive (no `empty_attempts` in `usage.json`) it
-means a coder invocation was dispatched, paid for, and wrote nothing. Read the
-plan next, not the loop. An older `DONE` task with `[]` may also be one that
-passed over a gate already red when it began — its note says so and quotes the
-failure; read the task that caused it.
+begins `recovered:` — or a resumed ledger: `rudra --continue` keeps
+`ledger.json`, so a `DONE` row with `[]` written before D2 can sit in a run
+whose `usage.json` has `empty_attempts`. In an older archive (no
+`empty_attempts` in `usage.json`) it means a coder invocation was dispatched,
+paid for, and wrote nothing. Read the plan next, not the loop. An older `DONE`
+task with `[]` may also be one that passed over a gate already red when it began
+— its note says so and quotes the failure; read the task that caused it.
 
 **The console's own counterpart is the headline's `unfinished`.** A run that
 stopped names the task it stopped on, `· 1 unfinished`, apart from the tasks after

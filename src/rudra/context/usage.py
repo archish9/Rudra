@@ -235,7 +235,8 @@ class RoleUsage:
     # attempt, not one task: a task that spends three empty attempts adds 3.
     # The attempt cost a model call and left nothing on disk, so the file
     # counters above cannot show it. Read it beside the `empty-attempt`
-    # NOTICE, which names the same attempt.
+    # NOTICE, which names the same attempt. An attempt whose gate escalates is
+    # not counted: the run stops first.
     empty_attempts: int = 0
     # Writes refused for being a file whose only content announces that the
     # work is finished -- `COMPLETION`, `DONE`, `task_complete.txt` at the
