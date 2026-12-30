@@ -849,7 +849,7 @@ parses, so they drop in as a skills source with no format conversion.
 |---|---|
 | No module outside `rudra/llm/` may import a provider package | `tests/test_no_direct_provider_imports.py` parses every module with `ast` |
 | Ask for a model by role, never by provider | `build_model(role)` (`llm/factory.py:83`) — no network call; every configuration error raises before inference |
-| One adapter covers the OpenAI-compatible world | `provider = "openai_compatible"` with a `base_url` reaches vLLM, OpenRouter, LM Studio, Groq and Together through one code path (`llm/providers.py:260`) |
+| One adapter covers the OpenAI-compatible world | `provider = "openai_compatible"` with a `base_url` reaches vLLM, OpenRouter, LM Studio, Groq and Together through one code path (`llm/providers.py:297`) |
 
 The `OLLAMA_*` variables survive only as a deprecation shim that warns and maps
 to `RUDRA_*`.
