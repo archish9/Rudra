@@ -28,7 +28,7 @@ are permanent and are deliberately **not** in execution order — the order is t
 
 **VaayuMLX integration plan (pending, separately scoped).** [Rudra work and acceptance gates](../Rudra-integration-with-VaayuMLX.md) cover MLX window discovery (`src/rudra/llm/batching.py:40-54`), typed busy-stream refusals (`src/rudra/llm/retry.py:109`), MLX single-slot admission, the two-turn tool probe and native run evidence.
 
-**Next: OPEN-259 + OPEN-271 + OPEN-272** (fail and recover, one session). Order set by the owner 2026-12-28: every bug that can be
+**Next: session 1a of OPEN-259 + OPEN-271 + OPEN-272** (plan and owner decisions, no code). Order set by the owner 2026-12-28: every bug that can be
 fixed comes first, the Linux one included, then the laya features. Work one item (or
 one listed group) per fresh session, on a branch off the latest `main`, and merge it
 before the next session starts (two branches cut from one commit conflict here).
@@ -39,7 +39,19 @@ machine first (`main` is not on GitHub until the owner pushes it).
 
 ```
 Phase 1: bugs, in this order
-  1   OPEN-259 + OPEN-271 + OPEN-272   owner first (D1-D3 in OPEN-259, then the wording): a task can be DONE without its work, a blocked task is never re-checked, and the end of a failed run gives no next step. Fixed together (owner, 2026-12-30: no loose ends)
+  1   OPEN-259 + OPEN-271 + OPEN-272   fail and recover: a task can be DONE without its work, a blocked task is never
+        re-checked, a failed run gives no next step. Seven fresh sessions, one fix each, in this order (owner,
+        2026-12-30: no loose ends). Each on a branch off the latest main, merged and deleted before the next:
+        1a  owner first, no code: settle D1-D3 (OPEN-259's row) and write the plans; opens with
+            docs/superpowers/plans/2026-12-30-open-259-fail-recover/SESSION-1-PROMPT.md
+        1b  D1: when a recovery task is DONE, both the wrote-nothing and the writing paths (subagent-driven)
+        1c  D3: re-check the blocked task once its recovery task passes, serial and parallel loops (subagent-driven)
+        1d  D2: the wrote-nothing rule for every task; only if the owner changes it in 1a (subagent-driven)
+        1e  OPEN-271: the next-step line under a failed run (owner first: wording; after 1c)
+        1f  OPEN-272: the --continue refusal and README's sentence (owner first: wording; after 1c)
+        1g  live: a Vaayu run that blocks a task, recovers it, and ends a success
+        1b-1d use superpowers:subagent-driven-development. That skill settles open questions itself, and
+        CLAUDE.md's owner-first rules outrank it, so 1a settles every owner question and a new one stops the session.
   2   OPEN-257              owner first (which behaviour): an over-budget laya state is acted on as if read whole
   3   OPEN-237              laya's skill pre-selection never runs (plan ready); after OPEN-257, because this fix makes it reachable
   4   OPEN-242              Linux: laya's ONNX build has never run; after OPEN-237, so the Linux run exercises skill_topk too
