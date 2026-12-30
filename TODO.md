@@ -21,6 +21,15 @@ are permanent and are deliberately **not** in execution order — the order is t
 > and the stream is OPEN-139's fix, `llm/providers.py:95-107`. OPEN-194 was deleted: the owner
 > counted the 2026-12-17 review of the shipped change (`1f7e005`, `58bd249`) as its
 > final one. One untracked item was filed (OPEN-242).
+>
+> **Merged 2026-12-30** from the Linux machine's own copy, which was still
+> gitignored there. Its one open item, VAAYU-2, is filed here as **OPEN-280** (filed as OPEN-271 in `81eabfd`,
+> renumbered when this machine's `main` was merged, which had used OPEN-271 for another row), with
+> the sub-items already done left out (P1 and P8 in `45b699c`; P5 by OPEN-232 in
+> `020f2b8`). Its one standing rule is kept as a note below the open rows. Its DONE
+> rows were deleted: VAAYU-1 (`46c8570..412df53`) and STREAM-ADVERT-T4, T5, T5a and
+> T5b (`bb31ca2`, `186e476`, `103f487`, `f0b9675`), all on `main`. T5's engine
+> finding is Vaayu's row `PREFIX-HIT-NONDETERMINISM-DENSE` (Vaayu `todo.md`).
 
 ---
 
@@ -70,12 +79,14 @@ Phase 1: bugs, in this order
   11  OPEN-263              owner first (which fix, if any): a bare execute: allow rule allows its own unquoted text, another program for a path with a space (placed by Claude; the owner orders)
   12  OPEN-266              owner first (which reserve with caps off): --no-output-caps leaves the coder's input reserve at its role cap, 16,384 on vaayu (placed by Claude; the owner orders)
   13  OPEN-267              owner first (what to change, if anything): a coder's wrong test made every later attempt argue with it, not fix it (placed by Claude; the owner orders)
+  14  OPEN-281              owner first (which loader): on Linux laya never loads (`laya.onnx_agent` does not exist), so no decision is ever made there, and `onnx_model` is never read; pairs with OPEN-242; Yukti needs it (placed by Claude; the owner orders)
 
 Phase 2: laya features (plans ready; each plan lists its own owner decisions)
-  14  OPEN-239 -> OPEN-240 -> OPEN-241        OPEN-241 Task 1 (archive snapshot) can run any time
+  15  OPEN-239 -> OPEN-240 -> OPEN-241        OPEN-241 Task 1 (archive snapshot) can run any time
 
 Phase 3: other features (placed by Claude; the owner orders)
-  15  OPEN-262              owner first (flag, scope, glob escaping): `rudra audit` prints refused commands as ready-to-paste allow rules
+  16  OPEN-262              owner first (flag, scope, glob escaping): `rudra audit` prints refused commands as ready-to-paste allow rules
+  17  OPEN-280              parallel fan-out follow-ups (was VAAYU-2); most only matter once OPEN-251's signal lifts (placed by Claude; the owner orders)
 
 Waiting on something outside a session (not in the order)
       OPEN-195  BLOCKED (needs an in-situ compaction A/B)
@@ -171,11 +182,41 @@ and the live-verification contract.
 | **OPEN-273** | PENDING (filed 2026-12-30 by session 1a of OPEN-259 while reading the DONE rule; pre-existing; closed by OPEN-259's session 1b, Task 6, because what the corrected text says depends on D2. After D2 the doc paragraph in (1) is true again, so 1b corrects its detail rather than reversing it) | Two written claims about when a task is DONE that the code does not follow. (1) `Documentation/05-how-it-works.md:320-326` says "An empty diff counts as a failed attempt", and that when the coder finishes two tasks' work under the first, the second "legitimately changes nothing and ends up `blocked` while the feature works". The paragraph was written 2026-08-20 (`e486bc5`), before OPEN-27 (`83969e6`, 2026-08-26). Since OPEN-27, an empty diff over a gate that is green with tests run is DONE (`loop/engine.py:1416`, `_confirms_nothing_to_do` `:460-472`), pinned by `tests/test_loop_engine.py:1052`. It is still blocked only when the gate collects no tests (`tests/test_loop_engine.py:1080`) or is red with a failure that is the task's own. (2) `run_task`'s docstring says "Only this function writes DONE, and only on VerifyReport.passed" (`loop/engine.py:1089`). `recover_or_consult` also writes DONE (`:1612`), and `run_task` writes DONE on INHERITED (`:1416`, `:1513`). | Read 2026-12-30 on `8e275ba`; nothing run. `git blame -L 320,326 Documentation/05-how-it-works.md` → `e486bc59` 2026-08-20. |
 | **OPEN-274** | **HELD** (filed 2026-12-30 by session 1a of OPEN-259 while reading the parallel loop for D3; pre-existing; read from the code, never run: parallel mode cannot start while Vaayu advertises a concurrency of 1, OPEN-251. Held by the owner 2026-12-30, OPEN-259 D3 "Serial now, parallel later (Recommended)": "OPEN-274 stays open as its own row, held with OPEN-251 until parallel mode can run") | On the parallel path, a BLOCKED task's work is deleted, yet the planner is told it is still on disk. Merge-back commits and merges only a DONE task (`loop/parallel.py:308`); a BLOCKED task "keeps its status, unmerged" (`:320`), and its worktree is then removed (`:324-325`) with `git worktree remove --force` (`git/core.py:406`, `force: bool = True`), which discards uncommitted changes. The blocked consult then tells the planner "Whatever a blocked task wrote is still on disk, and the project's tests run again after every later task, so its work is not lost and must not be declared again" (`BLOCKED_RECOVERY`, `loop/tools.py:73-79`, sent at `agent/planner_agent.py:1472`). On this path both halves are false: the work is gone, and no later gate tests it. `recover_or_consult`'s docstring already says the worktree is removed before the consult (`loop/engine.py:1584-1586`), which is why its RERUN_GATE route is off there. A recovery task the planner adds therefore forks from a main tree without the blocked task's code, so OPEN-259's D3 (re-check the blocked task) has no code to re-check on this path. | Read 2026-12-30 on `8e275ba`. Not reproduced. `tests/test_loop_tools.py:246` pins the sentence ("the work is still on disk, fix the cause") for the serial reading. |
 
+### Filed 2026-12-30 (merged from the Linux machine's ledger)
+
+| row | status | item | evidence |
+|---|---|---|---|
+| **OPEN-280** | PENDING (was VAAYU-2 on the Linux machine; filed as OPEN-271 in `81eabfd` and renumbered on merge, because this machine's `main` had already filed OPEN-271 and OPEN-272 for other rows the same day, `e345454`; filed there 2026-10-17 by the final whole-branch review of VAAYU-1, all deferred as non-blocking; none changes today's serial behaviour at a concurrency of 1. Renumbered and merged 2026-12-30) | Follow-ups to the parallel fan-out (Layer 1) and its Layer 2. **Concurrency over 1 only** (parallel mode cannot start until then, OPEN-251's signal): **P3** emit an `integration-regression` NOTICE and an `integration_gate_result` in `usage.json` (the redo is already in `ledger.json` `redo_reasons`). **P7** `merge_conflicts` counts every not-ok merge and the redo message always says "conflicted": rename it to `failed_merge_backs`, or branch the message on `MergeResult.conflicted`. **P4** delete the `rudra-wt/*` branch when its worktree is removed, or the refs pile up in the user's repo. **P9** decide the per-worktree `.venv` policy for a parallel task that declares a NEW dependency (today: a shared symlink and no re-sync; a host that cannot symlink falls back to the machine interpreter). **Independent of concurrency:** **P2** add a `RUDRA_MAX_PARALLEL_TASKS` env mapping and a `config/template.py` line, like every other `[tools]` key. **P6** tighten `test_parallel_work_redo_cap_blocks`, whose `or t1.note` clause makes one assertion unable to fail. **Layer 2:** **L2** have the `breakdown` stage emit `Task.depends_on` as a scheduling hint, so the frontier skips known-dependent tasks and wastes fewer redos; Layer 1's merge and gate keep it correct, so a wrong edge costs a redo, not a wrong result. | **Verified 2026-12-30 on `a2c6ae6`:** P3: no `integration-regression` or `integration_gate_result` anywhere in `src/`; the regression redo is `loop/parallel.py:432-439`. P7: `record_merge_conflict()` runs on any `not result.ok` (`loop/parallel.py:421-430`; counter `context/usage.py:404`, `:454-455`), while `MergeResult.conflicted` exists (`git/core.py:439-461`). P4: the branch is named at `loop/parallel.py:55`, and `worktree_remove` runs `git worktree remove` only (`git/core.py:399-412`). P9: `_share_main_venv`, `loop/parallel.py:183-200`. P2: `config/layers.py:221` maps `test_timeout` and nothing maps `max_parallel_tasks`; `config/template.py:230` has `test_timeout` and no `max_parallel_tasks` line. P6: `tests/loop/test_parallel_work.py:540`. L2: no `depends_on` anywhere in `src/`. Design: `docs/superpowers/specs/2026-10-16-vaayu-batching-hint-fanout-design.md` §9 (Layer 2), a local note on the Linux machine (`docs/` is untracked on purpose). |
+
+### Filed 2026-12-30 (from Yukti's design review)
+
+| row | status | item | evidence |
+|---|---|---|---|
+| **OPEN-281** | PENDING (filed 2026-12-30 by the design review of Yukti as OPEN-272 in `56eff88`, renumbered on merge for the same reason as OPEN-280; the owner's laya fine-tuning project at `~/code/ai-ml/Yukti`; pre-existing; related to OPEN-242, whose unverified ONNX path this shows to fail on every Linux run; **owner first**, because which loader to call is a decision) | On Linux, laya never loads, so Rudra makes no laya decision there at all. `_load_onnx` calls `laya.onnx_agent()`, and laya 0.6.0 has no `onnx_agent`: the call raises `AttributeError`, `_try_onnx` catches it and logs it at DEBUG only, and `select_backend` returns None. The engine then answers every question as unavailable. Nothing tells the user: the laya check only imports the package, so it reports `importable, onnx build`. Separately, `[decide] onnx_model` is never passed to any loader. It is used only as the backend's `model_id` label, so even with the call fixed, no other checkpoint (a fine-tuned one, say) can be chosen on Linux. A calibration's `model_id` check would then compare against a name, not against the weights loaded. | `decide/backends.py:115-119` (`_load_onnx`; `TODO(S3): confirm exact onnx construction + predict call` at `:116`); `:132-139` (`_try_onnx`: `onnx_model` read only as `model_id` at `:135`, the failure logged with `log.debug` at `:138`); `:142-153` (`select_backend` returns `_try_onnx`'s None); `decide/engine.py:165-166` (no backend → `_unavailable`, `:104`). The check that reports it fine: `laya_build` (`decide/backends.py:166`, imports only) and `laya_installed` (`:180-182`); the `laya` row `importable, {build} build` at `cli.py:896-899`. `config/schema.py:307` (`onnx_model`); `Documentation/16-laya.md:113-117` shows `onnx_model` as a working setting. laya 0.6.0's loader is `laya.load(model_id_or_path=None, device=None, ...)` (`.venv/.../laya/agent.py:2228`); `laya/onnx_agent.py:78` is a module with an `ONNXAgent` class, not a function on `laya`. **Reproduced 2026-12-30** in this repo's `.venv` (laya 0.6.0): `laya.onnx_agent()` raises `AttributeError: module 'laya' has no attribute 'onnx_agent'`. **Live:** the Linux archive (`~/.local/state/rudra/runs/`), `d7-window-run0-4673e5d9/5c2f61157ef7/debug-5c2f61157ef7.jsonl:4` and `d7-window-unitbox-run0-0e16f9f5/7dc786d2e23c/debug-7dc786d2e23c.jsonl:4` each carry `onnx backend unavailable: module 'laya' has no attribute 'onnx_agent'` from `rudra.decide.backends` at DEBUG (`d7-window-run0-cf217949/…:4` shows `No module named 'laya'`, before laya was installed). None of the 17 Linux runs has a `decision` record. The fix needs decisions: which loader (`laya.load`, or `ONNXAgent` with an exported model), what `backend = "onnx"` means when the loader is torch, how `onnx_model` reaches it, and the docs. Yukti's design (§10, §10.1) needs Linux Rudra to load a fine-tuned checkpoint from `onnx_model`, so its Rudra integration waits on this row. |
+
 ### Carried from the lost ledger — salvaged, subject unverified
 
 | row | status | item | evidence |
 |---|---|---|---|
 | **OPEN-181** | PENDING | NVIDIA endpoints answer `400 Unsupported parameter(s): session_id`. | Filed in `docs/superpowers/plans/2026-11-19-laya-decision-integration/`. `llm/factory.py:151-162` sends `extra_body={"session_id": ...}` gated on `accepts_session_id` (`llm/providers.py:114`), which is `True` for `openai_compatible` — and an NVIDIA endpoint is configured that way. **Checked 2026-12-28:** seen live on 2026-11-20 (`docs/superpowers/plans/2026-11-19-laya-decision-integration/04-LIVE-VERIFICATION.md:64-68`, `nemotron-3-ultra-550b-a55b`). The code that causes it is unchanged: `openai_compatible` has `accepts_session_id=True` (`llm/providers.py:300`), as does the named `vaayu` entry (`:325-328`), and `llm/factory.py:185-193` sends the id. It can't be re-tested live under the Vaayu-only rule |
+
+---
+
+## Standing rule: pin prefix coverage, or do not compare text
+
+Not a work item, and not to be closed: read it before any A/B on Vaayu. Measured
+2026-12-21 for STREAM-ADVERT-T5's control arms: four identical `temperature: 0`
+requests to the live engine returned three different 200-token answers, streamed
+and non-streamed alike. Re-measured the same day with the mode held constant and
+prefix coverage varied: the engine **is** reproducible at 200 tokens when coverage
+is equal (`warm1 == warm2` byte-identical in both trials at 81/82 cached), while a
+31-33/82 arm differs, as early as char 30. So the rule is not "no text A/B past
+48 tokens". It is: **pin prefix coverage across arms, or do not compare text at
+all.** Turn 1 and turn N of a session are different regimes. The cause is on the
+engine side, Vaayu's row `PREFIX-HIT-NONDETERMINISM-DENSE`; it is here only
+because it limits how this repo may measure. Evidence:
+`docs/superpowers/plans/2026-12-21-stream-vs-nonstream-ids-RESULTS.md`, a local
+note on the Linux machine (`docs/` is untracked on purpose).
 
 ---
 
