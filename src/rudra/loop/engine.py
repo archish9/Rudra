@@ -1416,8 +1416,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # escalated -- whose coder, finding the work in place, correctly wrote
         # nothing. The empty-diff branch refuses a vacuous green (OPEN-12/13)
         # and blocked it for its own work, where the writing branch sends the
-        # tester for the same files, so the attempt goes there. On this
-        # gate's answer, never on "files of its own" alone: `last_signature`
+        # tester for the same files, so the attempt goes there. It is still an
+        # empty attempt if the tester writes nothing either (OPEN-259 D2,
+        # below). On this gate's answer, never on "files of its own" alone: `last_signature`
         # survives a stop and a resumed coder is sent no blocker, so over a
         # FAILING gate the writing branch would block the first resumed
         # attempt as no progress, having told it nothing -- the plan's first
@@ -1464,6 +1465,10 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             if stopped is not None:
                 return stopped
             continue
+
+        # What the ATTEMPT changed: the coder's diff, and after a tester runs,
+        # that diff read again. Coder and tester together are the attempt.
+        changed = touched
 
         # An attempt that changed a file ends a run of empty ones (OPEN-259 D2).
         if touched:
@@ -1527,7 +1532,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
                 # instead of a reconstruction from 678 lines of JSONL
                 # (CLAUDE.md 8a failure shape 4).
                 _record_incomplete(task, "tester", f"calling {TESTER_TOOL}")
-            _record_touched(task, changed_since(context, before))
+            changed = _record_touched(task, changed_since(context, before))
             report = await _verify(task, context)
 
         if report.escalate:
@@ -1540,6 +1545,16 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         verdict = verdict_for(report, inherited=inherited)
         context.failure_baseline = failure_keys(report)
         context.baseline_failed = not report.passed
+
+        # OPEN-142's route gets here with an empty coder diff. If no tester
+        # changed a file either, the attempt is empty and no verdict applies
+        # (OPEN-259 D2). After the escalation check above, as on the empty-diff
+        # branch.
+        if not changed:
+            stopped = _empty_attempt(report, result.text)
+            if stopped is not None:
+                return stopped
+            continue
 
         if verdict is PASSED or verdict is INHERITED:
             task.status = TaskStatus.DONE

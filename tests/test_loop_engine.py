@@ -2727,7 +2727,8 @@ async def test_a_resumed_task_whose_own_work_is_in_place_gets_tests_not_a_block(
     escalated (no shell), so the run stopped with t1 PENDING. E2 resumed it,
     the coder correctly wrote nothing, and a green gate with no tests blocked
     it -- where the same files on the writing path get the tester."""
-    _diffs(monkeypatch, ("config.py", "database.py"))
+    # The resumed coder writes nothing; its tester writes a test, as run E's did.
+    _diffs(monkeypatch, ("config.py", "database.py"), (), ("tests/test_config.py",))
     reports = [escalating_report()]
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: reports.pop(0))
     ledger = Ledger()
@@ -2744,6 +2745,29 @@ async def test_a_resumed_task_whose_own_work_is_in_place_gets_tests_not_a_block(
     assert default_fakes == ["coder", "tester"]
     assert resumed is Outcome.DONE
     assert "wrote nothing" not in task.note
+
+
+async def test_a_resumed_task_whose_tester_also_writes_nothing_is_an_empty_attempt(
+    monkeypatch, context, default_fakes
+):
+    """OPEN-259 D2: the coder and the tester together are the attempt. Neither
+    changed a file, so the green gate with no tests is not a DONE."""
+    _diffs(monkeypatch, ("config.py", "database.py"))
+    reports = [escalating_report()]
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: reports.pop(0))
+    ledger = Ledger()
+    task = ledger.add("create the configuration and database setup")
+    assert await run_task(task, ledger, context=context) is Outcome.STOP_RUN
+
+    task, ledger, fresh = _resumed(context)
+    reports[:] = [no_test_judgement_report()] * 4
+    del default_fakes[:]
+    resumed = await run_task(task, ledger, context=fresh)
+
+    assert resumed is Outcome.BLOCKED
+    assert default_fakes == ["coder", "tester", "coder"]
+    assert task.attempts == 3
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
 
 
 async def test_work_the_task_never_wrote_still_gets_no_tester_and_blocks(
