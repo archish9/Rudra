@@ -1105,7 +1105,10 @@ def _record_block_signal(task: Task, report: Any, context: LoopContext) -> None:
 async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outcome:
     """Write, verify, fix, reverify -- until the gate passes or we stop.
 
-    Only this function writes DONE, and only on VerifyReport.passed.
+    DONE is written in two places. Here, after an attempt that changed a file,
+    on a gate that passed or failed only on what was failing before the task
+    began. And in `recover_or_consult`, when laya's gate re-run passes on a
+    BLOCKED task.
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
