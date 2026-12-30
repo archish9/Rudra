@@ -8,7 +8,7 @@ import pytest
 from rich.console import Console
 
 from rudra.loop import engine
-from rudra.loop.engine import LoopContext, Outcome, run_task
+from rudra.loop.engine import CHANGED_NOTHING_LINE, LoopContext, Outcome, run_task
 from rudra.loop.engine import changed_since as real_changed_since
 from rudra.loop.engine import git_snapshot as real_git_snapshot
 from rudra.loop.ledger import Ledger, TaskStatus
@@ -1192,6 +1192,53 @@ async def test_a_given_back_dispatch_does_not_reset_the_empty_run(
     assert len(dispatched) == 3, "two served empty attempts and the error between them"
     assert task.attempts == 2
     assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+
+
+async def test_the_retry_after_an_empty_attempt_says_it_changed_nothing(
+    monkeypatch, context, wrote_nothing
+):
+    """The owner's line (OPEN-259 D2), over a green gate: the retry is told its
+    previous attempt changed no file, and the first attempt is not."""
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [])
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE not in prompts[0]
+    assert CHANGED_NOTHING_LINE in prompts[1]
+
+
+async def test_over_a_red_gate_the_line_follows_the_failure(monkeypatch, context, wrote_nothing):
+    """Claude's call 1: the line goes after any empty attempt, and over a red
+    gate it comes after the gate's failure text."""
+    monkeypatch.setattr(
+        engine,
+        "verify_project",
+        lambda *a, **k: failing_report((Finding("models.py", 4, "gate failure"),)),
+    )
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [])
+
+    await run_one(context)
+
+    assert prompts[1].index("models.py:4: gate failure") < prompts[1].index(CHANGED_NOTHING_LINE)
+
+
+async def test_a_retry_after_a_writing_attempt_does_not_say_it_changed_nothing(
+    monkeypatch, context
+):
+    _real_diff(monkeypatch)
+    prompts = _scripted_subagents(
+        monkeypatch, context.project_path, [{"a.py": "x = 1\n"}, {"a.py": "x = 2\n"}]
+    )
+    _gate_sequence(
+        monkeypatch,
+        failing_report((Finding("a.py", 1, "one"),)),
+        failing_report((Finding("a.py", 2, "two"),)),
+    )
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE not in prompts[1]
 
 
 async def test_a_green_but_vacuous_gate_still_blocks(monkeypatch, context, wrote_nothing):

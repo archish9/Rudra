@@ -335,7 +335,16 @@ def _record_left_out(task: Task, text: str) -> None:
         task.left_out = (*task.left_out, value)
 
 
-def _coder_prompt(task: Task, blocker_text: str = "") -> str:
+# What the coder reads on the attempt after one that changed no file (OPEN-259
+# D2). The owner's words: do not reword.
+CHANGED_NOTHING_LINE = (
+    "Your previous attempt changed no file, so this task is not done. Write the work "
+    "this task asks for. If it is already in place, change nothing and name the files "
+    "that hold it."
+)
+
+
+def _coder_prompt(task: Task, blocker_text: str = "", *, changed_nothing: bool = False) -> str:
     prompt = (
         f"Task {task.id}: {task.description}\n\n"
         "Write every file this task needs. Stop when the task is complete."
@@ -345,6 +354,8 @@ def _coder_prompt(task: Task, blocker_text: str = "") -> str:
             "\n\nYour previous attempt did not pass verification. "
             "Fix exactly this, then stop:\n\n" + blocker_text
         )
+    if changed_nothing:
+        prompt += "\n\n" + CHANGED_NOTHING_LINE
     return prompt
 
 
@@ -1287,7 +1298,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         carried = None
         result = await run_subagent(
             "coder",
-            _coder_prompt(task, blocker_text),
+            _coder_prompt(task, blocker_text, changed_nothing=changed_nothing),
             context=context.subagents,
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
