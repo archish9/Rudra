@@ -99,6 +99,9 @@ def test_sync_hook_records_the_reported_counts():
         # one is a key every reader of usage.json has to guard.
         "summaries_refused": 0,
         "context_overflows": 0,
+        # Added by OPEN-259 D2: coder attempts that changed no file. Zero here
+        # because this middleware counts model calls, not attempts.
+        "empty_attempts": 0,
         # Added by OPEN-104, zero for that reason again: a refused completion
         # file is a TOOL call FixWriteParamsMiddleware answered.
         "completion_files_refused": 0,
