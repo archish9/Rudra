@@ -22,7 +22,6 @@ In the REPL, **`/tools`** prints this catalogue live — every tool, the agents 
 | [`edit_file`](#edit_file) | Change part of a file | **yes** |
 | [`delete`](#delete) | Remove a file | **yes** |
 | [`execute`](#execute) | Run a shell command | **yes** |
-| [`task`](#task) | Hand work to a subagent | no — the subagent's own calls are gated |
 | [`run_tests`](#run_tests) | Run your test suite | **yes**, as the command it runs |
 | [`list_mcp_tools`](#list_mcp_tools) | See what MCP servers offer | never |
 | [`describe_mcp_tool`](#describe_mcp_tool) | One MCP tool's arguments | never |
@@ -277,19 +276,15 @@ run continues.
 
 ---
 
-## Delegating
+## Subagents
 
-### `task`
-
-Hand a piece of work to a subagent.
-
-```
-task(subagent_type="coder", description="implement the CSV parser")
-```
+No model in a run can hand work to another agent: there is no delegation tool. Rudra's loop
+decides who works. It runs the `coder` on every task, the `tester` when a task passes but there
+are no tests to run, and the `reviewer` once at the end.
 
 Four subagents ship, and their differences are structural rather than instructional:
 
-| `subagent_type` | Can | Cannot |
+| Subagent | Can | Cannot |
 |---|---|---|
 | `coder` | read, write, edit, glob, grep, remember and search memory | **run commands** — no `execute` |
 | `tester` | everything the coder can, plus `execute` and `run_tests` | — |
@@ -298,7 +293,10 @@ Four subagents ship, and their differences are structural rather than instructio
 
 The reviewer cannot edit your code because the write tools are never registered for it — there is no prompt telling it to behave, and nothing to deny. If you ask the reviewer to apply a fix, it will tell you it cannot.
 
-`task` itself is not gated: the subagent's own calls go through the same permission engine, so gating the spawn would prompt you twice for one action.
+Nothing runs `general-purpose`. It ships so that the agent framework Rudra is built on does not
+add its own, which would skip Rudra's permission gate. That framework also gives agents a `task`
+tool for delegating. Rudra removes it before any model sees it, so a permission rule naming
+`task` never matches anything.
 
 ---
 

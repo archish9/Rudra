@@ -142,7 +142,9 @@ context_tokens = 32768
 VLLM_API_KEY=not-used-but-required
 ```
 
-Most vLLM deployments ignore the key but still expect the header, so give it any non-empty value.
+Rudra needs a key for every `openai_compatible` server, even one that doesn't check it, so give it any non-empty value. vLLM checks the key only if the server was started with `--api-key`, or with `VLLM_API_KEY` set where the server runs. In that case, set `VLLM_API_KEY` above to the server's key.
+
+**vLLM 0.32.0 or later is recommended.** Older versions refuse a request outright when the prompt plus Rudra's reply limit would not fit in the server's context window, which can stop a run partway through. From 0.32.0, vLLM lowers the reply limit to fit instead. To see which version a server runs: `curl http://localhost:8000/version`.
 
 ### LM Studio
 

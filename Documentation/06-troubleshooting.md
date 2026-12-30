@@ -363,7 +363,7 @@ Full agent runs make far more calls than `rudra models test` does, so you may se
 
 ### `404 ... /responses` on a self-hosted server
 
-You set `RUDRA_PROVIDER=openai`, which enables OpenAI's Responses API. vLLM, LM Studio, Groq, and Together only serve `/chat/completions`.
+You set `RUDRA_PROVIDER=openai`, which enables OpenAI's Responses API. LM Studio, Groq, and Together only serve `/chat/completions`, and so did vLLM before 0.10.0. `openai_compatible` uses `/chat/completions`, which all of them serve:
 
 ```bash
 RUDRA_PROVIDER=openai_compatible

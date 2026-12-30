@@ -70,7 +70,7 @@ Rudra ships four subagents. Each has its own model role and its own tool set, an
 
 The reviewer has no `write_file`, `edit_file`, `delete` or `execute` tool at all. It reads the diff, reports what it finds, and cannot act on it. That split is deliberate: the deterministic gate (`rudra verify`) decides done-or-not, and the reviewer only comments on quality — its findings never block anything.
 
-Every subagent goes through the same permission gate as the main agent, so the same approval prompts, allow/deny rules and deny floor apply inside them.
+Every subagent goes through the same permission gate, so the same approval prompts, allow/deny rules and deny floor apply to all of them.
 
 **They run every task.** `loop/engine.py` calls the coder for each task, the tester when the gate reports no test judgement, and the reviewer once at the end. (This paragraph used to say they were not wired into a run yet — that was true when they were built and stopped being true one step later.)
 

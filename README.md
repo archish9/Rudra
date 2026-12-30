@@ -423,7 +423,7 @@ Everything Rudra does to your machine goes through a small, fixed set of tools. 
 | **Reads** | `read_file` · `ls` · `glob` · `grep` — never gated. Prompting on every read teaches you to stop reading the prompts |
 | **Writes** | `write_file` · `edit_file` · `delete` — always gated, and confined to your project by the backend |
 | **Commands** | `execute` — always gated, and **denied under `--auto`** unless you pass `--allow-shell`. A write is confined; a shell command is not |
-| **Delegation** | `task` — hands work to `coder`, `tester`, `reviewer` or `general-purpose` |
+| **Delegation** | none — no model can hand work to another agent. Rudra's loop decides who works: the `coder` on every task, the `tester` when a task passes but there are no tests to run, and the `reviewer` once at the end |
 | **Checking** | `run_tests` · `git_diff` — these shell out, so they are judged as the command they really run |
 | **Memory** | `remember` · `search_memory` — write and read this project's long-term memory. Never gated: they touch `.rudra/memory/` and nothing else |
 | **Bookkeeping** | `record_fact` · `ask_user` · `add_tasks` · `drop_task` · `read_ledger` — these touch `.rudra/` only |
