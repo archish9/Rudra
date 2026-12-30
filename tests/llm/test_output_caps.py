@@ -98,9 +98,13 @@ def test_the_default_role_cap_is_generous_because_agents_md_outlives_the_run() -
 
 @pytest.mark.parametrize(("role", "cap"), [("planner", 1500), ("coder", 2000)])
 def test_openai_compatible_keeps_the_old_planner_and_coder_caps(role: str, cap: int) -> None:
-    """OPEN-258 raised these on vaayu only. A vLLM-style server is reported to
-    answer prompt + max_tokens over its window with HTTP 400 rather than clamp,
-    so a planner cap of a whole window there would fail every call."""
+    """OPEN-258 raised these on vaayu only, and the owner kept these on
+    2026-12-30 after OPEN-268 read vLLM at commit 94b3c59. vLLM up to 0.31.x
+    refuses prompt + max_tokens over its window with HTTP 400 (tag v0.31.0,
+    vllm/renderers/params.py:496-508); since v0.32.0 it lowers max_tokens to
+    fit. On every version it refuses a max_tokens larger than its whole window
+    (vllm/renderers/params.py:347-359), so a whole-window planner cap would fail
+    every call to a vLLM serving a smaller one."""
     assert _emitted(PROVIDERS["openai_compatible"].build_kwargs(_settings(), role=role)) == cap
 
 

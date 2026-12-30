@@ -120,16 +120,21 @@ class ProviderEntry:
     """Whether to carry the output cap in `extra_body` under `max_output_kwarg`,
     instead of as a top-level client kwarg (OPEN-200).
 
-    `langchain_openai` serialises a constructor `max_tokens` as the wire's
-    `max_completion_tokens` (openai deprecated `max_tokens` for o1+). A Vaayu /
-    vLLM-style server HONOURS body `max_tokens` and IGNORES
-    `max_completion_tokens`, so a cap set the ordinary way is sent under a field
-    the server never reads -- the wire carried `max_completion_tokens` on all of
-    OPEN-190's first live run and bounded nothing. The openai SDK merges
-    `extra_body` verbatim into the request body, so routing the cap there sends
-    it as raw body `max_tokens`. True only for the self-hosted OpenAI-wire
-    entries (vaayu, openai_compatible); anthropic/openai/google keep the cap on
-    the client field their own SDK serialises correctly."""
+    `langchain_openai` renames a payload `max_tokens` to the wire's
+    `max_completion_tokens` (openai deprecated `max_tokens` for o1+;
+    langchain_openai 1.4.2 `chat_models/base.py:3504-3507`). Vaayu HONOURS body
+    `max_tokens` and IGNORES `max_completion_tokens`, so a cap set the ordinary
+    way is sent under a field Vaayu never reads -- the wire carried
+    `max_completion_tokens` on all of OPEN-190's first live run and bounded
+    nothing. vLLM reads both and prefers `max_completion_tokens`, and has since
+    v0.6.4 (OPEN-268, read at vLLM commit 94b3c59:
+    `vllm/entrypoints/openai/chat_completion/serving.py:306-310`,
+    `protocol.py:704-709`), so on vLLM either route bounds the reply, and this
+    one is the route Vaayu needs. The openai SDK merges `extra_body` verbatim into the
+    request body, so routing the cap there sends it as raw body `max_tokens`.
+    True only for the self-hosted OpenAI-wire entries (vaayu,
+    openai_compatible); anthropic/openai/google keep the cap on the client field
+    their own SDK serialises correctly."""
 
     def build_kwargs(self, settings: ModelConfig, *, role: str = "default") -> dict[str, Any]:
         """Emit exactly the kwargs this provider accepts.
@@ -155,7 +160,8 @@ class ProviderEntry:
             if self.max_output_via_extra_body:
                 # OPEN-200: into the raw request body, so it leaves as
                 # `max_tokens`, not langchain's translated `max_completion_tokens`
-                # that this server ignores. `session_id` is merged in later
+                # that Vaayu ignores (vLLM reads both; see
+                # `max_output_via_extra_body`). `session_id` is merged in later
                 # (factory), after construction.
                 extra_body = dict(kwargs.get("extra_body") or {})
                 extra_body[self.max_output_kwarg] = max_output
@@ -178,9 +184,10 @@ class ProviderEntry:
         provider (OPEN-191).
 
         `extra_body[max_output_kwarg]` when `max_output_via_extra_body`
-        (OPEN-200: the self-hosted servers honour body `max_tokens` and ignore
-        the `max_completion_tokens` langchain would translate a top-level one
-        into), else the top-level `max_output_kwarg`.
+        (OPEN-200: Vaayu honours body `max_tokens` and ignores the
+        `max_completion_tokens` langchain would translate a top-level one into;
+        vLLM reads both, see `max_output_via_extra_body`), else the top-level
+        `max_output_kwarg`.
 
         `model_copy`, never `.bind()`: a bound Runnable is not a
         `BaseChatModel`, and `create_summarization_middleware` type-checks for
@@ -261,8 +268,14 @@ _SELF_HOSTED_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
 # input reserve (subagents/build.py::_output_reserve_for), so on a 32,768
 # window its pre-send ceiling is 16,384, under the 0.85 compaction trigger, and
 # OPEN-222's clause compacts the coder from 16,385 tokens. openai_compatible
-# keeps the mapping above: a vLLM-style server is reported to refuse prompt +
-# max_tokens over its window with HTTP 400 rather than clamp.
+# keeps the mapping above (owner, 2026-12-30, after OPEN-268 read vLLM at commit
+# 94b3c59). vLLM up to 0.31.x refuses prompt + max_tokens over its window with
+# HTTP 400 (tag v0.31.0: vllm/renderers/params.py:209-214, :496-508); since
+# v0.32.0 (vLLM commit 1a3a7a8f01) it lowers max_tokens to fit instead
+# (vllm/entrypoints/serve/utils/api_utils.py:245-267). On every version it
+# refuses a max_tokens larger than its whole window
+# (vllm/renderers/params.py:347-359), so a 32,768 planner cap would fail every
+# call to a vLLM serving a smaller window.
 _VAAYU_ROLE_CAPS: Mapping[str, int] = MappingProxyType(
     {**_SELF_HOSTED_ROLE_CAPS, "planner": 32768, "coder": 16384}
 )
@@ -294,8 +307,11 @@ PROVIDERS: Mapping[str, ProviderEntry] = MappingProxyType(
             max_output_via_extra_body=True,  # OPEN-200
             # A1.38: this path maps to the `openai` prefix and would otherwise
             # inherit deepagents' ProviderProfile(use_responses_api=True).
-            # vLLM, LM Studio, Groq, Together, and OpenRouter serve
-            # /chat/completions, not OpenAI's /responses.
+            # LM Studio, Groq, Together, and OpenRouter serve /chat/completions,
+            # not OpenAI's /responses (not re-checked by OPEN-268). vLLM serves
+            # both: /v1/responses since v0.10.0 (vLLM commit 94b3c59,
+            # vllm/entrypoints/openai/responses/api_router.py:45-46), so
+            # /chat/completions is the route every one of them answers.
             #
             # OPEN-137: `stream_usage` because langchain_openai leaves it off
             # whenever a base_url is set -- always, here -- and `--stream`

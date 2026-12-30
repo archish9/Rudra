@@ -9,10 +9,12 @@
   recommends streaming and at what keepalive cadence. An endpoint that publishes
   no such block advertises nothing and nothing changes (STREAM-ADVERT-T4).
 - the server's advertised context ceiling (`max_seq_len`), searched through the
-  ordered `CEILING_KEY_PATHS` because the exact path is unverified across
-  endpoints. `ceiling_source` records which path answered, or is None when the
-  body parsed and no path did -- so a wrong guess is falsifiable from the first
-  real run's `meta.json` rather than hiding behind a green suite (OPEN-188).
+  ordered `CEILING_KEY_PATHS` because the path differs by server: vLLM's is
+  `data[0].max_model_len`, checked against its source (OPEN-268), and the others
+  are unverified across endpoints. `ceiling_source` records which path
+  answered, or is None when the body parsed and no path did -- so a wrong guess
+  is falsifiable from the first real run's `meta.json` rather than hiding behind
+  a green suite (OPEN-188).
 
 A startup probe must never end a run, so every failure (transport, status,
 shape, value) reads as a serial fallback with no ceiling and `answered = False`.
@@ -36,9 +38,14 @@ MAX_HINT_TIMEOUT = 5.0
 """Startup must not hang on a dead endpoint, whatever the role's own timeout."""
 
 # The candidate paths for the advertised ceiling, searched in this order,
-# relative to the parsed JSON body. §11.8: the exact path is unverified, so a
-# wrong guess must be visible (ceiling_source) rather than silent. An int
-# element indexes a list; a str indexes a dict.
+# relative to the parsed JSON body. `data.0.max_model_len` is vLLM's: its
+# GET /v1/models puts the window on every base-model card, base models first
+# (OPEN-268, read at vLLM commit 94b3c59:
+# vllm/entrypoints/openai/models/serving.py:66-79 and :153-169, ModelCard at
+# vllm/entrypoints/serve/engine/protocol.py:105-113). §11.8: no other path was
+# checked against a server's source, so a wrong guess must be visible
+# (ceiling_source) rather than silent. An int element indexes a list; a str
+# indexes a dict.
 CEILING_KEY_PATHS: tuple[tuple[Any, ...], ...] = (
     ("data", 0, "max_seq_len"),
     ("data", 0, "batching", "max_seq_len"),
