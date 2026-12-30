@@ -13,7 +13,10 @@ These tests send real requests to a local server through the real
 `build_model`, the real stream funnel and the real `UsageMiddleware`. The
 server behaves as OpenAI's and vLLM's do: it sends a usage chunk only when the
 request asks for one, so a missing `stream_options` is a missing count here
-exactly as it was live.
+exactly as it was live. (vLLM's is its default: `should_include_usage` reads
+`stream_options.include_usage` unless the server runs with
+`--enable-force-include-usage`; OPEN-268, vLLM commit 94b3c59,
+vllm/entrypoints/serve/utils/api_utils.py:270-282.)
 """
 
 from __future__ import annotations

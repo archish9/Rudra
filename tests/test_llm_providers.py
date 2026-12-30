@@ -78,8 +78,8 @@ def test_ollama_sets_the_server_side_context_window() -> None:
     [
         # openai_compatible is NOT here: OPEN-200 routes its cap through
         # extra_body (langchain would translate a top-level max_tokens to the
-        # wire's max_completion_tokens, which the self-hosted server ignores).
-        # Asserted below and in tests/llm/test_output_caps.py.
+        # wire's max_completion_tokens, which Vaayu ignores; vLLM reads both,
+        # OPEN-268). Asserted below and in tests/llm/test_output_caps.py.
         ("openai", "max_tokens"),
         ("anthropic", "max_tokens"),
         ("google", "max_output_tokens"),
@@ -168,8 +168,10 @@ def test_hosted_providers_accept_timeout(provider: str) -> None:
 def test_openai_compatible_disables_the_responses_api() -> None:
     """A1.38: openai_compatible maps to the `openai` prefix, so it inherits
     deepagents' ProviderProfile(init_kwargs={"use_responses_api": True}).
-    vLLM, LM Studio, Groq, Together, and OpenRouter serve /chat/completions
-    and not /responses."""
+    LM Studio, Groq, Together, and OpenRouter serve /chat/completions and not
+    /responses (not re-checked by OPEN-268). vLLM serves both: /v1/responses
+    since v0.10.0 (vLLM commit 94b3c59,
+    vllm/entrypoints/openai/responses/api_router.py:45-46)."""
     assert PROVIDERS["openai_compatible"].build_kwargs(FakeSettings())["use_responses_api"] is False
 
 

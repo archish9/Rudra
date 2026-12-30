@@ -33,6 +33,7 @@ from rudra.llm.batching import (
     stream_advert,
 )
 from rudra.llm.concurrency import EndpointLimiter
+from rudra.llm.factory import output_cap_for
 from rudra.llm.providers import effective_base_url
 from rudra.llm.retry import ProviderUnavailable
 from rudra.loop import plan, work
@@ -1030,7 +1031,10 @@ async def create_main_agent(
     # handed to the archive below, so the copy inside the project and the
     # copy that outlives it cannot disagree -- and written at the START,
     # because the run that needs explaining is the one still going.
-    archive_models = model_facts(cfg)
+    # OPEN-258: each role's output cap too, resolved the way build_model sends it.
+    archive_models = model_facts(
+        cfg, output_caps={role: output_cap_for(role, cfg) for role in cfg.models}
+    )
     archive_env = env_facts(cfg)
     # The ONE startup read of the per-endpoint hints -- concurrency AND the
     # advertised context ceiling, off a single GET /v1/models (OPEN-188).

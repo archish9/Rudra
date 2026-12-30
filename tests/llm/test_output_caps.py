@@ -25,7 +25,7 @@ from rudra.config import AgentConfig
 from rudra.config.loader import build_config
 from rudra.context.middleware import MODEL_CALL_KIND, UsageMiddleware
 from rudra.context.usage import RunUsage
-from rudra.llm import build_model
+from rudra.llm import build_model, output_cap_for
 from rudra.llm.providers import PROVIDERS
 from tests.test_llm_factory import make_config
 
@@ -63,9 +63,22 @@ def _emitted(kwargs: dict[str, Any], key: str = "max_tokens") -> Any:
     return kwargs.get(key)
 
 
-def test_vaayu_caps_the_coder_at_two_thousand() -> None:
+def test_vaayu_caps_the_coder_at_16384() -> None:
+    """OPEN-258: a 5,174-token coder reply (reasoning, then the one edit that
+    fixed the task) ran under 16,384 and would have been cut at the old 2,000.
+    The cap is also the coder's input reserve, so the pre-send ceiling on a
+    32,768 window is 16,384 (test_prompt_ceiling.py)."""
     kwargs = PROVIDERS["vaayu"].build_kwargs(_settings(), role="coder")
-    assert _emitted(kwargs) == 2000
+    assert _emitted(kwargs) == 16384
+
+
+def test_vaayu_caps_the_planner_at_its_whole_window() -> None:
+    """OPEN-223: the architect's reply was cut at the old 1,500 in 7 of 8 runs.
+    Under 32,768 it wrote 2,409 tokens and its record_fact calls ran. Vaayu
+    serves prompt + max_tokens over its window (every planner call in that run
+    sent 32,768 and came back ok), and the planner moves no Rudra ceiling."""
+    kwargs = PROVIDERS["vaayu"].build_kwargs(_settings(), role="planner")
+    assert _emitted(kwargs) == 32768
 
 
 @pytest.mark.parametrize("provider", ["vaayu", "openai_compatible"])
@@ -83,9 +96,22 @@ def test_the_default_role_cap_is_generous_because_agents_md_outlives_the_run() -
     assert _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role="default")) >= 4000
 
 
-def test_openai_compatible_gets_the_same_caps() -> None:
-    assert _emitted(PROVIDERS["openai_compatible"].build_kwargs(_settings(), role="coder")) == (
-        _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role="coder"))
+@pytest.mark.parametrize(("role", "cap"), [("planner", 1500), ("coder", 2000)])
+def test_openai_compatible_keeps_the_old_planner_and_coder_caps(role: str, cap: int) -> None:
+    """OPEN-258 raised these on vaayu only, and the owner kept these on
+    2026-12-30 after OPEN-268 read vLLM at commit 94b3c59. vLLM up to 0.31.x
+    refuses prompt + max_tokens over its window with HTTP 400 (tag v0.31.0,
+    vllm/renderers/params.py:496-508); since v0.32.0 it lowers max_tokens to
+    fit. On every version it refuses a max_tokens larger than its whole window
+    (vllm/renderers/params.py:347-359), so a whole-window planner cap would fail
+    every call to a vLLM serving a smaller one."""
+    assert _emitted(PROVIDERS["openai_compatible"].build_kwargs(_settings(), role=role)) == cap
+
+
+@pytest.mark.parametrize("role", ["tester", "reviewer", "default"])
+def test_the_two_self_hosted_entries_share_every_other_role_cap(role: str) -> None:
+    assert _emitted(PROVIDERS["openai_compatible"].build_kwargs(_settings(), role=role)) == (
+        _emitted(PROVIDERS["vaayu"].build_kwargs(_settings(), role=role))
     )
 
 
@@ -154,7 +180,7 @@ def test_output_caps_false_in_toml_is_honoured(
 
 def test_output_caps_true_emits_the_role_cap() -> None:
     model = build_model("coder", _vaayu_cfg(output_caps=True))
-    assert _wire_max_tokens(model) == 2000
+    assert _wire_max_tokens(model) == 16384
 
 
 def test_output_caps_false_emits_no_role_cap() -> None:
@@ -191,7 +217,7 @@ def test_the_vaayu_cap_reaches_the_wire_as_max_tokens_not_max_completion_tokens(
     model = build_model("coder", _vaayu_cfg(output_caps=True))
     payload = model._get_request_payload([HumanMessage("hi")], stop=None)
     body_max_tokens = (payload.get("extra_body") or {}).get("max_tokens", payload.get("max_tokens"))
-    assert body_max_tokens == 2000
+    assert body_max_tokens == 16384
     # The field this Vaayu build ignores must NOT be the sole carrier.
     assert payload.get("max_completion_tokens") is None
 
@@ -211,6 +237,39 @@ def test_a_real_openai_provider_still_uses_the_client_field_not_extra_body() -> 
     kwargs = PROVIDERS["anthropic"].build_kwargs(_settings(max_output_tokens=777), role="coder")
     assert kwargs["max_tokens"] == 777
     assert "extra_body" not in kwargs
+
+
+# --- OPEN-258: the cap a run records is the cap it sent ---------------------
+
+
+@pytest.mark.parametrize(
+    ("output_caps", "user_value", "sent"),
+    [
+        (True, None, 16384),  # Rudra's own coder cap on vaayu
+        (False, None, None),  # caps off: nothing on the wire
+        (True, 9999, 9999),  # the user's own value wins over the role cap
+        (False, 9999, 9999),  # ...and survives the caps-off switch
+    ],
+)
+def test_output_cap_for_names_the_cap_build_model_sends(
+    output_caps: bool, user_value: int | None, sent: int | None
+) -> None:
+    """meta.json records `output_cap_for`, so it must agree with the wire.
+
+    Before OPEN-258 no run recorded its caps, and an archive showed which cap
+    was in force only when a reply hit it. A record that reads the role cap
+    while `--no-output-caps` sends nothing would be a false claim, so each case
+    checks the wire and the record against the same literal."""
+    cfg = _vaayu_cfg(output_caps=output_caps, max_output_tokens=user_value)
+    assert _wire_max_tokens(build_model("coder", cfg)) == sent
+    assert output_cap_for("coder", cfg) == sent
+
+
+def test_output_cap_for_reads_a_provider_default_on_its_own_field() -> None:
+    """Ollama has no role caps; it sends its own `num_predict` default."""
+    cfg = make_config(max_output_tokens=None)  # the suite's ollama role
+    assert build_model("coder", cfg).num_predict == 131072
+    assert output_cap_for("coder", cfg) == 131072
 
 
 # --- Task 3: a truncation must be visible, not silent ---------------------

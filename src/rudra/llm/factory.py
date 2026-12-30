@@ -43,6 +43,28 @@ logger = logging.getLogger(__name__)
 _UNCAPPED_ROLE = "__output_caps_disabled__"
 
 
+def _cap_role(config: Config, role: str) -> str:
+    """The role name the cap is resolved under: `role`, or none with caps off."""
+    return role if config.agent.output_caps else _UNCAPPED_ROLE
+
+
+def output_cap_for(role: str, cfg: Config | None = None) -> int | None:
+    """The output cap `build_model(role)` sends, or None when it sends none.
+
+    OPEN-258: meta.json records this, because an archive otherwise shows which
+    cap was in force only when a reply hit it. It resolves through the same
+    `_cap_role` and `_resolve_max_output` as `build_kwargs`, and under the same
+    condition `build_kwargs` emits on (`tests/llm/test_output_caps.py` pins it
+    against the wire). An unknown provider is None: `build_model` raises there.
+    """
+    config = cfg or get_config()
+    settings = config.model_for(role)
+    entry = PROVIDERS.get(settings.provider)
+    if entry is None or entry.max_output_kwarg is None:
+        return None
+    return entry._resolve_max_output(settings, _cap_role(config, role))
+
+
 def _apply_provider_profile():
     """Resolve deepagents' beta provider-profile helper.
 
@@ -124,8 +146,7 @@ def build_model(
 
     spec = f"{entry.lc_prefix}:{settings.model}"
 
-    cap_role = role if config.agent.output_caps else _UNCAPPED_ROLE
-    role_kwargs: dict[str, Any] = entry.build_kwargs(settings, role=cap_role)
+    role_kwargs: dict[str, Any] = entry.build_kwargs(settings, role=_cap_role(config, role))
     if entry.needs_api_key:
         role_kwargs["api_key"] = _resolve_api_key(role, settings)
 

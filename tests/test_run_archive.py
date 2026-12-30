@@ -576,6 +576,22 @@ def test_model_facts_records_the_endpoint_and_never_the_key() -> None:
     }
 
 
+async def test_run_start_meta_records_the_output_cap_each_role_sends(hermetic: Path) -> None:
+    """OPEN-258: no run recorded its caps, so an archive showed which cap was
+    in force only when a reply hit it. The coder's is the user's own value;
+    `default` is the built-in ollama role, which sends ollama's own
+    `num_predict` default."""
+    from rudra.agent.main_agent import create_main_agent
+
+    root = _project(hermetic, "[model.coder]\nmax_output_tokens = 3000\n")
+    agent = await create_main_agent(root, "task")
+    meta = json.loads((ensure_layout(root).logs / META_NAME).read_text(encoding="utf-8"))
+    await agent.close()
+
+    assert meta["models"]["coder"]["output_cap"] == 3000
+    assert meta["models"]["default"]["output_cap"] == 131072
+
+
 async def test_the_archive_never_contains_an_api_key(hermetic: Path) -> None:
     """A run configured with a literal key must not leave it in the archive."""
     from rudra.agent.main_agent import create_main_agent

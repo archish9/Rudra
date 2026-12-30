@@ -412,7 +412,7 @@ and the transcript are archived to
 `~/.local/state/rudra/runs/<project>/<run-id>/` — `$XDG_STATE_HOME/rudra/runs/`
 where that is set — beside a `meta.json` naming the project path, the run
 id, the platform and Python it ran on, the permission mode, and the
-provider, model and `base_url` of each role. The same `meta.json` is written
+provider, model, `base_url` and output cap of each role. The same `meta.json` is written
 into `.rudra/run/logs/` when the run starts, so the folder you would attach
 to a bug report says what produced it. The API key is never recorded and
 `config.toml` is never copied. Retention is per project:
