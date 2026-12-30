@@ -21,6 +21,14 @@ are permanent and are deliberately **not** in execution order — the order is t
 > and the stream is OPEN-139's fix, `llm/providers.py:95-107`. OPEN-194 was deleted: the owner
 > counted the 2026-12-17 review of the shipped change (`1f7e005`, `58bd249`) as its
 > final one. One untracked item was filed (OPEN-242).
+>
+> **Merged 2026-12-30** from the Linux machine's own copy, which was still
+> gitignored there. Its one open item, VAAYU-2, is filed here as **OPEN-271**, with
+> the sub-items already done left out (P1 and P8 in `45b699c`; P5 by OPEN-232 in
+> `020f2b8`). Its one standing rule is kept as a note below the open rows. Its DONE
+> rows were deleted: VAAYU-1 (`46c8570..412df53`) and STREAM-ADVERT-T4, T5, T5a and
+> T5b (`bb31ca2`, `186e476`, `103f487`, `f0b9675`), all on `main`. T5's engine
+> finding is Vaayu's row `PREFIX-HIT-NONDETERMINISM-DENSE` (Vaayu `todo.md`).
 
 ---
 
@@ -58,6 +66,7 @@ Phase 2: laya features (plans ready; each plan lists its own owner decisions)
 
 Phase 3: other features (placed by Claude; the owner orders)
   15  OPEN-262              owner first (flag, scope, glob escaping): `rudra audit` prints refused commands as ready-to-paste allow rules
+  16  OPEN-271              parallel fan-out follow-ups (was VAAYU-2); most only matter once OPEN-251's signal lifts (placed by Claude; the owner orders)
 
 Waiting on something outside a session (not in the order)
       OPEN-195  BLOCKED (needs an in-situ compaction A/B)
@@ -142,11 +151,35 @@ and the live-verification contract.
 | **OPEN-266** | PENDING (filed 2026-12-29 while working OPEN-258 + OPEN-223; pre-existing; never observed in a run; **owner first**, because it changes when `PromptTooLong` fires with caps off) | With `output_caps = false` (or `--no-output-caps`), the coder's input reserve is still its role cap, although no cap goes on the wire: 16,384 on `vaayu` since OPEN-258, 2,000 on `openai_compatible`. The coder's pre-send ceiling therefore stays at `max_seq_len` minus that cap. The reserve's own docstring says a role that caps nothing returns None, so the summarizer falls back to `DEFAULT_OUTPUT_RESERVE`, 1,024. So a caps-off A/B changes the wire cap but not the ceiling: on a 32,768 window that is 16,384 on vaayu (30,768 on openai_compatible) instead of 31,744. Measured 2026-12-29 on `536117f` (vaayu coder, no `max_output_tokens` set, built through `build_model` and `_output_reserve_for`): caps on, wire `extra_body.max_tokens` 2000 and reserve 2000; caps off, wire `None` and reserve 2000. Re-measured the same way after OPEN-258 raised vaayu's coder cap (the commit that closed it): caps on, wire 16384 and reserve 16384; caps off, wire `None` and reserve 16384. What Vaayu decodes to when the request carries no `max_tokens` was not checked, so which reserve is right with caps off is a decision, not a given. | `subagents/build.py:243-247` (`_output_reserve_for` calls `entry._resolve_max_output(settings, spec.role)` with the real role); its docstring `:240-241`. The caps-off switch exists only in `llm/factory.py:46-48` (`_cap_role`: `role if config.agent.output_caps else _UNCAPPED_ROLE`), which `_output_reserve_for` does not read. `llm/providers.py:214-218` (precedence); neither self-hosted entry sets `default_max_output_tokens` (field default `None`, `:62`). Fallback `middleware/summary_cutoff.py:136` (`DEFAULT_OUTPUT_RESERVE = 1024`). No test covers `_output_reserve_for` with caps off: `tests/middleware/test_prompt_ceiling.py` passes `output_reserve` as a constant (`:45`, `:73`), and its one wiring test, `test_the_subagent_stack_threads_the_hard_window_and_reserve` (`:414`), runs with caps on. |
 | **OPEN-267** | PENDING (filed 2026-12-29 while working OPEN-258 + OPEN-223, at the owner's request; pre-existing; **owner first**, because what to change, if anything, is not known) | A coder wrote a test with a wrong expected value. Every later attempt argued with that test and none changed it. t2's spec says `average_word_length` is "the mean length of all words rounded to two decimal places". For `"hello hi"` that is (5 + 2) / 2 = 3.5, and the code returned 3.5. The coder's first write of `tests/test_textstats.py` asserted 4.5, with the comment `(5 + 4) / 2 = 4.5`. On t2's attempts 2 and 3, the coder read the two files and decoded until the 2,000-token cap, never closing `</think>`. "The test expects 4.5, but my calculation gives 3.5." appears 10 times in one reply, and the test's comment is quoted 8 times in the other. Neither attempt wrote anything, so t2 went BLOCKED. The planner's recovery task t3 then asked the coder to "compute average_word_length as mean of individual word lengths (not total chars / word count)". The code already did that, so the recovery aimed at the code and not at the test. Nothing measured why the coder trusted its own test over the spec. It did not recur on 2026-12-29's rerun from the same seed under OPEN-258's raised caps (archive `open258-textstats-20261229-191226-65dd50b4`): the coder's first tests were right and both tasks passed on their first attempt, so one rerun does not show how often it happens. The prompt, the blocker text and the model are all open, so this row records the failure and proposes no fix. | Live run `open238-live-20261228-154803`, archive `~/.local/state/rudra/runs/open238-live-20261228-154803-c6b91299/cc9896f42e5f/`. `tests.log:14-17` (`# (5 + 4) / 2 = 4.5`, `assert 3.5 == 4.5`). `debug-cc9896f42e5f.jsonl:91`, the coder's `write_file` of `tests/test_textstats.py` that carries the assertion. It follows the coder's 4th `model_call`, 1,918 output tokens. The two looping replies: `docs/superpowers/specs/2026-12-29-open-258-223-output-caps/replay/what_the_cut_tokens_were.out:28`, `:31` (local; `docs/` is untracked on purpose). `ledger.json`: t2 BLOCKED after 3 attempts; t3's description as quoted. The cap that ended each loop was the coder's old 2,000 (OPEN-258 raised vaayu's to 16,384, so the same loop would now run about 2.4 h per reply at the measured ~1.9 tokens/s); t3's DONE with `files_touched: []` is OPEN-259. |
 
+### Filed 2026-12-30 (merged from the Linux machine's ledger)
+
+| row | status | item | evidence |
+|---|---|---|---|
+| **OPEN-271** | PENDING (was VAAYU-2 on the Linux machine; filed there 2026-10-17 by the final whole-branch review of VAAYU-1, all deferred as non-blocking; none changes today's serial behaviour at a concurrency of 1. Renumbered and merged 2026-12-30) | Follow-ups to the parallel fan-out (Layer 1) and its Layer 2. **Concurrency over 1 only** (parallel mode cannot start until then, OPEN-251's signal): **P3** emit an `integration-regression` NOTICE and an `integration_gate_result` in `usage.json` (the redo is already in `ledger.json` `redo_reasons`). **P7** `merge_conflicts` counts every not-ok merge and the redo message always says "conflicted": rename it to `failed_merge_backs`, or branch the message on `MergeResult.conflicted`. **P4** delete the `rudra-wt/*` branch when its worktree is removed, or the refs pile up in the user's repo. **P9** decide the per-worktree `.venv` policy for a parallel task that declares a NEW dependency (today: a shared symlink and no re-sync; a host that cannot symlink falls back to the machine interpreter). **Independent of concurrency:** **P2** add a `RUDRA_MAX_PARALLEL_TASKS` env mapping and a `config/template.py` line, like every other `[tools]` key. **P6** tighten `test_parallel_work_redo_cap_blocks`, whose `or t1.note` clause makes one assertion unable to fail. **Layer 2:** **L2** have the `breakdown` stage emit `Task.depends_on` as a scheduling hint, so the frontier skips known-dependent tasks and wastes fewer redos; Layer 1's merge and gate keep it correct, so a wrong edge costs a redo, not a wrong result. | **Verified 2026-12-30 on `a2c6ae6`:** P3: no `integration-regression` or `integration_gate_result` anywhere in `src/`; the regression redo is `loop/parallel.py:432-439`. P7: `record_merge_conflict()` runs on any `not result.ok` (`loop/parallel.py:421-430`; counter `context/usage.py:404`, `:454-455`), while `MergeResult.conflicted` exists (`git/core.py:439-461`). P4: the branch is named at `loop/parallel.py:55`, and `worktree_remove` runs `git worktree remove` only (`git/core.py:399-412`). P9: `_share_main_venv`, `loop/parallel.py:183-200`. P2: `config/layers.py:221` maps `test_timeout` and nothing maps `max_parallel_tasks`; `config/template.py:230` has `test_timeout` and no `max_parallel_tasks` line. P6: `tests/loop/test_parallel_work.py:540`. L2: no `depends_on` anywhere in `src/`. Design: `docs/superpowers/specs/2026-10-16-vaayu-batching-hint-fanout-design.md` §9 (Layer 2), a local note on the Linux machine (`docs/` is untracked on purpose). |
+
 ### Carried from the lost ledger — salvaged, subject unverified
 
 | row | status | item | evidence |
 |---|---|---|---|
 | **OPEN-181** | PENDING | NVIDIA endpoints answer `400 Unsupported parameter(s): session_id`. | Filed in `docs/superpowers/plans/2026-11-19-laya-decision-integration/`. `llm/factory.py:151-162` sends `extra_body={"session_id": ...}` gated on `accepts_session_id` (`llm/providers.py:114`), which is `True` for `openai_compatible` — and an NVIDIA endpoint is configured that way. **Checked 2026-12-28:** seen live on 2026-11-20 (`docs/superpowers/plans/2026-11-19-laya-decision-integration/04-LIVE-VERIFICATION.md:64-68`, `nemotron-3-ultra-550b-a55b`). The code that causes it is unchanged: `openai_compatible` has `accepts_session_id=True` (`llm/providers.py:300`), as does the named `vaayu` entry (`:325-328`), and `llm/factory.py:185-193` sends the id. It can't be re-tested live under the Vaayu-only rule |
+
+---
+
+## Standing rule: pin prefix coverage, or do not compare text
+
+Not a work item, and not to be closed: read it before any A/B on Vaayu. Measured
+2026-12-21 for STREAM-ADVERT-T5's control arms: four identical `temperature: 0`
+requests to the live engine returned three different 200-token answers, streamed
+and non-streamed alike. Re-measured the same day with the mode held constant and
+prefix coverage varied: the engine **is** reproducible at 200 tokens when coverage
+is equal (`warm1 == warm2` byte-identical in both trials at 81/82 cached), while a
+31-33/82 arm differs, as early as char 30. So the rule is not "no text A/B past
+48 tokens". It is: **pin prefix coverage across arms, or do not compare text at
+all.** Turn 1 and turn N of a session are different regimes. The cause is on the
+engine side, Vaayu's row `PREFIX-HIT-NONDETERMINISM-DENSE`; it is here only
+because it limits how this repo may measure. Evidence:
+`docs/superpowers/plans/2026-12-21-stream-vs-nonstream-ids-RESULTS.md`, a local
+note on the Linux machine (`docs/` is untracked on purpose).
 
 ---
 
