@@ -98,6 +98,8 @@ def test_recording_accumulates_per_role():
         # one is a key every reader of usage.json has to guard.
         "summaries_refused": 0,
         "context_overflows": 0,
+        # Added by OPEN-259 D2: coder attempts that changed no file.
+        "empty_attempts": 0,
         # Added by OPEN-104: writes refused for being a file whose only
         # content announces the work is finished.
         "completion_files_refused": 0,
@@ -427,6 +429,7 @@ def test_seconds_per_call_is_never_stored() -> None:
         "tool_routes_answered",
         "summaries_refused",
         "context_overflows",
+        "empty_attempts",
         "completion_files_refused",
         "scratch_writes_refused",
         "installs_refused",
@@ -774,3 +777,12 @@ def test_upgrade_guard_counters_increment_and_serialize() -> None:
     assert serialized["upgrade_guards_fired"] == 1
     assert serialized["upgrade_overrides"] == 1
     assert serialized["kg_edges_written"] == 2
+
+
+def test_empty_attempts_are_counted_per_role() -> None:
+    """OPEN-259 D2: an attempt that changed no file costs a coder call and
+    leaves no file behind, so nothing else in usage.json shows it."""
+    usage = RunUsage()
+    usage.record_empty_attempt("coder")
+    usage.record_empty_attempt("coder")
+    assert usage.as_dict()["coder"]["empty_attempts"] == 2

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 
 import pytest
 from rich.console import Console
 
+from rudra.decide.gates import Triage
 from rudra.loop import engine
-from rudra.loop.engine import LoopContext, Outcome, run_task
+from rudra.loop.engine import CHANGED_NOTHING_LINE, LoopContext, Outcome, run_task
 from rudra.loop.engine import changed_since as real_changed_since
 from rudra.loop.engine import git_snapshot as real_git_snapshot
 from rudra.loop.ledger import Ledger, TaskStatus
@@ -486,11 +488,11 @@ async def test_a_coder_that_writes_nothing_is_a_failed_attempt(monkeypatch, cont
     That is a report which is green because it JUDGED NOTHING -- and the stub
     was `passing_report()`, whose test stage passed, which is not that report.
 
-    Since OPEN-27 the two are distinguished, so the stub has to be the one
-    the description names. A vacuous gate still blocks, which is this test.
-    A gate that genuinely ran the tests and passed does not, which is
-    `test_an_empty_diff_passes_when_the_gate_is_green_and_tests_judged` --
-    the case where an earlier task had already done this one's work.
+    So the stub is the one the description names, and a vacuous gate blocks,
+    which is this test. OPEN-27 let a gate that genuinely ran the tests and
+    passed mark an empty diff DONE; OPEN-259 D2 (owner, 2026-12-30: "Empty
+    diff = failed attempt") reverted that, and the green case is now
+    `test_an_empty_attempt_over_a_green_gate_is_a_failed_attempt`.
     """
     monkeypatch.setattr(engine, "changed_since", lambda ctx, before: ())
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: vacuous_report())
@@ -526,10 +528,9 @@ async def test_a_coder_that_writes_nothing_outside_a_repo_is_a_failed_attempt(mo
         test       not_applicable  'this project declares no test command'
         stubs      passed          '0 changed file(s) scanned'
 
-    `passing_report()` described a world this test cannot be in. Since
-    OPEN-27 an empty diff asks the gate instead of assuming, so the stub has
-    to be one the gate could actually produce -- and with the faithful one
-    the task still blocks, which is what this test is for.
+    `passing_report()` described a world this test cannot be in, so the stub
+    is one the gate could actually produce -- and with the faithful one the
+    task blocks, which is what this test is for.
     """
     monkeypatch.setattr(engine, "git_snapshot", real_git_snapshot)
     monkeypatch.setattr(engine, "changed_since", real_changed_since)
@@ -1018,7 +1019,9 @@ async def test_with_no_baseline_a_failure_blocks_exactly_as_before(monkeypatch, 
 
 
 # --------------------------------------------------------------------------
-# OPEN-27: an empty diff is a failure only if nothing can confirm otherwise
+# OPEN-259 D2 (owner, 2026-12-30): an attempt that changes no file is a failed
+# attempt, whatever the gate says, and two in a row block. It reverts OPEN-27,
+# which let a green gate that ran the tests mark an empty diff DONE.
 # --------------------------------------------------------------------------
 
 
@@ -1049,32 +1052,260 @@ def wrote_nothing(monkeypatch):
     monkeypatch.setattr(engine, "changed_since", lambda ctx, before: ())
 
 
-async def test_an_empty_diff_passes_when_the_gate_is_green_and_tests_judged(
+async def test_an_empty_attempt_over_a_green_gate_is_a_failed_attempt(
     monkeypatch, context, wrote_nothing
 ):
-    """Run `6ec092f525e7`: `t1` built add/list/complete/remove for real, so
-    `t2` found its work done and wrote nothing -- correctly -- and was
-    blocked for it. The project was complete and its tests passed."""
+    """Replaces OPEN-27's pass. Owner, 2026-12-30 (OPEN-259 D2): "Empty diff
+    = failed attempt" -- a green gate that ran the tests does not make an
+    attempt that changed no file DONE, and two such attempts in a row block
+    before the fix budget runs out."""
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
 
     outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
-    assert task.status is TaskStatus.DONE
-    assert task.attempts == 1, "no attempt is spent re-asking for work that exists"
+    assert outcome is Outcome.BLOCKED and task.status is TaskStatus.BLOCKED
+    assert task.attempts == 2, "two empty in a row block before the budget runs out"
 
 
-async def test_that_pass_says_it_wrote_nothing_and_why_that_was_fine(
-    monkeypatch, context, wrote_nothing
-):
-    """This item's own lesson: three defects have now worn the same note.
-    A reader must be able to tell which one they are looking at."""
+async def test_two_empty_attempts_block_with_the_last_reply(monkeypatch, context, wrote_nothing):
+    """Note (a): the planner reads `task.note` when it re-plans, and a coder
+    that wrote nothing usually said why in its reply."""
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(
+            name=name, text="The tests already exist in tests/test_convert.py.", ok=True
+        )
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
 
     _, task, _ = await run_one(context)
 
-    assert "wrote nothing" in task.note
-    assert "already" in task.note.lower()
+    assert task.note.startswith(
+        "no progress: the coder wrote nothing on two attempts in a row.\n\nIts last reply:\n\n"
+    )
+    assert "The tests already exist in tests/test_convert.py." in task.note
+
+
+async def test_the_two_empty_note_quotes_the_second_reply_not_the_first(
+    monkeypatch, context, wrote_nothing
+):
+    """The note's "last reply" is the second empty attempt's."""
+    replies = iter(["first reply", "second reply"])
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text=next(replies), ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    _, task, _ = await run_one(context)
+
+    assert "second reply" in task.note
+    assert "first reply" not in task.note
+
+
+async def test_the_two_empty_note_quotes_the_failing_gate(monkeypatch, context, wrote_nothing):
+    """Claude's call 5: the gate quoted is the one the second empty attempt
+    drew, the one failing now."""
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report(CLI_FINDINGS))
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+    assert "tests/test_cli.py:119" in task.note
+
+
+async def test_the_quoted_reply_is_capped_at_1500_characters(monkeypatch, context, wrote_nothing):
+    """The owner's note (a): the reply's LAST 1,500 characters, where a coder
+    says what it concluded."""
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text="a" * 3000 + "END", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    _, task, _ = await run_one(context)
+
+    quoted = task.note.split("Its last reply:\n\n", 1)[1]
+    assert len(quoted) == 1500
+    assert quoted.endswith("END")
+
+
+async def test_the_quoted_reply_is_redacted(monkeypatch, context, wrote_nothing):
+    """Claude's call 4: the note goes into ledger.json, the palace and the
+    planner's prompt, and a diagnostic never carries a secret (CLAUDE.md
+    §8a)."""
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(
+            name=name, text="I found OPENAI_API_KEY=sk-test1234567890 in .env.", ok=True
+        )
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    _, task, _ = await run_one(context)
+
+    assert "sk-test1234567890" not in task.note
+    assert "<redacted>" in task.note
+
+
+async def test_an_empty_reply_is_written_as_no_reply_text(monkeypatch, context, wrote_nothing):
+    """Claude's call 4: an empty reply is said, not left as a blank."""
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        return SubagentResult(name=name, text="", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    _, task, _ = await run_one(context)
+
+    assert "Its last reply:\n\n(no reply text)" in task.note
+
+
+async def test_an_attempt_that_writes_resets_the_empty_run(monkeypatch, context):
+    """Two empty attempts IN A ROW block; one that wrote a file between them
+    starts the count again. Four distinct gates, so the writing attempt is
+    not blocked as the same failure twice."""
+    context.cfg.agent.max_fix_attempts = 4
+    _diffs(monkeypatch, (), ("a.py",), (), ())
+    _gate_sequence(
+        monkeypatch,
+        failing_report((Finding("a.py", 1, "one"),)),
+        failing_report((Finding("a.py", 2, "two"),)),
+        failing_report((Finding("a.py", 3, "three"),)),
+        failing_report((Finding("a.py", 4, "four"),)),
+    )
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.attempts == 4
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+
+
+async def test_a_given_back_dispatch_does_not_reset_the_empty_run(
+    monkeypatch, context, wrote_nothing
+):
+    """Claude's call 3: a provider error is not an attempt (OPEN-46 gives it
+    back), so it neither counts toward the run of empty attempts nor ends
+    it."""
+    dispatched: list[str] = []
+
+    async def coder(name, prompt, *, context, thread_id=None):
+        dispatched.append(name)
+        if len(dispatched) == 2:
+            return SubagentResult(name=name, text="", ok=False, error="boom")
+        return SubagentResult(name=name, text="read it", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", coder)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert len(dispatched) == 3, "two served empty attempts and the error between them"
+    assert task.attempts == 2
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+
+
+async def test_the_retry_after_an_empty_attempt_says_it_changed_nothing(
+    monkeypatch, context, wrote_nothing
+):
+    """The owner's line (OPEN-259 D2), over a green gate: the retry is told its
+    previous attempt changed no file, and the first attempt is not."""
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [])
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE not in prompts[0]
+    assert CHANGED_NOTHING_LINE in prompts[1]
+
+
+async def test_over_a_red_gate_the_line_follows_the_failure(monkeypatch, context, wrote_nothing):
+    """Claude's call 1: the line goes after any empty attempt, and over a red
+    gate it comes after the gate's failure text."""
+    monkeypatch.setattr(
+        engine,
+        "verify_project",
+        lambda *a, **k: failing_report((Finding("models.py", 4, "gate failure"),)),
+    )
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [])
+
+    await run_one(context)
+
+    assert prompts[1].index("models.py:4: gate failure") < prompts[1].index(CHANGED_NOTHING_LINE)
+
+
+async def test_a_green_gate_after_an_empty_attempt_drops_the_earlier_failure(monkeypatch, context):
+    """OPEN-275: every gate a retry follows is the one it is told about. A
+    gate that ran the tests and passed leaves no failure to fix, so the retry
+    is not sent the one an earlier attempt drew."""
+    _real_diff(monkeypatch)
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [{"a.py": "x = 1\n"}])
+    _gate_sequence(monkeypatch, failing_report(), passing_report())
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE in prompts[2]
+    assert "did not pass verification" not in prompts[2]
+    assert "a.py:3: bad type" not in prompts[2]
+
+
+async def test_a_vacuous_gate_after_an_empty_attempt_keeps_the_earlier_failure(
+    monkeypatch, context
+):
+    """A gate that judged no tests says nothing about the earlier failure, so
+    the retry is still sent it."""
+    _real_diff(monkeypatch)
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [{"a.py": "x = 1\n"}])
+    _gate_sequence(monkeypatch, failing_report(), vacuous_report())
+
+    await run_one(context)
+
+    assert "a.py:3: bad type" in prompts[2]
+    assert CHANGED_NOTHING_LINE in prompts[2]
+
+
+async def test_a_retry_after_a_writing_attempt_does_not_say_it_changed_nothing(
+    monkeypatch, context
+):
+    _real_diff(monkeypatch)
+    prompts = _scripted_subagents(
+        monkeypatch, context.project_path, [{"a.py": "x = 1\n"}, {"a.py": "x = 2\n"}]
+    )
+    _gate_sequence(
+        monkeypatch,
+        failing_report((Finding("a.py", 1, "one"),)),
+        failing_report((Finding("a.py", 2, "two"),)),
+    )
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE not in prompts[1]
+
+
+async def test_a_writing_attempt_ends_the_changed_nothing_line(monkeypatch, context):
+    """The line is about the PREVIOUS attempt: after one that wrote a file, the
+    next is not told it changed nothing, even though an earlier one did."""
+    _real_diff(monkeypatch)
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [{}, {"a.py": "x = 1\n"}])
+    _gate_sequence(
+        monkeypatch,
+        failing_report((Finding("a.py", 1, "one"),)),
+        failing_report((Finding("a.py", 2, "two"),)),
+        failing_report((Finding("a.py", 3, "three"),)),
+    )
+
+    await run_one(context)
+
+    assert CHANGED_NOTHING_LINE in prompts[1]
+    assert CHANGED_NOTHING_LINE not in prompts[2]
 
 
 async def test_a_green_but_vacuous_gate_still_blocks(monkeypatch, context, wrote_nothing):
@@ -1089,14 +1320,20 @@ async def test_a_green_but_vacuous_gate_still_blocks(monkeypatch, context, wrote
     assert "wrote nothing" in task.note
 
 
-async def test_the_vacuous_block_says_the_project_could_not_confirm_it(
+async def test_the_vacuous_empty_attempt_is_announced_as_judging_no_tests(
     monkeypatch, context, wrote_nothing
 ):
+    """The final note is note (a) now, so the vacuous gate's reason is said
+    where each empty attempt is announced."""
+    trace = RecordingTrace()
+    context.subagents.trace = trace
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: vacuous_report())
 
     _, task, _ = await run_one(context)
 
-    assert "no tests" in task.note.lower()
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+    assert trace.notices
+    assert all("passed with no tests judged" in text for _, text in trace.notices)
 
 
 async def test_an_empty_diff_with_a_failing_gate_still_blocks(monkeypatch, context, wrote_nothing):
@@ -1107,17 +1344,20 @@ async def test_an_empty_diff_with_a_failing_gate_still_blocks(monkeypatch, conte
     assert outcome is Outcome.BLOCKED
 
 
-async def test_an_empty_diff_riding_someone_elses_red_suite_still_passes(
+async def test_an_empty_diff_riding_someone_elses_red_suite_is_not_done(
     monkeypatch, context, wrote_nothing
 ):
-    """OPEN-23's baseline composes with this one: a failure that predates the
-    task is not evidence against it, here either."""
+    """OPEN-23's baseline spares a task that WROTE something from failures
+    that predate it. It no longer makes an attempt that changed no file DONE
+    (OPEN-259 D2): the inherited failures are still failing, and the task did
+    nothing."""
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report(CLI_FINDINGS))
     context.failure_baseline = frozenset({"tests/test_cli.py:119"})
 
-    outcome, _, _ = await run_one(context)
+    outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
+    assert outcome is Outcome.BLOCKED
+    assert task.status is TaskStatus.BLOCKED
 
 
 async def test_an_empty_diff_that_broke_something_new_still_blocks(
@@ -1171,8 +1411,11 @@ async def test_a_guard_halt_survives_a_task_that_then_passes(monkeypatch, contex
 
 
 async def test_a_guard_halt_survives_a_task_that_wrote_nothing(monkeypatch, context):
-    """The other branch that overwrites the note: `_already_satisfied_note`
-    on an empty diff the gate confirms needed no work (OPEN-27)."""
+    """The other branch that overwrites the note: the empty-diff branch, which
+    writes `_wrote_nothing_note` and, on the second empty attempt in a row,
+    the two-empty note (OPEN-259 D2). A halted attempt that wrote nothing is
+    still an attempt, so the task blocks on the second one, and both halts
+    stay in `halts`."""
 
     async def halting(name, prompt, *, context, thread_id=None):
         return SubagentResult(
@@ -1184,8 +1427,8 @@ async def test_a_guard_halt_survives_a_task_that_wrote_nothing(monkeypatch, cont
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
     outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
-    assert task.halts == ("80 tool calls in one invocation",)
+    assert outcome is Outcome.BLOCKED
+    assert task.halts == ("80 tool calls in one invocation",) * 2
 
 
 async def test_every_halted_attempt_is_recorded_not_just_the_last(monkeypatch, context):
@@ -1988,24 +2231,20 @@ async def test_the_tester_s_files_join_the_task_s_rather_than_replace_them(monke
     assert task.files_touched == ("a.py", "b.py", "tests/test_b.py")
 
 
-async def test_a_retry_that_wrote_nothing_and_passes_does_not_claim_the_work_was_in_place(
-    monkeypatch, context
-):
-    """OPEN-27's note is true of a FIRST attempt that wrote nothing: an earlier
-    task built this one's work. On a retry it is false -- this task's own
-    previous gate did not accept it -- and it hid that."""
+async def test_a_retry_that_passes_on_its_own_earlier_files_is_not_done(monkeypatch, context):
+    """OPEN-259 D2's boundary (owner, 2026-12-30): "A retry that passes on its
+    own earlier files is still retried, and it ends BLOCKED". Attempt 1 wrote
+    a.py and failed; attempts 2 and 3 wrote nothing over a green gate, so the
+    same files drew two verdicts and the task is not DONE on the second."""
     _real_diff(monkeypatch)
     _scripted_subagents(monkeypatch, context.project_path, [{"a.py": "x = 1\n"}])
     _gate_sequence(monkeypatch, failing_report(), passing_report())
 
     outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
-    assert task.attempts == 2
+    assert outcome is Outcome.BLOCKED
+    assert task.attempts == 3
     assert task.files_touched == ("a.py",)
-    assert "wrote nothing on a retry" in task.note
-    assert "earlier attempt" in task.note
-    assert "already in place" not in task.note
 
 
 # --- OPEN-130: a coder that fails mid-stream still ran ----------------------
@@ -2169,7 +2408,7 @@ async def test_a_retry_after_an_attempt_that_wrote_nothing_is_told_why(
 
     await run_one(context)
 
-    assert len(prompts) == 3
+    assert len(prompts) == 2, "two empty attempts in a row block (OPEN-259 D2)"
     assert "did not pass verification" in prompts[1]
     assert "models.py:4: gate failure" in prompts[1]
 
@@ -2195,12 +2434,11 @@ async def test_a_retry_is_told_the_latest_gate_not_an_older_one(monkeypatch, con
     assert outcome is Outcome.BLOCKED
     assert "FixtureDef has no unittest" in prompts[2]
     assert "ModuleNotFoundError" not in prompts[2]
-    # The note of an attempt that wrote nothing names what THAT attempt was
-    # asked to fix -- attempt 3 was sent the second gate -- so it is computed
-    # before the blocker moves on to the third.
-    assert "wrote nothing on a retry" in task.note
-    assert "FixtureDef has no unittest" in task.note
-    assert "a third failure" not in task.note
+    # Attempts 2 and 3 both wrote nothing, so the task ends on the two-empty
+    # note, which quotes the gate the second of them drew: the third
+    # (Claude's call 5, OPEN-259).
+    assert "wrote nothing on two attempts in a row" in task.note
+    assert "a third failure" in task.note
 
 
 # --- OPEN-135: an escalation stops the run whether or not the coder wrote ----
@@ -2247,20 +2485,22 @@ async def test_an_escalation_on_a_retry_that_wrote_nothing_stops_the_run(monkeyp
 
 
 async def test_an_escalation_is_never_read_as_nothing_to_do(monkeypatch, context, wrote_nothing):
-    """The check comes before any verdict is read. OPEN-132's plan reads a
+    """The check comes before any verdict is read. OPEN-132's plan read a
     red gate as INHERITED in this branch, and an escalated gate has no test
-    stage verdict to veto `_confirms_nothing_to_do` -- so, under that verdict,
-    a task was marked DONE over a gate that never ran (its plan's code,
-    applied alone, 2026-09-17). Forced here by the verdict alone.
+    stage verdict to veto the old nothing-to-do check -- so, under that
+    verdict, a task was marked DONE over a gate that never ran (its plan's
+    code, applied alone, 2026-09-17). Forced here by the verdict alone.
 
     Two-sided, because placement is a separate claim from outcome: the plan
     says the check comes before `verdict_for`, and the record says this
     branch leaves `context.failure_baseline` untouched. `calls` staying
     empty is what catches the check moved AFTER `verdict_for` is called --
     the escalate return would happen either way, but `verdict_for` must
-    never run on an escalated gate. The `INHERITED` return is what catches
-    the check moved below `_confirms_nothing_to_do`, which would otherwise
-    read an escalated gate as nothing to do and mark the task DONE.
+    never run on an escalated gate. The `INHERITED` return is what caught
+    the check moved below the nothing-to-do check, which read an escalated
+    gate as nothing to do and marked the task DONE. OPEN-259 D2 deleted that
+    check, so no DONE leaves this branch now; the fake stays, so a verdict
+    read here again is still read as the most permissive one.
     """
     calls: list[None] = []
 
@@ -2333,6 +2573,11 @@ async def test_both_paths_report_an_escalation_the_same_way(monkeypatch, tmp_pat
 # times, and t2 went BLOCKED. Every later task would have. Owner, 2026-09-17,
 # option 2: a task that changed no file cannot have caused the failure, so a
 # gate that was already failing when it began is not its blocker.
+#
+# OPEN-259 D2 (owner, 2026-12-30) reverted that for the empty diff: an attempt
+# that changes no file is a failed attempt whatever the gate says, so t2's case
+# now ends BLOCKED on its second empty attempt. A task that DID write is still
+# judged by `verdict_for`, below.
 
 
 def collection_crash_report(exception="ModuleNotFoundError: No module named 'main'"):
@@ -2350,20 +2595,19 @@ def collection_crash_report(exception="ModuleNotFoundError: No module named 'mai
     )
 
 
-async def test_a_task_whose_work_exists_passes_over_a_crash_that_predates_it(
+async def test_an_empty_diff_over_a_crash_that_predates_it_is_not_done(
     monkeypatch, context, wrote_nothing
 ):
-    """t2, reproduced: nothing changed, the gate was red before the task."""
+    """t2, reproduced: nothing changed, the gate was red before the task.
+    OPEN-132 marked it DONE; OPEN-259 D2 retries it once and blocks it, and
+    the note quotes the crash so the re-plan can see what is failing."""
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: collection_crash_report())
-    context.baseline_failed = True
 
     outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
-    assert task.attempts == 1
-    assert "already failing before this task began" in task.note
+    assert outcome is Outcome.BLOCKED
+    assert task.attempts == 2
     assert "collected nothing" in task.note
-    assert "gate passes" not in task.note
 
 
 async def test_a_crash_still_blocks_a_task_that_changed_a_file(monkeypatch, context):
@@ -2372,7 +2616,6 @@ async def test_a_crash_still_blocks_a_task_that_changed_a_file(monkeypatch, cont
     _real_diff(monkeypatch)
     _scripted_subagents(monkeypatch, context.project_path, [{"main.py": "import nope\n"}])
     _gate_sequence(monkeypatch, collection_crash_report())
-    context.baseline_failed = True
 
     outcome, task, _ = await run_one(context)
 
@@ -2392,32 +2635,25 @@ async def test_without_evidence_the_gate_was_already_red_a_crash_still_blocks(
     assert outcome is Outcome.BLOCKED
 
 
-async def test_every_gate_run_records_whether_it_failed(monkeypatch, context):
-    """What the NEXT task reads as `baseline_failed`, set beside
-    `failure_baseline` at both gate sites."""
-    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: collection_crash_report())
-    await run_one(context)
-    assert context.baseline_failed is True
-
-    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
-    await run_one(context)
-    assert context.baseline_failed is False
+def test_the_loop_context_has_no_baseline_failed_field():
+    """D2 removed its only reader: the OPEN-132 override, which passed an
+    attempt that changed nothing over a gate already red (OPEN-259)."""
+    assert "baseline_failed" not in {f.name for f in dataclasses.fields(LoopContext)}
 
 
-async def test_an_empty_diff_over_inherited_failures_does_not_say_the_gate_passes(
+async def test_an_empty_diff_over_inherited_failures_is_not_done(
     monkeypatch, context, wrote_nothing
 ):
-    """Found while planning OPEN-132: the located half of the same branch
-    marked this DONE -- correctly -- with "the gate passes over the whole
-    project with its tests run", while tests/test_cli.py:119 failed."""
+    """The located half of the same case: every failure predates the task,
+    and the task changed no file. It is BLOCKED, and the note still names
+    the failure, now by quoting the gate (Claude's call 5, OPEN-259)."""
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report(CLI_FINDINGS))
     context.failure_baseline = frozenset({"tests/test_cli.py:119"})
-    context.baseline_failed = True
 
     outcome, task, _ = await run_one(context)
 
-    assert outcome is Outcome.DONE
-    assert "gate passes" not in task.note
+    assert outcome is Outcome.BLOCKED
+    assert task.status is TaskStatus.BLOCKED
     assert "tests/test_cli.py:119" in task.note
 
 
@@ -2548,7 +2784,8 @@ async def test_a_resumed_task_whose_own_work_is_in_place_gets_tests_not_a_block(
     escalated (no shell), so the run stopped with t1 PENDING. E2 resumed it,
     the coder correctly wrote nothing, and a green gate with no tests blocked
     it -- where the same files on the writing path get the tester."""
-    _diffs(monkeypatch, ("config.py", "database.py"))
+    # The resumed coder writes nothing; its tester writes a test, as run E's did.
+    _diffs(monkeypatch, ("config.py", "database.py"), (), ("tests/test_config.py",))
     reports = [escalating_report()]
     monkeypatch.setattr(engine, "verify_project", lambda *a, **k: reports.pop(0))
     ledger = Ledger()
@@ -2565,6 +2802,61 @@ async def test_a_resumed_task_whose_own_work_is_in_place_gets_tests_not_a_block(
     assert default_fakes == ["coder", "tester"]
     assert resumed is Outcome.DONE
     assert "wrote nothing" not in task.note
+
+
+async def test_a_resumed_task_whose_tester_also_writes_nothing_is_an_empty_attempt(
+    monkeypatch, context, default_fakes
+):
+    """OPEN-259 D2: the coder and the tester together are the attempt. Neither
+    changed a file, so the green gate with no tests is not a DONE."""
+    _diffs(monkeypatch, ("config.py", "database.py"))
+    reports = [escalating_report()]
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: reports.pop(0))
+    ledger = Ledger()
+    task = ledger.add("create the configuration and database setup")
+    assert await run_task(task, ledger, context=context) is Outcome.STOP_RUN
+
+    task, ledger, fresh = _resumed(context)
+    reports[:] = [no_test_judgement_report()] * 4
+    del default_fakes[:]
+    resumed = await run_task(task, ledger, context=fresh)
+
+    assert resumed is Outcome.BLOCKED
+    assert default_fakes == ["coder", "tester", "coder"]
+    assert task.attempts == 3
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+
+
+async def test_a_resumed_task_whose_triage_skips_the_tester_is_an_empty_attempt(
+    monkeypatch, context, default_fakes
+):
+    """OPEN-142's route with laya's triage skipping the tester: the coder
+    changed no file and nothing else ran, so the green gate with no tests is
+    still an empty attempt (OPEN-259 D2)."""
+
+    class Engine:
+        def available(self):
+            return True
+
+    monkeypatch.setattr(
+        engine, "triage", lambda *a: Triage(skip_tests=True, extra_attempts=0, domain=None)
+    )
+    _diffs(monkeypatch, ("config.py", "database.py"))
+    reports = [escalating_report()]
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: reports.pop(0))
+    ledger = Ledger()
+    task = ledger.add("create the configuration and database setup")
+    assert await run_task(task, ledger, context=context) is Outcome.STOP_RUN
+
+    task, ledger, fresh = _resumed(context)
+    fresh.decide = Engine()
+    reports[:] = [no_test_judgement_report()] * 4
+    del default_fakes[:]
+    resumed = await run_task(task, ledger, context=fresh)
+
+    assert resumed is Outcome.BLOCKED
+    assert "tester" not in default_fakes
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
 
 
 async def test_work_the_task_never_wrote_still_gets_no_tester_and_blocks(
@@ -2629,9 +2921,137 @@ async def test_a_resume_over_a_failing_gate_is_sent_the_failure_not_blocked_on_i
     outcome = await run_task(task, ledger, context=fresh)
 
     assert outcome is Outcome.BLOCKED
-    assert default_fakes == ["coder"] * 3, "the resumed run's budget went unspent"
+    # Two, not the budget's three: both resumed attempts wrote nothing, and two
+    # in a row block (OPEN-259 D2).
+    assert default_fakes == ["coder"] * 2
     assert "did not pass verification" in prompts[1]
-    assert not task.note.startswith("no progress")
+    assert task.note.startswith("no progress: the coder wrote nothing on two attempts in a row.")
+    assert not task.note.startswith("no progress: the same failure twice")
+
+
+# --------------------------------------------------------------------------
+# OPEN-259 D2: two attempts in a row that change no file block the task
+# --------------------------------------------------------------------------
+
+
+async def test_the_live_run_s_recovery_task_that_wrote_nothing_is_not_done(
+    monkeypatch, context, wrote_nothing
+):
+    """OPEN-259's t3, from run live-20261228-154803's ledger-final.json. t2
+    was BLOCKED on four failures; the blocked consult added t3 to fix them;
+    t3's coder changed no file, the gate failed on exactly t2's four, OPEN-23's
+    baseline read them as inherited, and the empty-diff branch marked t3 DONE
+    with `files_touched: []`. A recovery task is an ordinary task for D2."""
+    findings = (
+        Finding("tests/test_textstats.py", 124, ""),
+        Finding("tests/test_textstats.py", 137, ""),
+        Finding("tests/test_textstats.py", 79, "AssertionError"),
+        Finding("textstats.py", 90, "TypeError"),
+    )
+    ledger = Ledger()
+    ledger.add("Create slug.py with slugify(text)").status = TaskStatus.DONE
+    t2 = ledger.add("Create textstats.py, a dependency-free module, and tests/test_textstats.py")
+    t2.status = TaskStatus.BLOCKED
+    with ledger.unblocking(t2.id):
+        t3 = ledger.add(
+            "Fix textstats.py: compute average_word_length as mean of individual word "
+            "lengths (not total chars / word count), and fix format_report to pass a "
+            "list to str.join instead of multiple arguments"
+        )
+    assert (t2.id, t3.id, t3.unblocks) == ("t2", "t3", "t2")
+    context.failure_baseline = frozenset(
+        {
+            "tests/test_textstats.py:124",
+            "tests/test_textstats.py:137",
+            "tests/test_textstats.py:79",
+            "textstats.py:90",
+        }
+    )
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report(findings))
+
+    outcome = await run_task(t3, ledger, context=context)
+
+    assert outcome is Outcome.BLOCKED
+    assert t3.status is not TaskStatus.DONE
+
+
+async def test_empty_attempts_are_counted_and_announced(monkeypatch, context, wrote_nothing):
+    """CLAUDE.md §8a: the number the new rule decides on is written to
+    usage.json and to the run log while the run is in progress, naming the
+    task, the attempt, and whether it was the second in a row."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    await run_one(context)
+
+    assert usage.as_dict()["coder"]["empty_attempts"] == 2
+    assert [name for name, _ in trace.notices] == [engine.EMPTY_ATTEMPT_NOTICE] * 2
+    first, second = (text for _, text in trace.notices)
+    assert "passed with tests run" in first
+    assert "2 in a row" in second
+    assert "BLOCKED" in second
+    assert first == "t1: attempt 1 changed no file (gate passed with tests run); 1 in a row"
+    assert second == (
+        "t1: attempt 2 changed no file (gate passed with tests run); 2 in a row -- t1 is BLOCKED"
+    )
+
+
+async def test_an_empty_attempt_over_a_red_gate_is_announced_as_failing(
+    monkeypatch, context, wrote_nothing
+):
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report())
+
+    await run_one(context)
+
+    announced = [text for name, text in trace.notices if name == engine.EMPTY_ATTEMPT_NOTICE]
+    assert announced
+    assert all("(gate failing)" in text for text in announced)
+
+
+async def test_the_two_empty_block_records_its_block_signal_and_memory(
+    monkeypatch, context, wrote_nothing
+):
+    """A sixth BLOCKED site, and it does what the same-failure-twice block
+    does: the laya recovery gate's signal from the live report, then the
+    palace's record of the block."""
+    recorded: list[str] = []
+    monkeypatch.setattr(engine, "record_block_memory", lambda ctx, task: recorded.append(task.id))
+    monkeypatch.setattr(
+        engine,
+        "verify_project",
+        lambda *a, **k: failing_test_report("AssertionError: boom", counts="1 run, 1 failed"),
+    )
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.block_gate_output != ""
+    assert recorded == [task.id]
+
+
+async def test_with_one_attempt_an_empty_attempt_ends_at_the_budget_tail(
+    monkeypatch, context, wrote_nothing
+):
+    """`max_fix_attempts = 1`: one empty attempt spends the budget before a
+    second can happen, so the task ends at the BLOCKED tail, whose guard keeps
+    a note holding "wrote nothing" -- the one-attempt note, not the two-empty
+    one."""
+    context.cfg.agent.max_fix_attempts = 1
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.attempts == 1
+    assert "wrote nothing" in task.note
+    assert not task.note.startswith("no progress: the coder wrote nothing on two")
 
 
 # --------------------------------------------------------------------------

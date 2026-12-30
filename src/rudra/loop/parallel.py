@@ -146,13 +146,12 @@ def build_worktree_context(
     backend: Any,
     gate: Any,
     baseline: frozenset[str],
-    baseline_failed: bool,
 ) -> LoopContext:
     """A COPY of `base` rooted at `worktree_path` (design §10.1).
 
     Changed: `project_path`, the subagents' `backend`/`gate`/`project_path`
-    (the rerooted ones the caller built -- Task 9 owns the rooting), and the
-    two baseline fields. Every worktree in a batch forks from the same HEAD,
+    (the rerooted ones the caller built -- Task 9 owns the rooting), and
+    `failure_baseline`. Every worktree in a batch forks from the same HEAD,
     so they share ONE base-commit baseline captured once.
 
     Kept SHARED by reference, deliberately:
@@ -176,7 +175,6 @@ def build_worktree_context(
         subagents=subagents,
         project_path=worktree_path,
         failure_baseline=baseline,
-        baseline_failed=baseline_failed,
     )
 
 
@@ -208,7 +206,6 @@ async def run_parallel_batch(
     context: LoopContext,
     ledger: Any,
     base_baseline: frozenset[str],
-    baseline_failed: bool,
     make_worktree: Any,
     reroot: Any,
     run_task: Any = _engine_run_task,
@@ -219,9 +216,9 @@ async def run_parallel_batch(
 ) -> BatchResult:
     """Run `frontier` concurrently in worktrees, then merge back serially.
 
-    See the module docstring for the injected dependencies. `base_baseline`
-    and `baseline_failed` are the ONE base-commit gate state every worktree in
-    this batch forks from (design §6 base-baseline simplification).
+    See the module docstring for the injected dependencies. `base_baseline` is
+    the ONE base-commit gate state every worktree in this batch forks from
+    (design §6 base-baseline simplification).
     """
     main = context.project_path
     # Every op on the MAIN tree (worktree add/remove, merge, reset) runs under
@@ -271,7 +268,6 @@ async def run_parallel_batch(
                     backend=backend,
                     gate=gate,
                     baseline=base_baseline,
-                    baseline_failed=baseline_failed,
                 )
                 atasks[handle.task.id] = group.create_task(
                     run_task(handle.task, ledger, context=wt_context)
@@ -369,9 +365,8 @@ def _merge_back(
     """Commit the worktree, merge it, and keep or undo the result.
 
     A `commit_all` that returns False is read against the worktree's status:
-    a CLEAN worktree is a legitimate no-op DONE (nothing to commit, nothing to
-    merge -- the serial empty-diff / inherited-pass case, OPEN-27) and STAYS
-    DONE; a DIRTY worktree means the commit genuinely failed (a repo pre-commit
+    a CLEAN worktree has nothing to commit and nothing to merge, so the task
+    STAYS DONE; a DIRTY worktree means the commit genuinely failed (a repo pre-commit
     hook rejected real work, or git errored), which is a failed merge-back and
     returns the task to PENDING WITHOUT merging. The latter is the
     silent-wrong-result the net must exclude: an uncommitted branch stays at
@@ -392,18 +387,18 @@ def _merge_back(
         # commit_all returns False for TWO different situations (git/core.py):
         # a CLEAN worktree (nothing to commit) and a real commit failure (work
         # present, commit rejected -- a repo pre-commit hook, a git error).
-        # Distinguish by the worktree's own status, so a legitimate no-op DONE
-        # -- the serial loop's empty-diff / inherited-pass branch (OPEN-27),
-        # reachable here when a redo batch forks from a base that already
-        # satisfies the task -- is not forced to redo for ever.
+        # Distinguish by the worktree's own status, so a DONE task with nothing
+        # to commit is not forced to redo for ever. A DONE task's attempt
+        # changed a file (OPEN-259 D2), but `changed_since` measures that from
+        # the attempt's own start, not from HEAD: an attempt that undoes an
+        # earlier one's writes can leave the worktree clean.
         entries = git_ops.status(handle.path, **common)
         # Rudra's own `.rudra/` is not the task's work: `commit_all` leaves it
         # out (OPEN-250), so a worktree holding only the gate's logs is clean.
         if entries is not None:
             entries = [e for e in entries if not is_rudra_state(PurePath(e.path))]
         if entries is not None and not entries:
-            # Clean: nothing was there to commit, nothing to merge. A no-op
-            # DONE, exactly like the serial empty-diff DONE. Stays DONE.
+            # Clean: nothing was there to commit, nothing to merge. Stays DONE.
             return
         # Dirty, or status unreadable (None): the commit genuinely failed, or
         # we cannot prove the worktree clean -- redo rather than risk the
@@ -549,7 +544,6 @@ async def run_parallel_work(
         # missing?". Set each batch so it tracks the merged tree; the very-last
         # empty iteration edge is acceptable for Layer 1 (Task 9a concern).
         context.failure_baseline = base
-        context.baseline_failed = bool(base)
         after_merge_check = _make_after_merge_check(context.run_main_gate, base)
 
         try:
@@ -558,7 +552,6 @@ async def run_parallel_work(
                 context=context,
                 ledger=ledger,
                 base_baseline=base,
-                baseline_failed=bool(base),
                 make_worktree=context.make_worktree,
                 reroot=context.reroot,
                 run_task=run_task,

@@ -604,7 +604,7 @@ what you want if the request itself has changed.
 
 ### The summary says every task is done, but a file I asked for is missing
 
-Every task the planner declared appears in the summary with a status, and anything not `done` says why. If a task is `blocked`, read its reason: `no progress: the same failure twice` means two attempts failed identically, and `attempts exhausted` means the fix budget ran out — which is not the same as never converging; see the next section.
+Every task the planner declared appears in the summary with a status, and anything not `done` says why. If a task is `blocked`, read its reason: `no progress: the same failure twice` means two attempts failed identically, `no progress: the coder wrote nothing on two attempts in a row` means neither of them changed a file, and `attempts exhausted` means the fix budget ran out — which is not the same as never converging; see the next section.
 
 Check the plan, then ask again naming the file explicitly:
 

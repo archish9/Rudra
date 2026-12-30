@@ -44,7 +44,7 @@ from rudra.loop.dependencies import (
     missing_packages,
 )
 from rudra.loop.ledger import Ledger, Task, TaskStatus
-from rudra.loop.regressions import INHERITED, PASSED, REGRESSED, failure_keys, verdict_for
+from rudra.loop.regressions import INHERITED, PASSED, failure_keys, verdict_for
 from rudra.loop.upgrade_guard import GuardDecision, detect_upgrade_intent, evaluate_guard
 from rudra.memory.degrade import last_failure
 from rudra.memory.entry import MemoryEntry, fit_content
@@ -108,11 +108,6 @@ class LoopContext:
     # then reads as new, and the loop behaves exactly as it did before this
     # field existed. The degraded mode is the old blocking one.
     failure_baseline: frozenset[str] = frozenset()
-    # Whether that gate run FAILED (OPEN-132). `failure_baseline` cannot say:
-    # a failure with no location adds no key, so a red gate that could not
-    # place its failure and a green one both leave it empty. In memory for
-    # the same reason, and False in a fresh process -- the blocking direction.
-    baseline_failed: bool = False
     # Task ids whose known-bad upgrade the user chose to run anyway. In
     # memory, for `failure_baseline`'s reason: a fresh process asks again.
     overridden_upgrades: set[str] = field(default_factory=set)
@@ -335,7 +330,16 @@ def _record_left_out(task: Task, text: str) -> None:
         task.left_out = (*task.left_out, value)
 
 
-def _coder_prompt(task: Task, blocker_text: str = "") -> str:
+# What the coder reads on the attempt after one that changed no file (OPEN-259
+# D2). The owner's words: do not reword.
+CHANGED_NOTHING_LINE = (
+    "Your previous attempt changed no file, so this task is not done. Write the work "
+    "this task asks for. If it is already in place, change nothing and name the files "
+    "that hold it."
+)
+
+
+def _coder_prompt(task: Task, blocker_text: str = "", *, changed_nothing: bool = False) -> str:
     prompt = (
         f"Task {task.id}: {task.description}\n\n"
         "Write every file this task needs. Stop when the task is complete."
@@ -345,6 +349,8 @@ def _coder_prompt(task: Task, blocker_text: str = "") -> str:
             "\n\nYour previous attempt did not pass verification. "
             "Fix exactly this, then stop:\n\n" + blocker_text
         )
+    if changed_nothing:
+        prompt += "\n\n" + CHANGED_NOTHING_LINE
     return prompt
 
 
@@ -457,48 +463,6 @@ def _blocker_text(report: Any, project_path: Any = None) -> str:
     return "\n".join(lines) + _test_path_note(report, project_path)
 
 
-def _confirms_nothing_to_do(report: Any, verdict: str) -> bool:
-    """Does this gate run prove the task did not need doing?
-
-    Both halves are load-bearing.
-
-    Green -- or green but for failures that predate the task (OPEN-23) --
-    says the project is in the state the task wanted.
-    `tests_produced_no_judgement` says whether "green" means anything at all:
-    a project with no files parses no syntax and collects no tests, and that
-    is exactly the shape OPEN-12/13 wrongly passed, marking two tasks DONE
-    having created no file. A vacuous pass is not evidence, so it blocks.
-    """
-    return (verdict is PASSED or verdict is INHERITED) and not tests_produced_no_judgement(report)
-
-
-def _already_satisfied_note(report: Any, *, retry: bool = False) -> str:
-    """Why a task that wrote nothing is DONE (OPEN-27).
-
-    `retry` is whether a gate already declined this task in this run. The
-    OPEN-27 sentence -- "nothing needed writing: this task's work was already
-    in place" -- is true of a FIRST attempt, where an earlier task built the
-    work, and false on a retry, where this task's own previous gate did not
-    accept the same files (OPEN-123). It says what was observed and names no
-    cause: `_sync_project_env` runs before every gate and a test can be
-    flaky, and a note that guessed would send the reader after one of them.
-    """
-    tested = next((stage for stage in report.stages if stage.name == "test"), None)
-    detail = f" ({tested.detail})" if tested is not None and tested.detail else ""
-    if retry:
-        return (
-            "the coder wrote nothing on a retry, and the gate now passes over the "
-            f"whole project with its tests run{detail}. It did not accept an earlier "
-            "attempt of this task, and the coder has written nothing since: the "
-            "same files drew two verdicts."
-        )
-    return (
-        "the coder wrote nothing, and nothing needed writing: this task's "
-        "work was already in place, and the gate passes over the whole "
-        f"project with its tests run{detail}."
-    )
-
-
 def _wrote_nothing_note(blocker_text: str, report: Any = None, project_path: Any = None) -> str:
     """Why an attempt changed no file, and WHICH of the cases it is.
 
@@ -526,30 +490,31 @@ def _wrote_nothing_note(blocker_text: str, report: Any = None, project_path: Any
     return "the coder wrote nothing"
 
 
-def _inherited_nothing_note(
-    report: Any, inherited: frozenset[str], project_path: Any = None
-) -> str:
-    """Why a task that wrote nothing is DONE while the gate is red (OPEN-132).
+def _two_empty_note(reply: str, report: Any, project_path: Any = None) -> str:
+    """Why a task is BLOCKED after two attempts in a row changed no file.
 
-    `_already_satisfied_note` says the gate PASSES, which was false here
-    before OPEN-132 too: an empty diff over inherited located failures was
-    marked DONE, correctly, and noted "the gate passes over the whole project
-    with its tests run" while those tests failed. Names the failures when
-    they have locations, as `_inherited_note` does, and quotes the gate when
-    they have none -- a count or a bare "still failing" answers nothing.
+    The owner's note (a) for OPEN-259 D2, 2026-12-30: the headline, then the
+    coder's last reply, then the gate's failure when the gate is red. The note
+    is what consult_planner interpolates when it re-plans and what
+    record_block_memory files in the palace (CR-C4), so it carries what the
+    coder said rather than a count.
+
+    The reply is its last 1,500 characters, and passes through `redact` first
+    (Claude's call 4): the note reaches ledger.json, the palace and a
+    planner's prompt, and a diagnostic never carries a secret (CLAUDE.md
+    §8a). An empty reply is said, as `(no reply text)`. The gate quoted is the
+    one the second empty attempt drew, the one failing now (call 5).
+
+    "wrote nothing" stays in the headline: the loop and its tests key on it.
     """
-    still = sorted(failure_keys(report) & inherited)
-    if still:
-        listed = "\n".join(f"  {key}" for key in still)
-        what = f"{len(still)} failure(s) were failing then and still are:\n{listed}"
-    else:
-        what = "The gate cannot say which file it is failing in:\n\n" + _blocker_text(
-            report, project_path
-        )
-    return (
-        "the coder wrote nothing, and the gate is red for a reason this task did "
-        "not cause: it was already failing before this task began.\n\n" + what
+    quoted = redact(reply or "").strip()[-1500:] or "(no reply text)"
+    note = (
+        "no progress: the coder wrote nothing on two attempts in a row.\n\n"
+        "Its last reply:\n\n" + quoted
     )
+    if report.blocker is not None:
+        note += "\n\n" + _blocker_text(report, project_path)
+    return note
 
 
 def _inherited_note(report: Any, inherited: frozenset[str]) -> str:
@@ -670,6 +635,13 @@ MAX_CONSECUTIVE_RUN_ERRORS = 3
 # small-prompt retry is a task too heavy for the window, not a provider flap, so
 # churning three full redos buys nothing.
 MAX_CONTEXT_OVERFLOWS = 2
+
+# How many served attempts in a row that change no file a task is given before
+# it is BLOCKED (OPEN-259 D2, the owner, 2026-12-30: "Two empty in a row", like
+# C6.5a's "same failure twice"). The first is a failed attempt and is retried;
+# the second blocks, whatever budget is left. A given-back dispatch neither
+# counts toward the run nor ends it; an attempt that changes a file ends it.
+MAX_EMPTY_ATTEMPTS = 2
 
 # The NOTICE name a window refusal is announced under (CLAUDE.md §8a). Paired
 # with the per-role usage.json `context_overflows` counter.
@@ -861,10 +833,57 @@ DEPENDENCY_GATE_NOTICE = "dependency-gate"
 FIX_BUDGET_NOTICE = "fix-budget"
 
 
+# The NOTICE an attempt that changed no file is recorded under (OPEN-259 D2).
+# Spelled once, for 8a's grep. Paired with the per-role usage.json
+# `empty_attempts` counter.
+EMPTY_ATTEMPT_NOTICE = "empty-attempt"
+
+
 # The NOTICE a run whose breakdown stage declared no task is recorded under
 # (OPEN-189). Spelled once, for 8a's grep -- the maintainer greps this to find
 # the 46-minute, zero-task, no-provider-error loss the fix converts to a retry.
 NEVER_PLANNED_NOTICE = "never-planned"
+
+
+def _note_empty_attempt(task: Task, context: LoopContext, report: Any, *, in_a_row: int) -> None:
+    """Count an attempt that changed no file, and announce it (CLAUDE.md §8a).
+
+    The owner's diagnostics for OPEN-259 D2: `roles.coder.empty_attempts` in
+    usage.json, and an `empty-attempt` NOTICE naming the task, the attempt
+    (the ledger's own `task.attempts`, the number ledger.json shows), the
+    gate it drew, and how many in a row -- so the second, which BLOCKS the
+    task, says so. The NOTICE is written at once; the counter reaches
+    usage.json at the next `flush_usage` (the next coder dispatch) or at the
+    run's end.
+
+    The gate's state is said because the two-empty note quotes the gate only
+    when it is red: a green gate that judged no tests (OPEN-12/13's vacuous
+    pass) and one that ran them both leave it out, and this tells them apart.
+
+    Defensive like `_notice_context_overflow`: a stand-in context carries no
+    sink, and bookkeeping may never end a run.
+    """
+    if context.usage is not None:
+        context.usage.record_empty_attempt("coder")
+    trace = getattr(context.subagents, "trace", None)
+    if trace is None:
+        return
+    try:
+        if not report.passed:
+            state = "failing"
+        elif tests_produced_no_judgement(report):
+            state = "passed with no tests judged"
+        else:
+            state = "passed with tests run"
+        text = (
+            f"{task.id}: attempt {task.attempts} changed no file (gate {state}); "
+            f"{in_a_row} in a row"
+        )
+        if in_a_row >= MAX_EMPTY_ATTEMPTS:
+            text += f" -- {task.id} is BLOCKED"
+        trace.notice(text, role="coder", name=EMPTY_ATTEMPT_NOTICE)
+    except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+        _LOG.debug("empty attempt not announced", exc_info=True)
 
 
 def _exhaustion_line(task: Task, answered: Any, last: Any, context: LoopContext) -> str:
@@ -1086,7 +1105,10 @@ def _record_block_signal(task: Task, report: Any, context: LoopContext) -> None:
 async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outcome:
     """Write, verify, fix, reverify -- until the gate passes or we stop.
 
-    Only this function writes DONE, and only on VerifyReport.passed.
+    DONE is written in two places. Here, after an attempt that changed a file,
+    on a gate that passed or failed only on what was failing before the task
+    began. And in `recover_or_consult`, when laya's gate re-run passes on a
+    BLOCKED task.
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1100,11 +1122,18 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     # Gates this call gave back for failing only on undeclared packages
     # (OPEN-161). Per call, so per task per run, like the budget (OPEN-136).
     dependency_refunds = 0
-    # Whether a gate has already declined this task in this call, which is
-    # what makes an empty diff that then passes a RETRY rather than work an
-    # earlier task did (OPEN-123). In memory, like `inherited`: a fresh
-    # process has no evidence and says what it said before.
+    # Whether a gate has already declined this task in this call (OPEN-123):
+    # an attempt that wrote and failed, or one that changed no file. It keeps
+    # a retry off OPEN-142's tester route below. In memory, like `inherited`:
+    # a fresh process has no evidence and says what it said before.
     rejected = False
+    # How many served attempts in a row have changed no file (OPEN-259 D2),
+    # and whether the last served one did. MAX_EMPTY_ATTEMPTS in a row BLOCK
+    # the task. A given-back dispatch (the `result.error` branches) leaves
+    # both as they are, since it is not an attempt (OPEN-46); an attempt that
+    # changed a file resets both.
+    empty_in_a_row = 0
+    changed_nothing = False
     # The gate the NEXT attempt is sent, the one THIS attempt answers, and the
     # last gate a writing attempt drew -- the pair `_exhaustion_line` compares
     # (OPEN-160). A give-back re-sends the same gate, so `answered` holds.
@@ -1116,9 +1145,6 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     # introduced must still be this task's own on attempt 2, and re-reading
     # the baseline inside the loop would launder it into an inheritance.
     inherited = context.failure_baseline
-    # And whether the gate was red at all when this task began (OPEN-132),
-    # captured once for the same reason.
-    inherited_failing = context.baseline_failed
     # Across every attempt, not per attempt: "how long did this task take"
     # is the question, and a task that failed twice before passing cost
     # the user all three tries (C9.6).
@@ -1143,6 +1169,48 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             task.status = TaskStatus.PENDING
         ledger.save(context.paths.ledger_json)
         return outcome
+
+    def _empty_attempt(report: Any, reply: str) -> Outcome | None:
+        """Judge a served attempt that changed no file (OPEN-259 D2).
+
+        It is a failed attempt, never DONE. The MAX_EMPTY_ATTEMPTS-th in a
+        row BLOCKS the task, in the order the same-failure-twice block below
+        uses: the note, the laya recovery signal from this live report, the
+        save, then the palace. Returns that Outcome, or None when the loop
+        should go round again. One copy, for every place in this loop that
+        finds an attempt changed no file. The caller has already run the
+        escalation check, which comes first (OPEN-135).
+        """
+        nonlocal empty_in_a_row, changed_nothing, blocker_text, sent, rejected
+        empty_in_a_row += 1
+        _note_empty_attempt(task, context, report, in_a_row=empty_in_a_row)
+        if empty_in_a_row >= MAX_EMPTY_ATTEMPTS:
+            task.status = TaskStatus.BLOCKED
+            task.note = _two_empty_note(reply, report, context.project_path)
+            _record_block_signal(task, report, context)
+            outcome = _stop(Outcome.BLOCKED)
+            record_block_memory(context, task)
+            return outcome
+        task.note = _wrote_nothing_note(blocker_text, report, context.project_path)
+        # Then the blocker moves on to THIS gate (OPEN-131). Only the writing
+        # branch used to assign it, so a retry after an attempt that wrote
+        # nothing was sent the last blocker an attempt that DID write drew, or
+        # none: run a4196786280d's t2 retried with no failure text, and t9 was
+        # told `No module named 'main'` two gates after that failure had gone.
+        # After the note, which quotes what this attempt had been asked to
+        # fix. A gate with no blocker that judged the tests leaves nothing to
+        # fix, so the earlier failure is dropped (OPEN-275). A vacuous one (no
+        # blocker, no test judgement) leaves both alone.
+        if report.blocker is not None:
+            blocker_text = _blocker_text(report, context.project_path) + _env_sync_note(context)
+            sent = report
+        elif not tests_produced_no_judgement(report):
+            blocker_text = ""
+            sent = report
+        rejected = True
+        changed_nothing = True
+        ledger.save(context.paths.ledger_json)
+        return None
 
     # Every coder invocation this task makes, served or not. `task.attempts`
     # counts only the ones that RAN (OPEN-46 §6 option C), so it can stay the
@@ -1233,7 +1301,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         carried = None
         result = await run_subagent(
             "coder",
-            _coder_prompt(task, blocker_text),
+            _coder_prompt(task, blocker_text, changed_nothing=changed_nothing),
             context=context.subagents,
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
@@ -1351,8 +1419,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # escalated -- whose coder, finding the work in place, correctly wrote
         # nothing. The empty-diff branch refuses a vacuous green (OPEN-12/13)
         # and blocked it for its own work, where the writing branch sends the
-        # tester for the same files, so the attempt goes there. On this
-        # gate's answer, never on "files of its own" alone: `last_signature`
+        # tester for the same files, so the attempt goes there. It is still an
+        # empty attempt if the tester writes nothing either (OPEN-259 D2,
+        # below). On this gate's answer, never on "files of its own" alone: `last_signature`
         # survives a stop and a resumed coder is sent no blocker, so over a
         # FAILING gate the writing branch would block the first resumed
         # attempt as no progress, having told it nothing -- the plan's first
@@ -1368,21 +1437,17 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # outside a git repository (OPEN-13). The ATTEMPT's diff, never
         # `task.files_touched`, which since OPEN-123 holds every attempt's.
         if not touched and not own_work_untested:
-            # An empty diff is not proof of failure -- it is an absence of
-            # evidence. OPEN-27 measured five tasks where the honest reading
-            # was "there was nothing to write": an earlier task had already
-            # built this one's work, and the coder read the file, said so,
-            # and stopped. Ask the gate rather than assuming -- `report`,
-            # run above.
-            #
-            # `changed_files` scopes the syntax stage and the stub scan, and
-            # is every file an EARLIER attempt of this task wrote (OPEN-123),
-            # so a retry that wrote nothing still has that work parsed and
-            # scanned. On a first attempt it is empty and those two stages
-            # judge nothing, which is correct, because nothing was written;
-            # every other stage is whole-project either way. Corrected
-            # 2026-09-17: this said the stub scan ONLY, and reasoned from it
-            # that the verdict was already whole-project.
+            # An attempt that changes no file is a failed attempt, whatever
+            # the gate says and whatever earlier attempts wrote (OPEN-259 D2;
+            # the owner, 2026-12-30: "Empty diff = failed attempt"). It is
+            # never DONE from here. Two in a row BLOCK the task
+            # (MAX_EMPTY_ATTEMPTS), so a coder that rightly writes nothing
+            # again is not retried until the budget runs out. This reverts
+            # OPEN-27, which marked an empty diff DONE over a green gate that
+            # ran the tests, and OPEN-132, which did the same over a gate
+            # already red when the task began. The gate still runs: its
+            # failure is what the next attempt is sent (OPEN-131), and what
+            # the two-empty note quotes.
             #
             # An escalation stops the run from this branch too (OPEN-135).
             # The check lived only on the path below, so a gate no model can
@@ -1395,49 +1460,25 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             if report.escalate:
                 task.note = _blocker_text(report, context.project_path)
                 return _stop(Outcome.STOP_RUN)
-            verdict = verdict_for(report, inherited=inherited)
-            # A task that has changed no file cannot have caused a failure,
-            # and a gate that was already red when it began is not its
-            # blocker (OPEN-132, the owner's option 2). `verdict_for` cannot
-            # see that for a failure with no location -- it has no key to
-            # compare, so it says REGRESSED -- and run a4196786280d's t2,
-            # whose work t1 had built, was BLOCKED three times over t1's
-            # collection crash. `task.files_touched` is every attempt's
-            # files, a failed invocation's included (OPEN-123, OPEN-130).
-            if (
-                verdict is REGRESSED
-                and inherited_failing
-                and not task.files_touched
-                and not report.passed
-            ):
-                verdict = INHERITED
+            # What the NEXT task inherits, as on the writing path below. No
+            # verdict is read here any more: nothing on this branch is DONE.
             context.failure_baseline = failure_keys(report)
-            context.baseline_failed = not report.passed
-            if _confirms_nothing_to_do(report, verdict):
-                task.status = TaskStatus.DONE
-                task.note = (
-                    _already_satisfied_note(report, retry=rejected)
-                    if verdict is PASSED
-                    else _inherited_nothing_note(report, inherited, context.project_path)
-                )
-                outcome = _stop(Outcome.DONE)
-                _on_task_done(context, task, verdict=verdict)
-                return outcome
-            task.note = _wrote_nothing_note(blocker_text, report, context.project_path)
-            # Then the blocker moves on to THIS gate (OPEN-131). Only the
-            # branch below used to assign it, so a retry after an attempt that
-            # wrote nothing was sent the last blocker an attempt that DID write
-            # drew, or none: run a4196786280d's t2 retried with no failure
-            # text, and t9 was told `No module named 'main'` two gates after
-            # that failure had gone. After the note, which quotes what this
-            # attempt had been asked to fix. A vacuous gate has no blocker,
-            # and leaves it alone.
-            if report.blocker is not None:
-                blocker_text = _blocker_text(report, context.project_path) + _env_sync_note(context)
-                sent = report
-            rejected = True
-            ledger.save(context.paths.ledger_json)
+            stopped = _empty_attempt(report, result.text)
+            if stopped is not None:
+                return stopped
             continue
+
+        # What the ATTEMPT changed: the coder's diff, and after a tester runs,
+        # that diff read again. Coder and tester together are the attempt.
+        changed = touched
+
+        # An attempt that changed a file ends a run of empty ones (OPEN-259 D2).
+        # The coder's diff is enough to ask: an attempt only the tester wrote in
+        # comes by OPEN-142's route, which needs `not rejected`, and every empty
+        # attempt sets `rejected`, so the count is already 0 there.
+        if touched:
+            empty_in_a_row = 0
+            changed_nothing = False
 
         # The tester writes tests; it does not re-do the task. Re-verifying
         # in place rather than looping is deliberate: `continue` here would
@@ -1496,7 +1537,7 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
                 # instead of a reconstruction from 678 lines of JSONL
                 # (CLAUDE.md 8a failure shape 4).
                 _record_incomplete(task, "tester", f"calling {TESTER_TOOL}")
-            _record_touched(task, changed_since(context, before))
+            changed = _record_touched(task, changed_since(context, before))
             report = await _verify(task, context)
 
         if report.escalate:
@@ -1508,7 +1549,16 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # below so no early return can skip it.
         verdict = verdict_for(report, inherited=inherited)
         context.failure_baseline = failure_keys(report)
-        context.baseline_failed = not report.passed
+
+        # OPEN-142's route gets here with an empty coder diff. If no tester
+        # changed a file either, the attempt is empty and no verdict applies
+        # (OPEN-259 D2). After the escalation check above, as on the empty-diff
+        # branch.
+        if not changed:
+            stopped = _empty_attempt(report, result.text)
+            if stopped is not None:
+                return stopped
+            continue
 
         if verdict is PASSED or verdict is INHERITED:
             task.status = TaskStatus.DONE
@@ -1607,7 +1657,6 @@ async def recover_or_consult(
             # run_task does after any gate, so a now-green suite is not carried
             # forward as a stale red baseline.
             context.failure_baseline = failure_keys(report)
-            context.baseline_failed = not report.passed
             if getattr(report, "passed", False):
                 task.status = TaskStatus.DONE
                 task.note = "recovered: the gate passed on re-run (transient/environment failure)"

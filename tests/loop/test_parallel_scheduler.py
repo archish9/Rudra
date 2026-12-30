@@ -191,7 +191,6 @@ async def _run(harness: Harness, frontier, *, git, run_task, after_merge_check):
         context=harness.base,
         ledger=ledger,
         base_baseline=frozenset(),
-        baseline_failed=False,
         make_worktree=harness.make_worktree(),
         reroot=harness.reroot(),
         run_task=run_task,
@@ -213,9 +212,7 @@ def test_build_worktree_context_contract(harness: Harness):
     gate = ("gate", "wt")
     baseline = frozenset({"pkg.mod::test_x"})
 
-    ctx = build_worktree_context(
-        harness.base, wt, backend=backend, gate=gate, baseline=baseline, baseline_failed=True
-    )
+    ctx = build_worktree_context(harness.base, wt, backend=backend, gate=gate, baseline=baseline)
 
     assert ctx.project_path == wt
     # The real run's ledger + durable logs must NOT move into the worktree.
@@ -223,7 +220,6 @@ def test_build_worktree_context_contract(harness: Harness):
     assert ctx.limiter is harness.base.limiter
     assert ctx.usage is harness.base.usage
     assert ctx.failure_baseline == baseline
-    assert ctx.baseline_failed is True
     # The rerooted backend/gate landed on the subagents copy, at the worktree.
     assert ctx.subagents.backend is backend
     assert ctx.subagents.gate is gate
@@ -480,10 +476,8 @@ async def test_empty_done_worktree_stays_done(harness: Harness):
     """A DONE task whose CLEAN worktree makes commit_all return False stays DONE.
 
     commit_all returns False both for a real commit failure (work present) AND
-    for a clean worktree (nothing to commit). The latter is a legitimate no-op
-    DONE -- the serial empty-diff / inherited-pass branch (OPEN-27), reachable
-    when a redo batch forks from a base that already satisfies the task. It
-    must NOT be forced to redo for ever.
+    for a clean worktree (nothing to commit). The latter has nothing to merge
+    and must NOT be forced to redo for ever.
     """
     frontier = frontier_of("t1", "t2")
     # t2: commit_all returns False AND its worktree is clean -> no-op DONE.

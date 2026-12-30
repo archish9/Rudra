@@ -128,6 +128,14 @@ while the user stays in control.
 5. **Planning sessions produce self-contained implementation plans** a fresh session can execute without this conversation's context. Write them under `docs/superpowers/plans/`.
 6. When done with a work item, update `TODO.md` in the same commit as the code.
 7. **Every diagnostic number a run produces must be written to `.rudra/run/logs/`.** Rudra's only support channel is a user emailing that folder, so a number held in memory, printed to a console panel, or written only at run end cannot answer anybody. Read **§8a** before adding code that measures, guards, retries or halts anything.
+8. **Keep every run's archive, all of it, whenever you run Rudra + Vaayu** (owner, 2026-12-30). Every run is training data for laya's fine-tune (OPEN-241), and the archive deletes runs by itself:
+   - At `RudraAgent.close()` (`agent/main_agent.py:384`) Rudra copies the run to `~/.local/state/rudra/runs/<project-slug>/<run-id>/` (`$XDG_STATE_HOME` wins; `state/archive.py::archive_home`, `:104-117`). Every copy then prunes that project to its newest 20 runs and 2 GiB (`KEEP_RUNS` `:90`, `MAX_PROJECT_BYTES`, `prune_runs` `:163`).
+   - So after every run, copy the whole archive, without deleting anything, to the store the owner chose (OPEN-241 decision D1):
+     `rsync -a "${XDG_STATE_HOME:-$HOME/.local/state}/rudra/runs/" "$HOME/Documents/ai-ml/God's-Stack/laya-train/data/runs/"`
+   - Never pass `--delete`, and never delete or prune anything in either folder.
+   - Then check the run's own `<run-id>/` reached the store, and add a line to `laya-train/data/runs/SNAPSHOTS.md`: the date, the run count (`ls -d */*/ | wc -l`) and the task count (tasks across every `ledger.json`).
+   - Never switch any of it off for a live run. `[agent] run_archive = false` stops the copy. `--no-debug` (or `[agent] debug_log = false`) leaves out the debug log, which holds laya's `decision` records.
+   - `archive_run` is called only from `close()`. A process killed outright (SIGKILL, a closed terminal) archives nothing, so its project's `.rudra/run/` is the only copy. Say so in the run's report, and do not delete that project.
 
 ---
 
@@ -724,7 +732,7 @@ too: `_permission_notice(cfg, grants)` appends `auto-accept on for this session`
    changes no file still runs the gate, and that gate's blocker is what the next
    attempt is sent. A vacuous gate (no blocker, no test judgement) leaves the
    blocker as it was.
-5. Success = **`VerifyReport.passed`, or a failing gate whose every located failure was already failing before this task ran** (`loop/regressions.py`). Only `engine.py` writes `DONE`. The second clause exists because the gate is project-wide and the coder is task-scoped: a test written by an earlier task against code a *later* task would build must not deadlock the suite. **It is a time comparison, never a file comparison** — a NEW failure blocks the task whether or not it touched the file. The baseline is per-run and in memory (`LoopContext.failure_baseline`), never persisted: a fresh process (the first task, or `--continue`) has none and the loop behaves as before. **A task that changed no file inherits a red gate it began with, located or not** (`LoopContext.baseline_failed`, in memory): in the empty-diff branch, no file changed by any attempt plus a gate already failing when the task began reads as `INHERITED`.
+5. Success = **`VerifyReport.passed`, or a failing gate whose every located failure was already failing before this task ran** (`loop/regressions.py`). Only `engine.py` writes `DONE`. The second clause exists because the gate is project-wide and the coder is task-scoped: a test written by an earlier task against code a *later* task would build must not deadlock the suite. **It is a time comparison, never a file comparison** — a NEW failure blocks the task whether or not it touched the file. The baseline is per-run and in memory (`LoopContext.failure_baseline`), never persisted: a fresh process (the first task, or `--continue`) has none and the loop behaves as before. **An attempt that changes no file is a failed attempt, never `DONE`** (OPEN-259 D2), whatever the gate says and whatever earlier attempts wrote. The attempt is the coder plus, where it runs, the tester. The next one is told so (`CHANGED_NOTHING_LINE`), and two in a row → `BLOCKED` (`MAX_EMPTY_ATTEMPTS`), with the coder's last reply in the note, and the gate's failure when the gate is red. A given-back dispatch neither counts toward that run nor ends it.
 6. Two identical failure signatures in a row → `BLOCKED` (C6.5a). A gate `escalate` → the whole run stops. **A blocker with no findings is signed by its `detail` and the exception lines in its output** (`loop/bounds.py::_exception_lines`) — absolute paths and memory addresses masked, relative paths kept, sorted. **An escalation stops the run after an attempt that wrote nothing, too** (`run_task`): the empty-diff branch runs its own gate, checked before any verdict is read.
 7. The planner is consulted again **only** on a block or an empty ledger — never after an ordinary success, and only the `breakdown` stage is re-entered. Clarify and architect run once.
 
@@ -752,9 +760,10 @@ decides when a task is done and when to stop. The ledger tools *cannot express*
 `DONE`.
 
 Two edges: an **empty diff is a failed attempt** (with no changed files the gate
-reports "0 files parsed" and would pass an untouched task), and `files_touched`
-comes from the **filesystem**, not the model — `git status` where there is a
-repo, a fingerprinted `project_files` walk where there is not.
+reports "0 files parsed" and would pass an untouched task), and two in a row
+block the task; and `files_touched` comes from the **filesystem**, not the model
+— `git status` where there is a repo, a fingerprinted `project_files` walk where
+there is not.
 
 **`files_touched` and the gate scope — invariants, each paid for once:**
 - `attempt_snapshot` is the single entry point and never returns `None`, so the empty-diff guard runs whether or not the project has a `.git`.
@@ -762,7 +771,7 @@ repo, a fingerprinted `project_files` walk where there is not.
 - `verify/stubs.py` answers two questions separately: `source_files` is what the stub scanner may read, `project_files` is what the project contains (the first's walk without the suffix filter). **Both are needed; do not collapse them again.**
 - `files_touched` is **every attempt's files, not the last one's** (`_record_touched` keeps a sorted union). The loop hands that field to the gate as `changed_files`, which scopes the **syntax stage** as well as the stub scan. **The empty-diff guard asks about the attempt; the record and the gate ask about the task. Do not make them one variable again.** A deleted path stays in the gate's scope.
 - An invocation that fails mid-stream has run: the error branch records its own diff at once and carries its snapshot (`own` and `before`, differing only after a failure). The record and the `run_errors` sentence read `own`.
-- An attempt that wrote nothing takes the writing path when the task's OWN work has met no judging gate in this call — files of its own, nothing here `rejected` it, and the gate is green with no test judgement (`own_work_untested`, read from the single `_verify` above both branches).
+- An attempt that wrote nothing takes the writing path when the task's OWN work has met no judging gate in this call — files of its own, nothing here `rejected` it, and the gate is green with no test judgement (`own_work_untested`, read from the single `_verify` above both branches). The tester's files count toward that attempt; if neither coder nor tester changed a file, it is an empty attempt.
 
 ### `.rudra/` state directory
 
@@ -787,7 +796,7 @@ anything.
 | `run/repl_history` | volatile | `cli_repl.build_session` | prompt_toolkit | Per project. A read-only project loses history, never the REPL |
 | `run/transcripts/<id>.jsonl` | volatile | `trace/transcript.py`, every run | humans, `rudra log` | One JSON object per `TraceEvent`, appended and flushed per event. Payloads capped at 2000 chars, newest 20 runs kept. Written by default — safe only because redaction happens where the event is built, not in the renderer |
 | `run/logs/debug-<id>.jsonl` | volatile | `trace/debug.py`, **every run** | humans, bug reports | The complete record — registered with `TraceSink.add_recorder`, no trace level filters it, payloads uncapped. One file per run, newest 20 kept by `prune_debug_logs`. `[agent] debug_log = false` or `--no-debug` turns it off. An unopenable file disables the log rather than failing the run. Carries three kinds that are NOT `TraceEvent`s: `{"kind": "model_call"}` (role, seconds, both token counts, ok, and `summary` — true only for the compaction summariser's own call, OPEN-201), `{"kind": "subagent_done"}` (seconds, tool_calls, a `tools` histogram, the halting guard) and `{"kind": "prompt"}` (OPEN-187: role, `system_digest`, `system_chars`, `system_changed`, `tail_text`, and the `system_text` only when the digest changed; `[agent] prompt_log` / `--no-prompt-log` turns it off). `_JsonLines.format` promotes `record.event` to the top level |
-| `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, truncations (output-cap cutoffs, OPEN-190), plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, `summaries_refused`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
+| `run/logs/usage.json` | volatile | `write_usage_log` | humans | Two blocks: `roles` (per-role tokens, `cached_input_tokens`+`cache_reads` — prefix-cache positions and how many calls reported them, read together because a summed `None` and a summed `0` are different claims — compactions, retries, exhaustions, truncations (output-cap cutoffs, OPEN-190), plus guard counters — `edits_reindented`, `plans_refused`, `content_paths_flagged`, `test_writes_rejected`, `planner_halts`, `planner_writes_refused`, `tool_routes_answered`, `completion_files_refused`, `greenfield_reads_answered`, `summaries_refused`, `empty_attempts`, etc.) and `run` (`wall_seconds`, `counted_seconds`, `suspended_seconds` — the **only true wall clock in the project**). Read the failure rate as `(retries + exhaustions) / calls`. A write failure is swallowed. Written mid-run (at every coder dispatch and once after planning) as well as at both ends, so the file that answers "why is this taking so long" exists for a run still in progress. Overwriting |
 | `run/artifacts/` | volatile | deepagents eviction + summarization | the agent, via `/artifacts/` | Kept out of the project by `artifacts_root` |
 | `memory/export/` | durable | `rudra memory export` | `rudra memory import` | The portable markdown copy. `exporter.export_palace` is **not** used — it resolves collection and backend from the user's global config |
 | `memory/palace/` | volatile | `rudra.memory.store` | `rudra.memory.store` | ChromaDB, project-scoped. Opened only through `MemoryStore`; a failure degrades loudly and never fails a task |
@@ -1205,13 +1214,18 @@ project is gone:
 | What did the provider actually say? | `debug-<id>.jsonl` | `"kind": "model_call"` with `"ok": false` → `error_detail` and `traceback`, redacted |
 | Did the run die during SETUP? | `debug-<id>.jsonl` | the log is opened before the skills cache, backend, gate, `.mcp.json`, sqlite and checkpointer. A debug log holding only a traceback died in one of those |
 | Is Langfuse configured? | `debug-<id>.jsonl` | `"logger": "rudra.telemetry*"`; `Langfuse tracing → <url>` on the console says it started |
-| Guard halts, repeats, nudges, path confusions, refused writes/plans/routes, pip refusals, dependency refunds, `.venv` cost | `usage.json` · `debug-<id>.jsonl` · `ledger.json` | each guard writes a per-role counter in `usage.json` and a matching `"kind": "notice"` line naming the path/tool/command. **A false positive on any refusal counter is a REFUSED REAL WRITE — check the first path by eye** |
+| Guard halts, repeats, nudges, path confusions, refused writes/plans/routes, pip refusals, dependency refunds, `.venv` cost | `usage.json` · `debug-<id>.jsonl` · `ledger.json` | each guard writes a per-role counter in `usage.json` and a matching `"kind": "notice"` line naming the path/tool/command. An attempt that changed no file is `roles.coder.empty_attempts` and an `empty-attempt` NOTICE naming the task, the attempt, the gate's state and how many in a row. **A false positive on any refusal counter is a REFUSED REAL WRITE — check the first path by eye** |
 
 **`files_touched: []` on a `DONE` task is the single highest-signal line in that
-folder.** It means a coder invocation was dispatched, paid for, and wrote nothing.
-Read the plan next, not the loop. A `DONE` task with `[]` may also be one that
-passed over a gate already red when it began — its note says so and quotes the
-failure; read the task that caused it.
+folder.** No attempt that changes no file marks a task `DONE` (OPEN-259 D2), so
+the one way left to see it is laya's gate re-run on a `BLOCKED` task, whose note
+begins `recovered:` — or a resumed ledger: `rudra --continue` keeps
+`ledger.json`, so a `DONE` row with `[]` written before D2 can sit in a run
+whose `usage.json` has `empty_attempts`. In an older archive (no
+`empty_attempts` in `usage.json`) it means a coder invocation was dispatched,
+paid for, and wrote nothing. Read the plan next, not the loop. An older `DONE`
+task with `[]` may also be one that passed over a gate already red when it began
+— its note says so and quotes the failure; read the task that caused it.
 
 **The console's own counterpart is the headline's `unfinished`.** A run that
 stopped names the task it stopped on, `· 1 unfinished`, apart from the tasks after

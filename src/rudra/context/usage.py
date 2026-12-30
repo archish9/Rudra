@@ -231,6 +231,13 @@ class RoleUsage:
     # the counted size and the window. A climbing count on one run means the
     # seed is too heavy for the window, not that the model misbehaved.
     context_overflows: int = 0
+    # Coder attempts that changed no file (OPEN-259 D2). One count is one
+    # attempt, not one task: a task that spends three empty attempts adds 3.
+    # The attempt cost a model call and left nothing on disk, so the file
+    # counters above cannot show it. Read it beside the `empty-attempt`
+    # NOTICE, which names the same attempt. An attempt whose gate escalates is
+    # not counted: the run stops first.
+    empty_attempts: int = 0
     # Writes refused for being a file whose only content announces that the
     # work is finished -- `COMPLETION`, `DONE`, `task_complete.txt` at the
     # project root (OPEN-104, FixWriteParamsMiddleware). Writer roles only.
@@ -657,6 +664,15 @@ class RunUsage:
         """
         self._slot(role).context_overflows += 1
 
+    def record_empty_attempt(self, role: str) -> None:
+        """One coder attempt that changed no file (OPEN-259 D2).
+
+        The attempt cost a model call and left no file behind, so nothing else
+        in usage.json shows it. Paired with the `empty-attempt` NOTICE, which
+        names the same attempt in the run log.
+        """
+        self._slot(role).empty_attempts += 1
+
     def record_greenfield_read_answered(self, role: str) -> None:
         """One file read on a toolless greenfield stage, answered with the route.
 
@@ -790,6 +806,7 @@ class RunUsage:
                 "tool_routes_answered": tally.tool_routes_answered,
                 "summaries_refused": tally.summaries_refused,
                 "context_overflows": tally.context_overflows,
+                "empty_attempts": tally.empty_attempts,
                 "completion_files_refused": tally.completion_files_refused,
                 "scratch_writes_refused": tally.scratch_writes_refused,
                 "installs_refused": tally.installs_refused,

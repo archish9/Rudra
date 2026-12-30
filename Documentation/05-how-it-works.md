@@ -235,6 +235,7 @@ No model decides any of this. There is no tool that marks a task done — only t
 **When it can't finish**, it says so rather than looping:
 
 - **Two identical failures in a row** → the task is blocked, and the run moves on
+- **Two attempts in a row that change no file** → same
 - **The attempt budget runs out** (`[agent] max_fix_attempts`, default 3) → same
 - **The gate itself can't run** — denied command, missing tool → the whole run stops
 
@@ -317,12 +318,14 @@ starts answering; once the first chunk has arrived, a failure surfaces and the r
 Files already written stay, tasks marked `done` genuinely passed the gate, and
 `rudra --continue` picks up the rest.
 
-**An empty diff counts as a failed attempt.** With no changed files the gate has nothing
-to judge, so a task that changed nothing is treated as an attempt that produced nothing.
-The common way to hit this is a plan with two tasks covering one edit: the coder finishes
-both under the first, and the second legitimately changes nothing and ends up `blocked`
-while the feature works. Revise the plan when you see the overlap; under `--auto`,
-re-running usually gives a cleaner breakdown.
+**An empty diff counts as a failed attempt.** An attempt that changes no file never marks
+its task done, even when the gate passes. The next attempt is told that it changed
+nothing. Two such attempts in a row end the task `blocked`, and its note quotes the
+coder's last reply, plus the gate's failure if the gate is red. The common way to hit this
+is a plan with two tasks covering one edit: the coder finishes both under the first, and
+the second legitimately changes nothing and ends up `blocked` while the feature works.
+Revise the plan when you see the overlap; under `--auto`, re-running usually gives a
+cleaner breakdown.
 
 **The live trace is truncated, not streamed.** Output arrives per message rather than per
 token, and each line is cut at a few hundred characters. Long model replies are readable

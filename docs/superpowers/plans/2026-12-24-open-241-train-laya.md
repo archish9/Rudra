@@ -193,7 +193,7 @@ Nothing is documented for this Mac; Task 6 records it.
 
 | | Decision | Recommended | Before |
 |---|---|---|---|
-| D1 | Where the training workspace and the data store live | `~/Documents/ai-ml/God's-Stack/laya-train/` (beside Rudra and Vaayu), with data under `laya-train/data/` | Task 1 |
+| D1 | Where the training workspace and the data store live | `~/Documents/ai-ml/God's-Stack/laya-train/` (beside Rudra and Vaayu), with data under `laya-train/data/`. **Owner, 2026-12-30: as recommended.** | Task 1 |
 | D2 | How much Vaayu time to spend making data (corpus runs and teacher labels) | Start with ~20 corpus runs (~15 h at the archive's median 44 min) and ≤ 1,000 teacher labels (~5–8 h); look at the first eval before more | Task 4 |
 | D3 | Rudra rows : upstream typed-decisions rows in the training mix | 1:1 by count to start; Task 7 compares one alternative | Task 6 |
 | D4 | Sequence length for the first fine-tune | 512/192 (as the current checkpoint) first; 1024/256 as a second experiment | Task 6 |
@@ -221,6 +221,8 @@ Nothing is documented for this Mac; Task 6 records it.
 ---
 
 ## Task 1: Stop losing data — snapshot the archive
+
+> **Done 2026-12-30.** First snapshot: 83 runs, 218 tasks, in `laya-train/data/runs/` (`SNAPSHOTS.md`). Step 4 is CLAUDE.md §2 rule 8: the copy is repeated after every Rudra + Vaayu run. No launchd job.
 
 - [ ] **Step 1: Create the data store** per D1.
 - [ ] **Step 2: Copy without ever deleting:**
