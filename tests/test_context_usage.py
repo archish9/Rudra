@@ -786,3 +786,17 @@ def test_empty_attempts_are_counted_per_role() -> None:
     usage.record_empty_attempt("coder")
     usage.record_empty_attempt("coder")
     assert usage.as_dict()["coder"]["empty_attempts"] == 2
+
+
+def test_fixes_still_failing_is_written_in_the_run_block():
+    """OPEN-259 D1: a gate that still shows some of a task's `fixes` is the
+    loop's judgement, not any role's, so it is counted in the run block."""
+    usage = RunUsage()
+    assert usage.as_log()["run"]["fixes_still_failing"] == 0
+
+    usage.record_fixes_still_failing()
+    usage.record_fixes_still_failing()
+
+    run = usage.as_log(wall_now=usage.started_wall, mono_now=usage.started_mono)["run"]
+
+    assert run["fixes_still_failing"] == 2

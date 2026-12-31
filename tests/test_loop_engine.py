@@ -3350,3 +3350,138 @@ def test_the_troubleshooting_page_quotes_the_convergence_line_as_it_is_written()
         assert task.convergence
 
     assert "`convergence` in `ledger.json`" in page
+
+
+# --------------------------------------------------------------------------
+# OPEN-259 D1 (owner, 2026-12-30): a task added to fix named failures answers
+# for them. Its inherited failures are "what was failing when it began, minus
+# `fixes`", so OPEN-23 still holds for everything older.
+# --------------------------------------------------------------------------
+
+UNITBOX = "tests/test_unitbox.py:5"
+OLD = "tests/test_old.py:3"
+
+
+async def run_fixing(context, fixes, description="fix the unit box"):
+    """`run_one` for a task added inside `Ledger.fixing(fixes)`."""
+    ledger = Ledger()
+    with ledger.fixing(fixes):
+        task = ledger.add(description)
+    outcome = await run_task(task, ledger, context=context)
+    return outcome, task, ledger
+
+
+async def test_start_failures_record_what_the_task_began_with(monkeypatch, context):
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+    context.failure_baseline = frozenset({"x.py:1"})
+
+    _, task, _ = await run_one(context)
+
+    assert task.start_failures == ("x.py:1",)
+
+
+async def test_a_recovery_task_answers_for_the_blocked_task_s_failures(monkeypatch, context):
+    """The archived t4 (00-decisions.md): it wrote, left the failures it was
+    added to fix red, and was DONE because they predated it."""
+    report = failing_report(
+        (Finding("tests/test_old.py", 3, "old"), Finding("tests/test_unitbox.py", 5, "unit"))
+    )
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+    context.failure_baseline = frozenset({OLD, UNITBOX})
+
+    outcome, task, _ = await run_fixing(context, (UNITBOX,))
+
+    assert outcome is not Outcome.DONE
+    assert task.attempts > 1
+
+
+async def test_a_recovery_task_still_inherits_what_the_blocked_task_began_with(
+    monkeypatch, context
+):
+    """OPEN-23 kept: a failure older than the blocked task is not the
+    recovery task's, and the pass names it."""
+    report = failing_report((Finding("tests/test_old.py", 3, "old"),))
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+    context.failure_baseline = frozenset({OLD, UNITBOX})
+
+    outcome, task, _ = await run_fixing(context, (UNITBOX,))
+
+    assert outcome is Outcome.DONE
+    assert "introduced no failure" in task.note
+    assert OLD in task.note
+
+
+async def test_a_recovery_task_that_re_breaks_a_fixed_failure_owns_it(monkeypatch, context):
+    """Review Focus: a failure in neither `fixes` nor `start_failures` is new,
+    so it is the recovery task's (OPEN-23's time rule)."""
+    report = failing_report((Finding("own.py", 2, "own"), Finding("new.py", 9, "new")))
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+    context.failure_baseline = frozenset({"own.py:2"})
+
+    outcome, _, _ = await run_fixing(context, ("own.py:2",))
+
+    assert outcome is not Outcome.DONE
+
+
+async def test_an_unlocated_failure_is_still_the_recovery_task_s(monkeypatch, context):
+    """Review Focus: a blocked task whose failure has no location gives its
+    recovery task no `fixes`, and an unlocated red gate is REGRESSED
+    (loop/regressions.py), so the recovery task still answers for it."""
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: collection_crash_report())
+
+    outcome, task, _ = await run_fixing(context, ())
+
+    assert task.fixes == ()
+    assert outcome is not Outcome.DONE
+
+
+async def test_a_task_s_fixes_are_listed_in_its_first_prompt(monkeypatch, context):
+    """The owner's coder text (OPEN-259 D1), in the first prompt only: a later
+    attempt is sent the gate's own failure text (Claude's call 6)."""
+    prompts = _scripted_subagents(monkeypatch, context.project_path, [])
+    _gate_sequence(monkeypatch, failing_report((Finding("own.py", 2, "own"),)), passing_report())
+    context.failure_baseline = frozenset({"own.py:2"})
+
+    await run_fixing(context, ("own.py:2",))
+
+    assert "This task is done only when these failures are gone:\n  own.py:2" in prompts[0]
+    assert "This task is done only when these failures are gone:" not in prompts[1]
+
+
+async def test_a_gate_that_still_shows_fixes_is_counted_and_announced(monkeypatch, context):
+    """CLAUDE.md §8a: `run.fixes_still_failing` and the `fixes-still-failing`
+    NOTICE, naming the task and those failures (owner, 2026-12-30)."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    report = failing_report((Finding("own.py", 2, "own"),))
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+    context.failure_baseline = frozenset({"own.py:2"})
+
+    await run_fixing(context, ("own.py:2",))
+
+    assert usage.as_log()["run"]["fixes_still_failing"] >= 1
+    assert engine.FIXES_STILL_FAILING_NOTICE in [name for name, _ in trace.notices]
+    announced = [text for name, text in trace.notices if name == engine.FIXES_STILL_FAILING_NOTICE]
+    assert announced[0] == "t1: 1 of the failure(s) it was added to fix still fail:\n  own.py:2"
+
+
+async def test_a_task_without_fixes_announces_nothing(monkeypatch, context):
+    """A failing gate that shows only what the task began with: a task with
+    no `fixes` has nothing to announce, however red the gate."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: failing_report())
+    context.failure_baseline = frozenset({"a.py:3"})
+
+    await run_one(context)
+
+    assert engine.FIXES_STILL_FAILING_NOTICE not in [name for name, _ in trace.notices]
+    assert usage.as_log()["run"]["fixes_still_failing"] == 0

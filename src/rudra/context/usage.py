@@ -397,6 +397,12 @@ class RunUsage:
     # its attempt back (OPEN-161). Run-level for `env_syncs`' reason: the
     # refund is Rudra's decision about the budget, not anything a role did.
     dependency_gates: int = 0
+    # Gates that still showed some of the failures a task was added to fix,
+    # its `fixes` (OPEN-259 D1, owner 2026-12-30). Each is also a
+    # `fixes-still-failing` NOTICE naming the task and those failures.
+    # Run-level for `dependency_gates`' reason: it is the loop's verdict on a
+    # gate, not anything a role did.
+    fixes_still_failing: int = 0
     # The optimistic worktree-parallel batch's diagnostics (Vaayu fan-out,
     # Layer 1). Run-level for `env_syncs`' reason: the scheduler, not any one
     # role, fans out, creates worktrees and redoes a collided merge.
@@ -437,6 +443,10 @@ class RunUsage:
     def record_dependency_gate(self) -> None:
         """One gate that failed only on undeclared packages (OPEN-161)."""
         self.dependency_gates += 1
+
+    def record_fixes_still_failing(self) -> None:
+        """One gate that still showed some of a task's `fixes` (OPEN-259 D1)."""
+        self.fixes_still_failing += 1
 
     def record_parallel_batch(self, n: int) -> None:
         """A batch of `n` tasks dispatched concurrently; keep the max seen.
@@ -851,6 +861,7 @@ class RunUsage:
                 "env_syncs": self.env_syncs,
                 "env_sync_seconds": round(self.env_sync_seconds, 3),
                 "dependency_gates": self.dependency_gates,
+                "fixes_still_failing": self.fixes_still_failing,
                 "parallel_tasks": self.parallel_tasks,
                 "worktrees_created": self.worktrees_created,
                 "merge_conflicts": self.merge_conflicts,
