@@ -77,6 +77,12 @@ from rudra.trace.stream import StreamState, is_rudra_refusal, message_is_error
 
 logger = logging.getLogger(__name__)
 
+# OPEN-259 D1, owner 2026-12-30: a consult's new task is held to the failures
+# it was added to fix. BLOCKED_TASK_BAR is the blocked consult's sentence; session
+# 1d extends it. STALE_TASK_BAR is the stale-failures consult's sentence.
+BLOCKED_TASK_BAR = "A task you add here is done only when the failures above are gone."
+STALE_TASK_BAR = "A task you add here is done only when these failures are gone."
+
 _COMMON_HEADER = """You are a senior software architect and planning agent for Rudra.
 
 You never write project code. A separate coder does that.
@@ -1469,7 +1475,7 @@ def _reconsult_message(
             f"Task {task.id} ({task.description}) failed and was given up on:\n\n"
             f"{task.note}\n\n"
             f"{task.id} is already recorded as blocked; it cannot be dropped or "
-            f"retried. {BLOCKED_RECOVERY} If this blocker also makes other tasks "
+            f"retried. {BLOCKED_RECOVERY} {BLOCKED_TASK_BAR} If this blocker also makes other tasks "
             "pointless, drop_task those -- they must still be pending. If neither "
             "applies, reply DONE and stop."
         )
@@ -1488,6 +1494,7 @@ def _reconsult_message(
             "task owns them:\n\n"
             f"{feedback.strip()}\n\n"
             "Call add_tasks with a task that fixes them, naming the files above. "
+            f"{STALE_TASK_BAR} "
             "If they are tests asserting behaviour nothing was ever asked to "
             "build, the task is to build it. If nothing should be done, reply "
             "DONE and stop."
