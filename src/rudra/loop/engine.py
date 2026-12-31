@@ -368,11 +368,11 @@ def _coder_prompt(
     # The bar a task with `fixes` is judged against (OPEN-259 D1). The owner's
     # coder-text decision (2026-12-30) puts it in the first prompt, and says
     # "Later attempts already get the gate's own failure text". That holds
-    # when the gate that declined the task failed. An attempt that changed no
-    # file is also sent CHANGED_NOTHING_LINE, and over a gate with no blocker
-    # `_empty_attempt` decides the failure text: a gate that judged the tests
-    # clears it, so none is sent, and a vacuous one leaves it as it was, which
-    # can be an earlier gate's text. Claude's call 6
+    # when the gate that declined the task failed. The attempt after one that
+    # changed no file is also sent CHANGED_NOTHING_LINE, and over a gate with
+    # no blocker `_empty_attempt` decides the failure text: a gate that judged
+    # the tests clears it, so none is sent, and a vacuous one leaves it as it
+    # was, which can be an earlier gate's text. Claude's call 6
     # (00-decisions.md) reads "first" as: while no gate has declined the task
     # in this `run_task` call (`rejected`), so a re-dispatch after a
     # given-back error still carries the list.
