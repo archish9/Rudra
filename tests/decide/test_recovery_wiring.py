@@ -113,6 +113,22 @@ async def test_laya_s_dependency_task_is_given_the_blocked_task_s_own_failures(t
 
 
 @pytest.mark.asyncio
+async def test_a_blocked_recovery_task_hands_on_the_failures_it_was_added_to_fix(tmp_path):
+    """OPEN-287: the blocked task began with its own `fixes` red, so they are in
+    its `start_failures` without ever having been inherited (OPEN-259 D1)."""
+    ledger, task = _blocked_ledger(fixes=("own.py:2",), start_failures=("old.py:1", "own.py:2"))
+    context = _ctx(None, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "own.py:2", "new.py:3"})
+
+    async def planner(ledger, request, **kw):
+        ledger.add("fix the cause")
+
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=False)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("new.py:3", "own.py:2")]
+
+
+@pytest.mark.asyncio
 async def test_abstain_falls_back_to_planner(tmp_path):
     eng = _FakeEngine(_choice("missing_dependency", abstain=True, route="review"))
     ledger, task = _blocked_ledger(block_gate_output="No module named 'x'", block_packages=("x",))

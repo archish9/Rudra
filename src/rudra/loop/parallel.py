@@ -622,10 +622,11 @@ async def run_parallel_work(
             # it adds is worked next (OPEN-158), exactly as work() does.
             # can_rerun=False: this task's worktree was removed by the batch's
             # `finally`, so its code is no longer in a tree the gate could re-run.
-            # OPEN-259 D1 (2026-12-31): the set of failures its recovery task is
-            # told to fix is empty here (OPEN-274). The baseline is the main
-            # tree's `base` gate, which never held the blocked task's code, and
-            # `base` is also what that task's worktree context began with.
+            # OPEN-259 D1 (2026-12-31): here the baseline is the main tree's
+            # `base` gate, which never held the blocked task's code, and `base`
+            # is also what that task's worktree context began with (OPEN-274).
+            # So its recovery task is told to fix only the part of the blocked
+            # task's `fixes` still red in `base`: nothing, for a task with none.
             await recover_or_consult(
                 task, ledger, request, context=context, planner=planner, can_rerun=False
             )

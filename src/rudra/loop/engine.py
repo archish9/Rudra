@@ -1744,13 +1744,16 @@ async def recover_or_consult(
                 _on_task_done(context, task, verdict=PASSED)
                 return
             # Still failing: re-running again will not help -> re-consult below.
-        # OPEN-259 D1 (2026-12-31): the failures the blocked task's own work
-        # added are the job of whatever is added here; older ones stay
-        # inherited. Read after the re-run above, which replaces the baseline.
-        # Its own `if` rather than an `elif` only so this can sit between them:
-        # the two actions exclude each other.
+        # OPEN-259 D1 (2026-12-31): whatever is added here answers for everything
+        # failing now that the blocked task did not inherit. Inherited is what
+        # was failing when it began, minus its `fixes`, so a blocked recovery
+        # task hands on what it was added to fix and left red (OPEN-287). Read
+        # after the re-run above, which replaces the baseline. Its own `if`
+        # rather than an `elif` only so this can sit between them: the two
+        # actions exclude each other.
         baseline = getattr(context, "failure_baseline", frozenset())
-        own = frozenset(baseline) - frozenset(task.start_failures)
+        inherited = frozenset(task.start_failures) - frozenset(task.fixes)
+        own = frozenset(baseline) - inherited
         with ledger.fixing(own):
             if action is RecoveryAction.ADD_DEP_TASK and task.block_packages:
                 names = ", ".join(task.block_packages)
