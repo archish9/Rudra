@@ -3531,3 +3531,51 @@ async def test_a_task_blocked_before_any_gate_records_what_it_began_with(monkeyp
     assert outcome is Outcome.BLOCKED
     assert task.context_overflows == 2
     assert task.start_failures == ("a.py:3", "x.py:1")
+
+
+async def test_a_re_dispatch_after_a_given_back_error_still_carries_the_fixes(monkeypatch, context):
+    """Claude's call 6: the list goes out until a gate has declined the task
+    in this call, and a dispatch the provider never served draws no gate."""
+    prompts: list[str] = []
+
+    async def flaky(name, prompt, *, context, thread_id=None):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return SubagentResult(name=name, text="", ok=False, error="provider gave up")
+        return SubagentResult(name=name, text="wrote it", ok=True)
+
+    monkeypatch.setattr(engine, "run_subagent", flaky)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: passing_report())
+    ledger = Ledger()
+    task = ledger.add("fix the parser")
+    task.fixes = ("own.py:2",)
+
+    await run_task(task, ledger, context=context)
+
+    assert len(prompts) == 2
+    assert engine.FIXES_HEADER in prompts[1]
+
+
+async def test_fixes_are_counted_on_an_empty_attempt_by_the_writing_path(
+    monkeypatch, context, default_fakes, wrote_nothing
+):
+    """OPEN-142's route: a green gate that judged no test sends the tester,
+    neither it nor the coder changes a file, and the gate after it is red with
+    one of the task's `fixes`. That gate is counted, as is the next attempt's
+    on the empty-diff branch."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    red = failing_report((Finding("own.py", 2, "own"),))
+    _gate_sequence(monkeypatch, vacuous_report(), red, red)
+    ledger = Ledger()
+    task = ledger.add("write the parser")
+    task.files_touched = ("a.py",)
+    task.fixes = ("own.py:2",)
+
+    outcome = await run_task(task, ledger, context=context)
+
+    assert outcome is Outcome.BLOCKED
+    assert default_fakes == ["coder", "tester", "coder"]
+    assert usage.as_log()["run"]["fixes_still_failing"] == 2

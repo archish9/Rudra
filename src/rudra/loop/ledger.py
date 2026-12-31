@@ -114,7 +114,9 @@ class Task:
     # The failure keys already failing when this task started, sorted
     # (OPEN-259 D1, owner 2026-12-30). It exists to tell, beside `fixes`, what
     # the task began with from what it broke. Saved in ledger.json and read
-    # back by `load`, so --continue keeps it.
+    # back by `load`. `run_task` replaces it at entry, so a task --continue
+    # works again records the new process's baseline; only a task it does not
+    # work again keeps the old value.
     start_failures: tuple[str, ...] = ()
     # Wall clock this task consumed, in seconds (C9.6, Step 15a). Recorded
     # by loop/engine.py at every exit from run_task, including the failing

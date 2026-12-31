@@ -27,10 +27,13 @@ failure started answers both cases with one comparison, and keeps the
 project-wide invariant strictly: a NEW failure blocks the task whether or not
 it is in a file the task opened.
 
-The baseline is per run and in memory. A fresh process -- the first task, or
-`--continue` -- has none, every failure reads as new, and the loop behaves
-exactly as it did before this module existed. That is the safe direction: the
-degraded mode is the old blocking one, never the passing one.
+The baseline is per run and in memory. A fresh process, `--continue` included,
+starts with none. On the serial path a task worked before any gate has set it
+inherits nothing, every failure reads as new, and the loop behaves exactly as
+it did before this module existed: the degraded mode is the old blocking one,
+never the passing one. The parallel path instead seeds the baseline from the
+main tree's gate before each batch (`run_parallel_work`), so its first tasks
+can inherit too.
 """
 
 from __future__ import annotations
@@ -45,7 +48,8 @@ REGRESSED = "regressed"
 started or is one it was added to fix (`Task.fixes`), or none could be located."""
 
 INHERITED = "inherited"
-"""Every failure was already failing. This task introduced none of them."""
+"""Every failure is one the task does not answer for: already failing when it
+started, and not one it was added to fix (`Task.fixes`)."""
 
 
 def failure_keys(report: Any) -> frozenset[str]:

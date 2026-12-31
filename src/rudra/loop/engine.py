@@ -104,9 +104,12 @@ class LoopContext:
     kg: Any = None
     # What the gate was failing on when it last ran, as loop/regressions.py
     # keys (OPEN-23). Mutated by run_task, read by the next task, and
-    # deliberately NOT persisted: a fresh process starts empty, every failure
-    # then reads as new, and the loop behaves exactly as it did before this
-    # field existed. The degraded mode is the old blocking one.
+    # deliberately NOT persisted: a fresh process, `--continue` included,
+    # starts empty. On the serial path a task worked before any gate has set
+    # it inherits nothing, so every failure reads as new and the degraded mode
+    # is the old blocking one. The parallel path seeds it from the main tree's
+    # gate before each batch (`run_parallel_work`), so its first tasks can
+    # inherit too.
     failure_baseline: frozenset[str] = frozenset()
     # Task ids whose known-bad upgrade the user chose to run anyway. In
     # memory, for `failure_baseline`'s reason: a fresh process asks again.
@@ -365,9 +368,11 @@ def _coder_prompt(
     # The bar a task with `fixes` is judged against (OPEN-259 D1). The owner's
     # coder-text decision (2026-12-30) puts it in the first prompt, and says
     # "Later attempts already get the gate's own failure text". That holds
-    # when the gate that declined the task failed. When that gate was green,
-    # under an attempt that changed no file, the next attempt is sent
-    # CHANGED_NOTHING_LINE and no failure text. Claude's call 6
+    # when the gate that declined the task failed. An attempt that changed no
+    # file is also sent CHANGED_NOTHING_LINE, and over a gate with no blocker
+    # `_empty_attempt` decides the failure text: a gate that judged the tests
+    # clears it, so none is sent, and a vacuous one leaves it as it was, which
+    # can be an earlier gate's text. Claude's call 6
     # (00-decisions.md) reads "first" as: while no gate has declined the task
     # in this `run_task` call (`rejected`), so a re-dispatch after a
     # given-back error still carries the list.

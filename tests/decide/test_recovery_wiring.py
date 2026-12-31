@@ -16,6 +16,7 @@ from rudra.decide.engine import Decision
 from rudra.loop import engine as engine_mod
 from rudra.loop.engine import recover_or_consult
 from rudra.loop.ledger import Ledger, Task, TaskStatus
+from rudra.verify.result import FAILED, Finding, StageResult, VerifyReport
 
 
 class _FakeEngine:
@@ -218,6 +219,33 @@ async def test_flaky_rerun_still_failing_falls_back_to_planner(tmp_path, monkeyp
     )
     assert task.status is TaskStatus.BLOCKED
     assert len(planner.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path, monkeypatch):
+    """OPEN-259 D1: the RERUN_GATE re-run replaces the baseline, so `fixes` is
+    read from the re-run's keys, not from the block-time ones."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "blocktime.py:2"})
+    findings = (Finding("old.py", 1, "old"), Finding("rerun.py", 7, "new"))
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=FAILED, blocking=True, findings=findings)]
+    )
+
+    async def _fake_verify(t, c):
+        return report
+
+    async def planner(ledger, request, **kw):
+        ledger.add("fix the cause")
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("rerun.py:7",)]
 
 
 @pytest.mark.asyncio
