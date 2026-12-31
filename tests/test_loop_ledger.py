@@ -355,3 +355,63 @@ def test_unblocks_round_trips_and_is_optional(tmp_path):
         encoding="utf-8",
     )
     assert Ledger.load(path).tasks[0].unblocks == ""
+
+
+# --------------------------------------------------------------------------
+# OPEN-259 D1: a task added to fix named failures records them
+# --------------------------------------------------------------------------
+
+
+def test_a_task_added_while_fixing_records_the_failures_it_must_fix():
+    ledger = Ledger()
+    with ledger.fixing({"b.py:2", "a.py:1"}):
+        task = ledger.add("x")
+    assert task.fixes == ("a.py:1", "b.py:2")
+
+
+def test_outside_fixing_a_task_has_no_fixes():
+    ledger = Ledger()
+    before = ledger.add("before")
+    with ledger.fixing({"a.py:1"}):
+        ledger.add("during")
+    after = ledger.add("after")
+    assert before.fixes == ()
+    assert after.fixes == ()
+
+
+def test_fixing_is_cleared_even_when_the_consult_raises():
+    ledger = Ledger()
+    try:
+        with ledger.fixing({"a.py:1"}):
+            raise RuntimeError("provider down")
+    except RuntimeError:
+        pass
+    assert ledger.add("after the failed consult").fixes == ()
+
+
+def test_fixing_nests_inside_unblocking():
+    ledger = _blocked_at_t1_with_pending(1)
+    with ledger.unblocking("t1"), ledger.fixing({"a.py:1"}):
+        fix = ledger.add("fix it")
+    assert fix.unblocks == "t1"
+    assert fix.fixes == ("a.py:1",)
+    assert ledger.next_pending() is fix
+
+
+def test_fixes_and_start_failures_round_trip(tmp_path):
+    path = tmp_path / "ledger.json"
+    ledger = Ledger()
+    with ledger.fixing({"a.py:1"}):
+        task = ledger.add("fix it")
+    task.start_failures = ("a.py:1", "b.py:2")
+    ledger.save(path)
+    reloaded = Ledger.load(path).tasks[0]
+    assert reloaded.fixes == ("a.py:1",)
+    assert reloaded.start_failures == ("a.py:1", "b.py:2")
+    path.write_text(
+        json.dumps({"tasks": [{"id": "t1", "description": "x", "status": "pending"}]}),
+        encoding="utf-8",
+    )
+    older = Ledger.load(path).tasks[0]
+    assert older.fixes == ()
+    assert older.start_failures == ()
