@@ -98,6 +98,21 @@ async def test_confident_missing_dependency_inserts_dep_task_and_skips_planner(t
 
 
 @pytest.mark.asyncio
+async def test_laya_s_dependency_task_is_given_the_blocked_task_s_own_failures(tmp_path):
+    eng = _FakeEngine(_choice("missing_dependency"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="No module named 'sqlalchemy'",
+        block_packages=("sqlalchemy",),
+        start_failures=(),
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"tests/test_a.py:1"})
+    await recover_or_consult(task, ledger, "r", context=context, planner=_Planner(), can_rerun=True)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("tests/test_a.py:1",)]
+
+
+@pytest.mark.asyncio
 async def test_abstain_falls_back_to_planner(tmp_path):
     eng = _FakeEngine(_choice("missing_dependency", abstain=True, route="review"))
     ledger, task = _blocked_ledger(block_gate_output="No module named 'x'", block_packages=("x",))

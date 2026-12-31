@@ -520,13 +520,16 @@ async def run_parallel_work(
             # is worked on the next turn of this loop.
             if context.failure_baseline and not consulted_on_stale:
                 consulted_on_stale = True
-                await planner(
-                    ledger,
-                    request,
-                    stage="breakdown",
-                    reason="stale_failures",
-                    feedback=_stale_failure_list(context.failure_baseline),
-                )
+                # OPEN-259 D1 (2026-12-31), as in work(): a task added here
+                # answers for the failures it was shown.
+                with ledger.fixing(context.failure_baseline):
+                    await planner(
+                        ledger,
+                        request,
+                        stage="breakdown",
+                        reason="stale_failures",
+                        feedback=_stale_failure_list(context.failure_baseline),
+                    )
                 continue
             if consulted_on_empty:
                 break
@@ -619,6 +622,10 @@ async def run_parallel_work(
             # it adds is worked next (OPEN-158), exactly as work() does.
             # can_rerun=False: this task's worktree was removed by the batch's
             # `finally`, so its code is no longer in a tree the gate could re-run.
+            # OPEN-259 D1 (2026-12-31): the set of failures its recovery task is
+            # told to fix is empty here (OPEN-274). The baseline is the main
+            # tree's `base` gate, which never held the blocked task's code, and
+            # `base` is also what that task's worktree context began with.
             await recover_or_consult(
                 task, ledger, request, context=context, planner=planner, can_rerun=False
             )

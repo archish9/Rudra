@@ -574,6 +574,37 @@ async def test_parallel_work_seeds_stale_baseline(tmp_path: Path, monkeypatch):
     assert any(c["reason"] == "stale_failures" for c in planner.calls)
 
 
+async def test_the_parallel_stale_consult_s_task_is_given_the_failures_it_was_shown(
+    tmp_path: Path, monkeypatch
+):
+    """OPEN-259 D1, on the parallel path."""
+    patch_tail(monkeypatch)
+    red = frozenset({"tests/test_b.py:2", "tests/test_a.py:1"})
+    ctx = build_context(
+        tmp_path,
+        limiter=EndpointLimiter({_CODER_URL: 3}),
+        make_worktree=make_worktree_for(tmp_path),
+        reroot=reroot_fn,
+        run_main_gate=lambda: red,
+    )
+    ledger = Ledger(tasks=[Task(id="t1", description="a")])
+
+    async def planner(ledger, request, *, stage, reason, feedback=None, task=None):
+        if reason == "stale_failures":
+            ledger.add("fix the tests")
+
+    await run_parallel_work(
+        "do it",
+        context=ctx,
+        planner=planner,
+        ledger=ledger,
+        run_task=make_run_task([]),
+        git_ops=FakeGit(),
+    )
+
+    assert ledger.get("t2").fixes == ("tests/test_a.py:1", "tests/test_b.py:2")
+
+
 def test_task_redo_reasons_and_worktree_roundtrip(tmp_path: Path):
     path = tmp_path / "ledger.json"
     led = Ledger(

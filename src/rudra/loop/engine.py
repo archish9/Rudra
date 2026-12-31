@@ -1744,17 +1744,25 @@ async def recover_or_consult(
                 _on_task_done(context, task, verdict=PASSED)
                 return
             # Still failing: re-running again will not help -> re-consult below.
-        elif action is RecoveryAction.ADD_DEP_TASK and task.block_packages:
-            names = ", ".join(task.block_packages)
-            ledger.add(
-                f"The gate for task {task.id} failed only because these packages are "
-                f"not installed: {names}. Declare them in the project's dependency "
-                f"manifest (pyproject.toml dependencies, or requirements.txt) so the "
-                f"gate can import them. Do not change the blocked task's code; only add "
-                f"the dependency declaration."
-            )
-            return
-        await planner(ledger, request, stage="breakdown", reason="blocked", task=task)
+        # OPEN-259 D1 (2026-12-31): the failures the blocked task's own work
+        # added are the job of whatever is added here; older ones stay
+        # inherited. Read after the re-run above, which replaces the baseline.
+        # Its own `if` rather than an `elif` only so this can sit between them:
+        # the two actions exclude each other.
+        baseline = getattr(context, "failure_baseline", frozenset())
+        own = frozenset(baseline) - frozenset(task.start_failures)
+        with ledger.fixing(own):
+            if action is RecoveryAction.ADD_DEP_TASK and task.block_packages:
+                names = ", ".join(task.block_packages)
+                ledger.add(
+                    f"The gate for task {task.id} failed only because these packages are "
+                    f"not installed: {names}. Declare them in the project's dependency "
+                    f"manifest (pyproject.toml dependencies, or requirements.txt) so the "
+                    f"gate can import them. Do not change the blocked task's code; only add "
+                    f"the dependency declaration."
+                )
+                return
+            await planner(ledger, request, stage="breakdown", reason="blocked", task=task)
 
 
 _STATUS_MARK = {
@@ -2657,13 +2665,16 @@ async def work(
             # worked: `continue` re-enters with the new task pending.
             if context.failure_baseline and not consulted_on_stale:
                 consulted_on_stale = True
-                await planner(
-                    ledger,
-                    request,
-                    stage="breakdown",
-                    reason="stale_failures",
-                    feedback=_stale_failure_list(context.failure_baseline),
-                )
+                # OPEN-259 D1 (2026-12-31): a task added here was asked to fix
+                # these, so predating it does not make them inherited.
+                with ledger.fixing(context.failure_baseline):
+                    await planner(
+                        ledger,
+                        request,
+                        stage="breakdown",
+                        reason="stale_failures",
+                        feedback=_stale_failure_list(context.failure_baseline),
+                    )
                 continue
             if consulted_on_empty:
                 break
