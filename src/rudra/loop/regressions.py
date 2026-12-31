@@ -68,9 +68,10 @@ def verdict_for(report: Any, *, inherited: frozenset[str]) -> str:
 
     Args:
         report: A VerifyReport.
-        inherited: The failure keys that were already failing when this task
-            started -- NOT when this attempt started. A regression introduced
-            by attempt 1 must still be the task's own on attempt 2.
+        inherited: The failure keys this task does not answer for: those
+            already failing when it started -- NOT when this attempt started
+            -- minus the ones it was added to fix (`Task.fixes`). A regression
+            introduced by attempt 1 must still be the task's own on attempt 2.
 
     An empty current set is REGRESSED, never INHERITED, and that asymmetry is
     the load-bearing part: the empty set is a subset of every set, so the
