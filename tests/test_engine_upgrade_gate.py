@@ -113,6 +113,20 @@ async def test_known_bad_blocks_before_any_coder_dispatch(tmp_path, monkeypatch,
     assert ctx.usage.per_role["coder"].upgrade_overrides == 0
 
 
+async def test_a_known_bad_block_still_records_what_the_task_began_with(
+    tmp_path, monkeypatch, dispatched
+):
+    """OPEN-259 D1: the consult after a block reads the blocked task's
+    `start_failures`. The upgrade guard blocks before any coder dispatch, and
+    the task still records what was failing when it began, sorted."""
+    ctx = loop_context(tmp_path, kg=kg_with_adverse(tmp_path, "flask", "3.0"))
+    ctx.failure_baseline = frozenset({"tests/test_web.py:7", "app.py:2"})
+    monkeypatch.setattr(engine, "resolve_known_bad", answer(False))
+    outcome, task = await run_upgrade(ctx)
+    assert outcome is Outcome.BLOCKED and dispatched == []
+    assert task.start_failures == ("app.py:2", "tests/test_web.py:7")
+
+
 async def test_override_proceeds_and_supersedes_on_pass(tmp_path, monkeypatch, dispatched):
     kg = kg_with_adverse(tmp_path, "flask", "3.0")
     ctx = loop_context(tmp_path, kg=kg)
