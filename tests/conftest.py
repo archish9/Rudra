@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import sys
 
 import pytest
 
@@ -61,6 +62,26 @@ def _laya_gate_satisfied(monkeypatch):
     from rudra.decide import gate
 
     monkeypatch.setattr(gate, "laya_installed", lambda cfg: True)
+
+
+@pytest.fixture(autouse=True)
+def _no_installed_laya(request, monkeypatch):
+    """Hide a laya that IS installed, so no test loads the real model (OPEN-281).
+
+    The fixture above assumes laya is absent; on a machine that has it, that was
+    only true while every load failed. Once the torch backend loaded, every test
+    that builds the main agent loaded the real ~850 MB checkpoint, onto the GPU
+    where there is one -- through more than one path (`DecisionEngine.build`, and
+    `RudraAgent.close()` -> `maybe_auto_fit` -> `run_fit` -> `select_backend`),
+    so stubbing one selector is not enough. A `None` in `sys.modules` makes
+    `import laya` raise ImportError, which every caller already reads as "not
+    installed". Tests that stub laya put their own module there; tests marked
+    `real_laya` (tests/decide/test_laya_torch_contract.py) see the real one.
+    """
+    if request.node.get_closest_marker("real_laya"):
+        return
+    for name in ("laya", "laya_mlx"):
+        monkeypatch.setitem(sys.modules, name, None)
 
 
 @pytest.fixture(autouse=True)

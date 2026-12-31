@@ -42,12 +42,12 @@ def test_fit_with_unavailable_backend_exits_zero(tmp_path, monkeypatch):
 
 def test_status_with_unavailable_backend(tmp_path, monkeypatch):
     # `decide status` goes through DecisionEngine.build, which calls the
-    # select_backend bound into rudra.decide.engine (engine.py does
-    # `from ...backends import select_backend`). Patch THAT name, not
+    # select_backend_with_reason bound into rudra.decide.engine (engine.py does
+    # `from ...backends import select_backend_with_reason`). Patch THAT name, not
     # backends.*, or an installed laya makes the engine build a real backend
     # and the patch never bites. (`decide fit` late-imports, so its tests patch
     # backends.* correctly.)
-    monkeypatch.setattr("rudra.decide.engine.select_backend", lambda cfg: None)
+    monkeypatch.setattr("rudra.decide.engine.select_backend_with_reason", lambda cfg: (None, None))
     result = runner.invoke(app, ["decide", "status", "-d", str(tmp_path)])
     assert result.exit_code == 0
     assert "unavailable" in result.output.lower()
@@ -100,7 +100,9 @@ def test_status_with_stubbed_backend_names_it(tmp_path, monkeypatch):
         def load_calibration(self, path):
             pass
 
-    monkeypatch.setattr("rudra.decide.engine.select_backend", lambda cfg: _StubBackend())
+    monkeypatch.setattr(
+        "rudra.decide.engine.select_backend_with_reason", lambda cfg: (_StubBackend(), None)
+    )
     result = runner.invoke(app, ["decide", "status", "-d", str(tmp_path)])
     assert result.exit_code == 0, result.output
     assert "mlx" in result.output.lower()

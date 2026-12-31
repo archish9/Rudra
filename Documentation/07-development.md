@@ -29,14 +29,14 @@ source .venv/bin/activate
 ```
 
 **Then install `laya`, or `rudra` will not run.** It is a required sidecar that is
-deliberately **not** in `uv.lock` (`laya-mlx` pins NumPy below 2 and `laya[onnx]`
+deliberately **not** in `uv.lock` (`laya-mlx` pins NumPy below 2 and `laya`
 pulls PyTorch, neither of which belongs in everyone's install), so `uv sync` does
 not bring it and `RudraAgent.run()` stops the run before planning without it
 (`agent/main_agent.py` → `require_laya`):
 
 ```bash
 uv pip install laya-mlx        # Apple Silicon
-uv pip install 'laya[onnx]'    # Linux, Windows, Intel Mac
+uv pip install laya            # Linux, Windows, Intel Mac
 ```
 
 **And every later plain `uv sync` uninstalls it again** — it is not in the lock, so

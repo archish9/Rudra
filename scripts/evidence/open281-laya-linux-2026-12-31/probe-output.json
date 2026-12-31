@@ -1,0 +1,60 @@
+{
+  "laya": "0.6.0",
+  "onnx_load": "FileNotFoundError: ONNX model not found at 'laya.onnx'. Please run export_onnx.py first.",
+  "torch_load_s": 75.72,
+  "torch_agent": "Agent(model_id='convaiinnovations/laya', device=cuda)",
+  "device": "cuda",
+  "triage": [
+    {
+      "task": "Add a function add(a, b) to calc.py that returns a",
+      "seconds": 0.392,
+      "triage": "Triage(skip_tests=False, extra_attempts=0, domain='python')"
+    },
+    {
+      "task": "Fix the typo in README.md: 'recieve' -> 'receive'.",
+      "seconds": 0.016,
+      "triage": "Triage(skip_tests=True, extra_attempts=0, domain=None)"
+    },
+    {
+      "task": "Build a Flask REST API with SQLAlchemy models, aut",
+      "seconds": 0.017,
+      "triage": "Triage(skip_tests=False, extra_attempts=0, domain=None)"
+    }
+  ],
+  "engine_decide_s": 0.016,
+  "decisions": {
+    "needs_tests": {
+      "value": 0.8081,
+      "confidence": 0.808,
+      "abstain": false,
+      "route": "auto",
+      "backend": "onnx",
+      "acts": true,
+      "state_tokens": 31,
+      "state_tokens_dropped": 0,
+      "truncated": false
+    },
+    "complexity": {
+      "value": 0.7897,
+      "confidence": 0.495,
+      "abstain": true,
+      "route": "review",
+      "backend": "onnx",
+      "acts": false,
+      "state_tokens": 31,
+      "state_tokens_dropped": 0,
+      "truncated": false
+    },
+    "domain": {
+      "value": "python",
+      "confidence": 0.996,
+      "abstain": false,
+      "route": "auto",
+      "backend": "onnx",
+      "acts": true,
+      "state_tokens": 31,
+      "state_tokens_dropped": 0,
+      "truncated": false
+    }
+  }
+}

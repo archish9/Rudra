@@ -302,13 +302,18 @@ class DecideConfig:
     state/paths.py at use time"; no absolute path is baked in here."""
 
     enabled: bool = True
-    backend: str = "auto"  # auto | mlx | onnx | off
+    backend: str = "auto"  # auto | mlx | torch | off ("onnx" is read as "torch")
     mlx_repo: str = "convaiinnovations/laya"
-    onnx_model: str = "convaiinnovations/laya"
+    # The torch build's checkpoint: a Hub repo id or a local directory, handed
+    # to `laya.load`. `onnx_model` is read as this (OPEN-281).
+    torch_model: str = "convaiinnovations/laya"
+    # Where the torch build runs: "auto" lets laya pick (CUDA when present),
+    # else a torch device string ("cpu", "cuda", "cuda:1"). The MLX build ignores it.
+    device: str = "auto"
     calibration_dir: str | None = None
     # Refresh calibration from the run archive at run end, when it can run.
-    # The fit needs torch (fit-time only): ONNX bundles it, so auto-fit works;
-    # MLX ships none, so it is a logged no-op (Documentation/16-laya.md).
+    # The fit needs torch (fit-time only): the torch build has it, so auto-fit
+    # works; MLX ships none, so it is a logged no-op (Documentation/16-laya.md).
     auto_fit: bool = True
 
 
@@ -466,8 +471,10 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "backend": "auto",
         "mlx_repo": "convaiinnovations/laya",
-        "onnx_model": "convaiinnovations/laya",
+        "torch_model": "convaiinnovations/laya",
+        "device": "auto",
         "calibration_dir": None,
+        "auto_fit": True,
     },
     # The nine DEFAULT_ENABLED ships as data in rudra.skills.registry, not
     # duplicated here -- loader.py fills it in when the key is absent.

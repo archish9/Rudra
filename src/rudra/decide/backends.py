@@ -1,8 +1,24 @@
 """Capability-based backend selection for the decision layer.
 
-Order is MLX, then ONNX, else None. Selection asks what can be imported and
+Order is MLX, then torch, else None. Selection asks what can be imported and
 loaded, never which OS this is. Every laya import lives inside the function
 that needs it, so ``import rudra.decide`` works without laya installed.
+
+The two builds (OPEN-281):
+
+- ``mlx``: ``laya-mlx``, imported as ``laya_mlx``, Apple Silicon. Loads
+  ``[decide] mlx_repo``.
+- ``torch``: ``laya``, every other machine. Loads ``[decide] torch_model`` (a
+  Hub repo id or a local checkpoint directory) through ``laya.load`` on
+  ``[decide] device``. This backend was called ``onnx`` and called
+  ``laya.onnx_agent()``, which laya 0.6.0 does not have, so it never loaded; laya's
+  real ONNX runtime needs an exported ``.onnx`` graph that is published
+  nowhere (scripts/evidence/open281-laya-linux-2026-12-31/). The config loader
+  maps ``backend = "onnx"`` and ``onnx_model`` to these names.
+
+A build that is not installed is not a failure; a build that is installed and
+does not load is one, and says so: a WARNING, a ``decide_load`` record, and the
+reason handed back to the caller, which puts it in front of the user.
 
 ``predict`` is synchronous and may block on a model forward pass; callers
 decide about threading.
@@ -11,11 +27,17 @@ decide about threading.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Protocol, runtime_checkable
 
 log = logging.getLogger("rudra.decide.backends")
 
 DEFAULT_MLX_REPO = "convaiinnovations/laya"
+DEFAULT_TORCH_MODEL = "convaiinnovations/laya"
+
+# The diagnostic record one backend load writes, loaded or not (CLAUDE.md §8a:
+# a first load downloads ~850 MB, which is a number a "why is it slow" needs).
+DECIDE_LOAD_KIND = "decide_load"
 
 
 @runtime_checkable
@@ -37,6 +59,12 @@ class _AgentBackend:
         self.name = name
         self._agent = agent
         self.model_id = model_id
+
+    @property
+    def device(self) -> str | None:
+        """Where the model runs, as laya reports it (torch: ``cuda``/``cpu``); else None."""
+        device = getattr(self._agent, "device", None)
+        return None if device is None else str(device)
 
     def load_calibration(self, path: str) -> None:
         """Install a saved calibration onto the agent (temperatures/binning)."""
@@ -86,8 +114,8 @@ class _AgentBackend:
                 min_confidence=min_confidence,
             )
             return result.values, getattr(result, "usage", None)
-        # TODO(S3): onnx gated call is unverified on this machine, and so is
-        # whether its result carries `usage` at all; absent, it reads as None.
+        # The torch build. laya 0.6.0's `decide` result carries `usage`
+        # (state_tokens 31, measured 2026-12-31, OPEN-281); absent, it reads as None.
         import laya
 
         result = laya.decide(
@@ -112,45 +140,89 @@ def _load_mlx(cfg: Any) -> Any:
     return laya_mlx.load(repo)
 
 
-def _load_onnx(cfg: Any) -> Any:
-    # TODO(S3): confirm exact onnx construction + predict call
+def _load_torch(cfg: Any) -> Any:
     import laya
 
-    return laya.onnx_agent()
+    model = _decide_setting(cfg, "torch_model", DEFAULT_TORCH_MODEL)
+    device = _decide_setting(cfg, "device", "auto")
+    return laya.load(model, device=None if device == "auto" else device)
 
 
-def _try_mlx(cfg: Any) -> DecideBackend | None:
+def _try(
+    cfg: Any, name: str, module: str, load: Any, model_id: str
+) -> tuple[DecideBackend | None, str | None]:
+    """``(backend, None)`` loaded; ``(None, None)`` not installed; ``(None, why)`` failed."""
+    if not _importable(module):
+        return None, None
+    started = time.perf_counter()
     try:
-        return _AgentBackend(
-            "mlx", _load_mlx(cfg), _decide_setting(cfg, "mlx_repo", DEFAULT_MLX_REPO)
-        )
-    except Exception as exc:  # ImportError, missing MLX, checkpoint/download failure
-        log.debug("mlx backend unavailable: %s", exc)
-        return None
+        backend = _AgentBackend(name, load(cfg), model_id)
+    except Exception as exc:  # a checkpoint/download/device failure, or a broken dependency
+        error = f"{type(exc).__name__}: {exc}"
+        log.warning("laya %s backend did not load (model %s): %s", name, model_id, error)
+        _record_load(name, model_id, None, time.perf_counter() - started, error)
+        return None, f"{name}: {error}"
+    _record_load(name, model_id, backend.device, time.perf_counter() - started, None)
+    return backend, None
 
 
-def _try_onnx(cfg: Any) -> DecideBackend | None:
+def _record_load(
+    name: str, model_id: str, device: str | None, seconds: float, error: str | None
+) -> None:
     try:
-        return _AgentBackend(
-            "onnx", _load_onnx(cfg), _decide_setting(cfg, "onnx_model", DEFAULT_MLX_REPO)
+        log.info(
+            DECIDE_LOAD_KIND,
+            extra={
+                "event": {
+                    "kind": DECIDE_LOAD_KIND,
+                    "backend": name,
+                    "model_id": model_id,
+                    "device": device,
+                    "seconds": round(seconds, 3),
+                    "ok": error is None,
+                    "error": error,
+                }
+            },
         )
-    except Exception as exc:
-        log.debug("onnx backend unavailable: %s", exc)
-        return None
+    except Exception:  # noqa: BLE001 - a diagnostic must never fail a load
+        pass
+
+
+def _try_mlx(cfg: Any) -> tuple[DecideBackend | None, str | None]:
+    repo = _decide_setting(cfg, "mlx_repo", DEFAULT_MLX_REPO)
+    return _try(cfg, "mlx", "laya_mlx", _load_mlx, repo)
+
+
+def _try_torch(cfg: Any) -> tuple[DecideBackend | None, str | None]:
+    model = _decide_setting(cfg, "torch_model", DEFAULT_TORCH_MODEL)
+    return _try(cfg, "torch", "laya", _load_torch, model)
+
+
+def select_backend_with_reason(cfg: Any) -> tuple[DecideBackend | None, str | None]:
+    """The first usable backend, and why none loaded when one was installed.
+
+    ``(backend, None)``: loaded. ``(None, None)``: nothing to use -- ``off``, or
+    no build installed. ``(None, why)``: a build was installed and did not load;
+    ``why`` names the backend and the error, for the user to read.
+    """
+    choice = _decide_setting(cfg, "backend", "auto")
+    if choice == "off":
+        return None, None
+    failures: list[str] = []
+    for name, attempt in (("mlx", _try_mlx), ("torch", _try_torch)):
+        if choice not in ("auto", name):
+            continue
+        backend, why = attempt(cfg)
+        if backend is not None:
+            return backend, None
+        if why:
+            failures.append(why)
+    return None, "; ".join(failures) or None
 
 
 def select_backend(cfg: Any) -> DecideBackend | None:
     """Return the first usable backend, or None when the layer must stay off."""
-    choice = _decide_setting(cfg, "backend", "auto")
-    if choice == "off":
-        return None
-    if choice in ("auto", "mlx"):
-        backend = _try_mlx(cfg)
-        if backend is not None:
-            return backend
-    if choice in ("auto", "onnx"):
-        return _try_onnx(cfg)
-    return None
+    return select_backend_with_reason(cfg)[0]
 
 
 def _importable(module: str) -> bool:
@@ -164,7 +236,7 @@ def _importable(module: str) -> bool:
 
 
 def laya_build(cfg: Any) -> str | None:
-    """Which laya build is importable here ("mlx" / "onnx"), else None.
+    """Which laya build is importable here ("mlx" / "torch"), else None.
 
     Honours a forced ``backend``; "off" still probes, because off means
     installed-but-unused. Never calls ``load``.
@@ -172,8 +244,8 @@ def laya_build(cfg: Any) -> str | None:
     choice = _decide_setting(cfg, "backend", "auto")
     if choice in ("auto", "off", "mlx") and _importable("laya_mlx"):
         return "mlx"
-    if choice in ("auto", "off", "onnx") and _importable("laya"):
-        return "onnx"
+    if choice in ("auto", "off", "torch") and _importable("laya"):
+        return "torch"
     return None
 
 

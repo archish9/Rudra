@@ -108,14 +108,14 @@ just installed Rudra into:
 | Your machine | Command |
 |---|---|
 | Apple Silicon Mac (M-series) | `pip install laya-mlx` |
-| Linux, Windows, or Intel Mac | `pip install 'laya[onnx]'` |
+| Linux, Windows, or Intel Mac | `pip install laya` |
 
 With `uv`, prefix with `uv pip` — `uv pip install laya-mlx` on Apple Silicon, or
-`uv pip install 'laya[onnx]'` everywhere else. The ONNX build is large (it pulls PyTorch),
+`uv pip install laya` everywhere else. The `laya` build is large (it pulls PyTorch),
 and laya's model checkpoint (~850 MB) downloads once on first use. Confirm it with
-`rudra doctor`.
+`rudra doctor`, which loads it.
 
-laya is a separate install on purpose — `laya-mlx` pins NumPy below 2 and `laya[onnx]`
+laya is a separate install on purpose — `laya-mlx` pins NumPy below 2 and `laya`
 pulls PyTorch, neither of which belongs in everyone's base install. Why it's required, the
 `[decide]` settings, and how to run without it if you truly can't install it:
 **[laya](16-laya.md)**.
@@ -127,7 +127,7 @@ above you chose.**
 
 laya is installed out of band (the `pip install laya-mlx` / `uv pip install …` command
 above), and it is deliberately **not** listed in Rudra's `uv.lock`. It cannot be: the
-Apple-Silicon build (`laya-mlx`) pins NumPy below 2, and the ONNX build (`laya[onnx]`)
+Apple-Silicon build (`laya-mlx`) pins NumPy below 2, and the torch build (`laya`)
 pulls PyTorch and CUDA packages. Putting either in the lock would force those on every
 Rudra install — exactly what the separate-install design exists to avoid.
 

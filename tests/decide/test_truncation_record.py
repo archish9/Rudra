@@ -43,13 +43,13 @@ CLIPPED = {
 def _cfg():
     return SimpleNamespace(
         decide=SimpleNamespace(
-            enabled=True, backend="auto", mlx_repo="x", onnx_model="x", calibration_dir=None
+            enabled=True, backend="auto", mlx_repo="x", torch_model="x", calibration_dir=None
         )
     )
 
 
 def _engine(monkeypatch, backend) -> DecisionEngine:
-    monkeypatch.setattr(engine_mod, "select_backend", lambda cfg: backend)
+    monkeypatch.setattr(engine_mod, "select_backend_with_reason", lambda cfg: (backend, None))
     return DecisionEngine.build(_cfg())
 
 

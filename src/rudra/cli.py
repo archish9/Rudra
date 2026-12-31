@@ -895,7 +895,7 @@ def doctor_command(
 
     _laya = laya_build(cfg)
     if _laya:
-        table.add_row("laya", "ok", escape(f"importable, {_laya} build"))
+        table.add_row("laya", *_laya_loaded_row(cfg, _laya, offline=offline))
     else:
         _needed = getattr(getattr(cfg, "decide", None), "enabled", True)
         table.add_row(
@@ -937,6 +937,33 @@ def doctor_command(
     status_cells = list(table.columns[1].cells) if len(table.columns) > 1 else []
     if any(_strip_markup(cell) in _DOCTOR_FAILURE_STATUSES for cell in status_cells):
         raise typer.Exit(code=1)
+
+
+def _laya_loaded_row(cfg: Any, build: str, *, offline: bool) -> tuple[str, str]:
+    """doctor's laya row for an installed build: LOAD it, as a run would (OPEN-281).
+
+    Importable was never the question: on Linux laya imported on every run and
+    loaded on none, while this row said "importable". Not loaded under
+    `--offline` (a first load downloads ~850 MB) or when the layer is off.
+    """
+    from rudra.decide.backends import select_backend_with_reason
+
+    decide = getattr(cfg, "decide", None)
+    skip = None
+    if offline:
+        skip = "--offline"
+    elif not getattr(decide, "enabled", True):
+        skip = "[decide] enabled = false"
+    elif getattr(decide, "backend", "auto") == "off":
+        skip = '[decide] backend = "off"'
+    if skip:
+        return "ok", escape(f"importable, {build} build; not loaded ({skip})")
+    backend, why = select_backend_with_reason(cfg)
+    if backend is None:
+        return "fail", escape(f"importable, {build} build, but did not load: {why or 'unknown'}")
+    device = getattr(backend, "device", None)
+    where = f" on {device}" if device else ""
+    return "ok", escape(f"loaded, {backend.name} build: {backend.model_id}{where}")
 
 
 # Statuses that mean a check failed, as opposed to warned or did not apply.
@@ -2352,7 +2379,7 @@ def decide_fit(
         console.print(
             "Decision backend unavailable — nothing to fit. "
             "Install laya ([cyan]pip install laya-mlx[/cyan] on Apple Silicon, "
-            "[cyan]pip install 'laya[onnx]'[/cyan] elsewhere), or see "
+            "[cyan]pip install laya[/cyan] elsewhere), or see "
             "Documentation/16-laya.md."
         )
         return

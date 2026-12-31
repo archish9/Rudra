@@ -130,6 +130,7 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 markers = [
     "live: needs a reachable model backend and RUDRA_LIVE_TESTS=1; never runs in CI",
+    "real_laya: sees the laya actually installed here (tests/conftest.py hides it from every other test)",
 ]
 # `auto` so an async test needs no per-test marker. Added in Step 9b with
 # the first async code under test.

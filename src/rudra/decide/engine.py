@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-from rudra.decide.backends import DecideBackend, select_backend
+from rudra.decide.backends import DecideBackend, select_backend_with_reason
 from rudra.decide.fit import CALIBRATION_FILE, META_FILE, resolve_calibration_dir
 
 
@@ -21,7 +21,7 @@ class Decision:
     abstain: bool
     route: str  # "auto" | "review"
     confidence: float
-    backend: str  # "mlx" | "onnx" | "unavailable"
+    backend: str  # "mlx" | "torch" | "unavailable"
     # laya's own count of the state it read (OPEN-238), from the call's `usage`.
     # laya cuts an over-long state to the room the question leaves, without an
     # error. `state_tokens_dropped` is laya's figure for the CALL: the most any
@@ -93,7 +93,7 @@ DEFAULT_MIN_CONFIDENCE = 0.75
 # (and the ~0.025 noise of 40 opaque ids) still abstain -> today's path. Narrow
 # the visible set further to raise a pick's confidence; it never widens the gate.
 QUESTION_THRESHOLDS: dict[str, float] = {"failure_class": 0.60, "mcp_tool": 0.35}
-_KNOWN_BACKENDS = {"auto", "mlx", "onnx", "off"}
+_KNOWN_BACKENDS = {"auto", "mlx", "torch", "off"}
 
 
 def _qdict(q: object) -> dict:
@@ -119,10 +119,16 @@ def _unavailable(questions: dict) -> dict[str, Decision]:
 
 
 class DecisionEngine:
-    """Backend-agnostic front for laya. Never raises from build or decide."""
+    """Backend-agnostic front for laya. Never raises from build or decide.
 
-    def __init__(self, backend: DecideBackend | None = None) -> None:
+    ``load_error`` is why an installed laya did not load (OPEN-281), for the
+    run to put in front of the user; None when it loaded, when no build is
+    installed, and when the layer is off.
+    """
+
+    def __init__(self, backend: DecideBackend | None = None, load_error: str | None = None) -> None:
         self._backend = backend
+        self.load_error = load_error
         self._threshold = DEFAULT_MIN_CONFIDENCE
 
     @classmethod
@@ -134,10 +140,10 @@ class DecisionEngine:
             choice = getattr(settings, "backend", "auto")
             if choice not in _KNOWN_BACKENDS:
                 _log.warning("unknown [decide] backend %r; decision layer stays off", choice)
-            backend = select_backend(cfg)
+            backend, load_error = select_backend_with_reason(cfg)
             if backend is not None:
                 load_matching_calibration(backend, cfg)
-            return cls(backend)
+            return cls(backend, load_error)
         except Exception as exc:  # noqa: BLE001 - build must never fail a run
             _log.warning("decision backend selection failed: %s", exc)
             return cls()

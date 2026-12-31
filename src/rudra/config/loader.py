@@ -24,6 +24,7 @@ from rudra.config.layers import (
     project_toml_layer,
     read_toml,
     user_toml_path,
+    warn_old_spelling,
 )
 from rudra.config.schema import (
     BUILTIN_ROLES,
@@ -85,7 +86,14 @@ _SKILLS_KEYS = frozenset({"enabled"})
 _TOOLS_BOOL_KEYS = frozenset({"shell", "shell_in_auto", "auto_branch", "proceed_known_bad"})
 _TOOLS_INT_KEYS = frozenset({"test_timeout", "max_parallel_tasks"})
 _TOOLS_KEYS = _TOOLS_BOOL_KEYS | _TOOLS_INT_KEYS
-_DECIDE_KEYS = frozenset({"enabled", "backend", "mlx_repo", "onnx_model", "calibration_dir"})
+_DECIDE_KEYS = frozenset(
+    {"enabled", "backend", "mlx_repo", "torch_model", "device", "calibration_dir", "auto_fit"}
+)
+# Old spellings in [decide], still read (OPEN-281). The backend called "onnx"
+# never loaded anything: it called a laya function that does not exist, and
+# its replacement loads a torch checkpoint, so both names changed.
+_DECIDE_OLD_KEYS = {"onnx_model": "torch_model"}
+_DECIDE_OLD_BACKENDS = {"onnx": "torch"}
 _MCP_BOOL_KEYS = frozenset({"enabled", "mcp_in_auto"})
 _MCP_LIST_KEYS = frozenset({"disabled_servers", "allow", "deny", "readonly"})
 _MCP_KEYS = _MCP_BOOL_KEYS | _MCP_LIST_KEYS | frozenset({"timeout"})
@@ -123,6 +131,44 @@ def deep_merge(layers: list[tuple[str, dict]]) -> tuple[dict[str, Any], dict[str
     for name, layer_dict in layers:
         walk(merged, layer_dict, name, "")
     return merged, provenance
+
+
+def _rename_old_decide_spellings(layer: dict[str, Any], where: str) -> dict[str, Any]:
+    """One layer with its old [decide] spellings renamed, before any merge.
+
+    Renamed inside the layer that wrote them, never after the merge, so
+    precedence is still decided by `deep_merge` alone: a project file's
+    `onnx_model` beats a user file's `torch_model` exactly as a project file's
+    `torch_model` would. Both spellings in ONE layer is an error, because
+    nothing says which the user meant.
+    """
+    table = layer.get("decide")
+    if not isinstance(table, dict):
+        return layer
+    renamed = dict(table)
+    for old, new in _DECIDE_OLD_KEYS.items():
+        if old not in renamed:
+            continue
+        if new in renamed:
+            raise ConfigError(
+                f"[decide] sets both {old} and {new} in {where}. {old} is the old "
+                f"spelling of {new}; keep only {new}."
+            )
+        renamed[new] = renamed.pop(old)
+        warn_old_spelling(
+            f"decide.{old}@{where}",
+            f"[decide] {old} in {where} is the old spelling of {new}, and is read as "
+            f"{new}. Rename it.",
+        )
+    backend = renamed.get("backend")
+    if isinstance(backend, str) and backend in _DECIDE_OLD_BACKENDS:
+        renamed["backend"] = _DECIDE_OLD_BACKENDS[backend]
+        warn_old_spelling(
+            f"decide.backend={backend}@{where}",
+            f'[decide] backend = "{backend}" in {where} is the old name of '
+            f'"{renamed["backend"]}", and is read as "{renamed["backend"]}". Rename it.',
+        )
+    return {**layer, "decide": renamed}
 
 
 def _where(provenance: dict[str, str], sources: dict[str, Path | None], dotted: str) -> str:
@@ -647,6 +693,10 @@ def build_config(
             )
     declared = {*BUILTIN_ROLES, *user.get("model", {}), *project.get("model", {})}
 
+    project_toml = rudra_paths(root).config_toml
+    user = _rename_old_decide_spellings(user, str(user_path))
+    project = _rename_old_decide_spellings(project, str(project_toml))
+
     ordered = [
         ("builtin", builtin_layer()),
         ("user", user),
@@ -668,7 +718,6 @@ def build_config(
     ]
     merged, provenance = deep_merge(ordered)
 
-    project_toml = rudra_paths(root).config_toml
     sources: dict[str, Path | None] = {
         "builtin": None,
         "user": user_path if user_path.exists() else None,

@@ -266,20 +266,39 @@ src/rudra/
 │                           span_deadline contextmanager that owns the reset.
 │                           0.0 is no bound
 ├── decide/                 In-process typed-decision layer (laya). Backend chosen
-│                           by capability, MLX → ONNX → unavailable. Within a
+│                           by capability, MLX → torch → unavailable. Within a
 │                           run the engine is always safe: an unavailable or
 │                           malformed answer is an abstain and the caller falls
 │                           back to Vaayu; `DecisionEngine.build` never raises.
 │                           Every decision is logged. laya is a REQUIRED but
 │                           separately-installed dependency, NOT a locked one:
-│                           `laya-mlx` pins numpy<2 and `laya[onnx]` pulls
+│                           `laya-mlx` pins numpy<2 and `laya` pulls
 │                           torch/nvidia, so either in the lock would downgrade
 │                           core numpy or pull torch for everyone. Installed
 │                           out-of-band per OS: `pip install laya-mlx` (Apple
-│                           Silicon) or `pip install 'laya[onnx]'` (elsewhere).
+│                           Silicon) or `pip install laya` (elsewhere).
+│                           **The torch backend** (OPEN-281) is `laya.load(
+│                           [decide] torch_model, device=[decide] device)`; it
+│                           was called `onnx` and called `laya.onnx_agent()`,
+│                           absent from laya 0.6.0, so Linux never loaded laya.
+│                           laya's own ONNX runtime needs an exported graph that
+│                           nobody publishes. The loader reads `backend="onnx"`
+│                           and `onnx_model` as the new names, renamed INSIDE
+│                           each layer before deep_merge (both in one layer is
+│                           an error). An installed build that fails to load is
+│                           a WARNING, a `decide_load` record (also written on
+│                           success: model, device, seconds), and
+│                           `engine.load_error`, which create_main_agent prints
+│                           and records as a `decide-load` NOTICE; a build that
+│                           is not installed is silent. `doctor` LOADS it
+│                           (`--offline` only imports). `tests/conftest.py::
+│                           _no_installed_laya` hides an installed laya from
+│                           every test but `real_laya`-marked ones, because
+│                           more than one path loads it (`close()` →
+│                           `maybe_auto_fit` → `run_fit` too).
 │                           **A RUN-ENTRY GATE requires it**: when `[decide]
 │                           enabled` is true (default) and laya is not importable
-│                           for this OS, `RudraAgent.run()` (main_agent.py:443)
+│                           for this OS, `RudraAgent.run()` (main_agent.py:459)
 │                           STOPS the run before planning and points the user to
 │                           `Documentation/16-laya.md` — the gate is additive and
 │                           separate from the engine's own graceful degradation,
@@ -289,21 +308,24 @@ src/rudra/
 │                           laya, always Vaayu); `backend = "off"` does NOT lift
 │                           the requirement (installed-but-unused). `backends.py::
 │                           laya_installed` is the importability probe the gate
-│                           and `doctor` share.
+│                           and `doctor` share (`doctor` then loads it).
 │                           `tests/decide/test_no_torch_in_core.py` pins core
 │                           torch-free. CALIBRATION is per-machine state at
 │                           `$XDG_STATE_HOME/rudra/calibration` (never committed/
 │                           shipped), fit from the archive by `rudra decide fit`
 │                           and loaded torch-free at runtime. Fitting needs torch
-│                           (fit-time only): the ONNX build bundles it, the MLX
-│                           build ships none. `[decide] auto_fit` (default true)
-│                           runs `fit.maybe_auto_fit` at run end from
-│                           `RudraAgent.close()` AFTER the archive, guarded by a
-│                           cheap torch find_spec + an N-new-runs threshold, so
-│                           it calibrates automatically on ONNX and is a logged
-│                           no-op on MLX. ONNX itself is UNVERIFIED (TODO S3 in
-│                           backends.py), so ONNX auto-fit is wired+unit-tested,
-│                           not live-proven
+│                           (fit-time only): the torch build has it, the MLX
+│                           build ships none. `fit._lazy_calibrate(backend)`
+│                           imports that build's own calibrate module, inside
+│                           the fit's guard (OPEN-283). `[decide] auto_fit`
+│                           (default true) runs `fit.maybe_auto_fit` at run end
+│                           from `RudraAgent.close()` AFTER the archive, guarded
+│                           by a cheap torch find_spec + an N-new-runs threshold,
+│                           so it calibrates automatically on torch and is a
+│                           logged no-op on MLX. Verified on Linux 2026-12-31:
+│                           load + decide + `rudra decide fit` up to laya's own
+│                           sample floor; a SERVED torch fit (one that writes
+│                           calibration.json) is unit-tested only
 ├── loop/                   The agentic loop. ledger · bounds · regressions ·
 │                           decomposition · dependencies · tools · engine.
 │                           ledger/bounds/regressions/decomposition import
@@ -1204,6 +1226,7 @@ project is gone:
 | Is the cacheable head stable? | `debug-<id>.jsonl` | count distinct `system_digest` per role over the `"kind": "prompt"` records. With `stable_prompt_head` on (the default since OPEN-194) the coder's is one per **run**: OPEN-194's live A/B (2026-12-15, `4502788`) measured 1/1/1 against 3/2/2 with it off. One per **invocation** means the switch was off; check `meta.json` `env.stable_prompt_head` |
 | What did Rudra stop, and why? | `debug-<id>.jsonl` | `"kind": "notice"` — `guard`, `retry`, `suspended` |
 | What did laya decide, and did it read the whole input? | `debug-<id>.jsonl` | `"kind": "decision"`, one per question: `question_id`, `value`, `confidence`, `acted`. laya keeps an over-long state's START and drops the rest without an error. `state_tokens_dropped` is laya's own count of what it dropped, for the call (OPEN-238). `truncated` says whether THIS question was cut. Null means laya reported nothing, which is not the same as 0. A non-zero count means the answer came from the first part only, and the gate still acted on it (OPEN-257). Over 80 archived runs only a coder retry's dispatch prompt went over |
+| Did laya load, which model, on what, how long? | `debug-<id>.jsonl` | `"kind": "decide_load"` (OPEN-281): `backend`, `model_id`, `device`, `seconds`, `ok`, `error`, one per load attempt of an INSTALLED build. A failed one is also a `decide-load` NOTICE. No record and no `decision` records with `[decide]` on means no build was installed, or a Rudra older than OPEN-281, whose Linux runs never loaded laya |
 | What did the reviewer find? | `review.md` (`run/logs/review-<id>.md` in the project) | The report as written. At `full`/`ultra` it reads `What this change does:` → `Verdict:` → Must fix / Should fix / Nice to have → `Lean:` → `Not checked:`; at `off` it is free-form. Check `meta.json` `env.ponytail` first. A trailing `Review incomplete:` line says why it stopped. Advisory: it gated nothing. On replays of the OPEN-216 A/B's five projects its verdict matched the code in 7 of 10 (3 of 10 before OPEN-224's rewording), and it has passed a units table with wrong numbers in every try, 8 of 8 (OPEN-224). Those numbers came from a planner fact it is shown as binding (OPEN-231). So check a finding, and a clean verdict, against the code before acting on it. How it works and fails, and how to replay it: `scripts/evidence/open224-review-replay-2026-12-26/HOW-THE-REVIEWER-WORKS.md` |
 | Which task, how many tries, how long? | `ledger.json` | `seconds`, `attempts`, `halts`, `run_errors`, `files_touched`, `convergence`, `dependency_gates`, `unblocks` |
 | Did the gate pass, and on whose interpreter? | `verify.log` | the `command:` line of each stage. A Python venv's test command reads `<venv>/bin/python -m pytest` |

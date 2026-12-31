@@ -1,6 +1,6 @@
 """Run-end auto-fit hook (OPEN-182).
 
-Calibration refreshes automatically where it CAN run (ONNX bundles torch); it is
+Calibration refreshes automatically where it CAN run (the torch build has torch); it is
 a no-op where it cannot (MLX ships no torch -> Documentation/16-laya.md). These
 tests pin the guard and the shared fit path with stubs -- no torch, no laya, no
 archive download.
@@ -86,7 +86,7 @@ def test_run_fit_uses_backend_and_archive(tmp_path, monkeypatch):
     seen = {}
 
     class StubBackend:
-        name = "onnx"
+        name = "torch"
 
         def fit(self, rows, qset, out_dir):
             seen["out_dir"] = out_dir
