@@ -13,7 +13,19 @@ from rudra.decide.backends import laya_installed
 
 DOC = "Documentation/16-laya.md"
 
-INSTALL_HINT = "Apple Silicon: pip install laya-mlx   |   elsewhere: pip install 'laya[onnx]'"
+INSTALL_HINT = "Apple Silicon: pip install laya-mlx   |   elsewhere: pip install laya"
+
+# The NOTICE a run emits when laya is installed and did not load (OPEN-281).
+LOAD_NOTICE_NAME = "decide-load"
+
+
+def laya_load_notice(error: str) -> str:
+    """What the user is told when an installed laya did not load; ``error`` names why."""
+    return (
+        f"laya is installed but did not load ({error}), so this run makes no laya "
+        "decision and every decision goes to your main model. `rudra doctor` checks "
+        f"the load; see {DOC}."
+    )
 
 
 def require_laya(cfg: Any) -> str | None:

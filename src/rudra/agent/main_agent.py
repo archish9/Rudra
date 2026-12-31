@@ -19,7 +19,7 @@ from rudra.context.budget import (
     window_warning,
 )
 from rudra.decide.engine import DecisionEngine
-from rudra.decide.gate import require_laya
+from rudra.decide.gate import LOAD_NOTICE_NAME, laya_load_notice, require_laya
 from rudra.decide.gates import clarify_label_row
 from rudra.decide.log import record_label
 from rudra.facts import FactStore, facts_block
@@ -308,7 +308,7 @@ class RudraAgent:
     async def _maybe_auto_fit(self) -> None:
         """Refresh laya calibration from the run archive at run end (OPEN-182).
 
-        Automatic where the fit can run (the ONNX build bundles torch); a no-op
+        Automatic where the fit can run (the torch build has torch); a no-op
         where it cannot (the MLX build ships none -> Documentation/16-laya.md).
         Runs off-thread so the torch fit never blocks teardown, and never raises
         (CLAUDE.md 8a). The `decide_fit` diagnostic is logged by the fitter.
@@ -1388,6 +1388,17 @@ async def create_main_agent(
         # the loop thread: an MLX cold load reads a checkpoint off disk and
         # would otherwise block setup (and Ctrl-C) for a minute.
         decide_engine = await asyncio.to_thread(DecisionEngine.build, cfg)
+        # An installed laya that did not load says so, on the console AND in the
+        # run's record (OPEN-281: on Linux it failed on every run, into a DEBUG
+        # line nobody read, and the run went on without a single laya decision).
+        # Printed and recorded, like the window warning above.
+        try:
+            if decide_engine.load_error:
+                load_note = laya_load_notice(decide_engine.load_error)
+                console.print(f"[yellow]Warning:[/yellow] {escape(load_note)}")
+                trace.notice(load_note, role="rudra", name=LOAD_NOTICE_NAME)
+        except Exception:  # noqa: BLE001 -- bookkeeping never ends a run
+            pass
 
         # Share the one engine with the subagent dispatch too (OPEN-179): the
         # writing subagents pre-select an MCP tool + skill hint off it. Built

@@ -16,7 +16,7 @@ def _cfg(enabled=True, backend="auto"):
             enabled=enabled,
             backend=backend,
             mlx_repo="x",
-            onnx_model="x",
+            torch_model="x",
             calibration_dir=None,
         )
     )
@@ -37,7 +37,7 @@ class _Fake:
 
 
 def _engine(monkeypatch, backend):
-    monkeypatch.setattr(engine_mod, "select_backend", lambda cfg: backend)
+    monkeypatch.setattr(engine_mod, "select_backend_with_reason", lambda cfg: (backend, None))
     return DecisionEngine.build(_cfg())
 
 
@@ -53,8 +53,22 @@ def test_build_swallows_selection_errors(monkeypatch):
     def boom(cfg):
         raise RuntimeError("x")
 
-    monkeypatch.setattr(engine_mod, "select_backend", boom)
+    monkeypatch.setattr(engine_mod, "select_backend_with_reason", boom)
     assert DecisionEngine.build(_cfg()).available() is False
+
+
+def test_build_keeps_why_the_backend_did_not_load(monkeypatch):
+    why = "torch: RuntimeError: weights missing"
+    monkeypatch.setattr(engine_mod, "select_backend_with_reason", lambda cfg: (None, why))
+    eng = DecisionEngine.build(_cfg())
+    assert eng.available() is False
+    assert eng.load_error == why
+
+
+def test_a_loaded_or_disabled_engine_has_no_load_error(monkeypatch):
+    monkeypatch.setattr(engine_mod, "select_backend_with_reason", lambda cfg: (_Fake(), None))
+    assert DecisionEngine.build(_cfg()).load_error is None
+    assert DecisionEngine.build(_cfg(enabled=False)).load_error is None
 
 
 def test_build_with_fake_backend_normalizes(monkeypatch):

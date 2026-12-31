@@ -169,3 +169,80 @@ def test_no_rows_reports_no_label_and_skips_laya(tmp_path):
     assert "no label" in report.per_question["complexity"].note
     assert report.calibration_written is False
     assert cal.records_from_labeled_called is False  # no forward passes on empty data
+
+
+# --- which build's calibrate the fit imports (OPEN-283) ----------------------
+#
+# Every test above injects `calibrate=`. These do not, so `fit_calibration`
+# imports it itself, the way `run_fit` and the run-end auto-fit call it.
+
+
+def _calibrate_module(monkeypatch, package: str, cal) -> None:
+    """Install `cal` as `<package>.calibrate`, for `import <package>.calibrate`."""
+    import sys
+    import types
+
+    parent = types.ModuleType(package)
+    parent.calibrate = cal
+    monkeypatch.setitem(sys.modules, package, parent)
+    monkeypatch.setitem(sys.modules, f"{package}.calibrate", cal)
+
+
+def _absent(monkeypatch, package: str) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, package, None)
+    monkeypatch.setitem(sys.modules, f"{package}.calibrate", None)
+
+
+def test_a_torch_fit_uses_the_torch_builds_calibrate(tmp_path, monkeypatch):
+    # Linux, Windows, Intel Mac: `laya` is installed and `laya_mlx` is not.
+    cal = _FakeCalibrate({"score:1-3": 0.8})
+    _calibrate_module(monkeypatch, "laya", cal)
+    _absent(monkeypatch, "laya_mlx")
+    report = fit_calibration(
+        _StubAgent(),
+        _rows(40),
+        {"complexity": TASK_TRIAGE["complexity"]},
+        tmp_path,
+        backend="torch",
+        model_id="m",
+    )
+    assert cal.records_from_labeled_called is True
+    assert report.calibration_written is True
+
+
+def test_an_mlx_fit_uses_the_mlx_builds_calibrate(tmp_path, monkeypatch):
+    cal = _FakeCalibrate({"score:1-3": 0.8})
+    _calibrate_module(monkeypatch, "laya_mlx", cal)
+    _absent(monkeypatch, "laya")
+    report = fit_calibration(
+        _StubAgent(),
+        _rows(40),
+        {"complexity": TASK_TRIAGE["complexity"]},
+        tmp_path,
+        backend="mlx",
+        model_id="m",
+    )
+    assert cal.records_from_labeled_called is True
+    assert report.calibration_written is True
+
+
+def test_a_calibrate_that_will_not_import_degrades_to_zero_shot(tmp_path, monkeypatch):
+    _absent(monkeypatch, "laya_mlx")
+    _absent(monkeypatch, "laya")
+    agent = _StubAgent()
+    report = fit_calibration(
+        agent,
+        _rows(40),
+        {"complexity": TASK_TRIAGE["complexity"]},
+        tmp_path,
+        backend="torch",
+        model_id="m",
+    )
+    note = report.per_question["complexity"].note
+    assert report.per_question["complexity"].served is False
+    assert note.startswith("fit unavailable: ")
+    assert "ImportError" in note or "ModuleNotFoundError" in note
+    assert report.calibration_written is False
+    assert agent.saved_to is None

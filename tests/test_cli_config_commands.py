@@ -388,3 +388,67 @@ def test_doctor_has_a_laya_row_present_and_absent(tmp_path: Path, monkeypatch) -
     result = runner.invoke(app, ["doctor", "-d", str(tmp_path), "--offline"])
     assert "enabled = false" in result.output.replace("\n", " "), result.output
     assert result.exit_code == 0, result.output
+
+
+# --- doctor LOADS laya, it does not only import it (OPEN-281) -----------------
+#
+# On Linux laya was importable on every run and never loaded once, while this
+# row said "importable, onnx build". Online, doctor now loads the model the run
+# would load and reports what it got; --offline keeps the import-only check,
+# because a first load downloads the checkpoint (~850 MB).
+
+
+def _laya_online(monkeypatch, selected) -> None:
+    from rudra.decide import backends
+
+    monkeypatch.setattr(backends, "laya_build", lambda cfg: "torch")
+    monkeypatch.setattr(backends, "select_backend_with_reason", lambda cfg: selected)
+    monkeypatch.setattr("rudra.llm.probe.roles_to_probe", lambda cfg: [])
+
+
+def test_doctor_loads_laya_and_names_what_it_loaded(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    backend = SimpleNamespace(name="torch", model_id="org/m", device="cuda")
+    _laya_online(monkeypatch, (backend, None))
+    result = runner.invoke(app, ["doctor", "-d", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "loaded" in flat and "org/m" in flat and "cuda" in flat
+
+
+def test_doctor_fails_when_laya_will_not_load(tmp_path: Path, monkeypatch) -> None:
+    _laya_online(monkeypatch, (None, "torch: RuntimeError: weights missing"))
+    result = runner.invoke(app, ["doctor", "-d", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    assert "weights" in result.output and "missing" in result.output
+
+
+def test_doctor_offline_does_not_load_laya(tmp_path: Path, monkeypatch) -> None:
+    from rudra.decide import backends
+
+    def boom(cfg):
+        raise AssertionError("laya loaded under --offline")
+
+    monkeypatch.setattr(backends, "laya_build", lambda cfg: "torch")
+    monkeypatch.setattr(backends, "select_backend_with_reason", boom)
+    result = runner.invoke(app, ["doctor", "-d", str(tmp_path), "--offline"])
+    assert result.exit_code == 0, result.output
+    assert "torch build" in result.output
+
+
+def test_doctor_does_not_load_laya_that_is_switched_off(tmp_path: Path, monkeypatch) -> None:
+    def boom(cfg):
+        raise AssertionError("laya loaded with backend = off")
+
+    _laya_online(monkeypatch, (None, None))
+    from rudra.decide import backends
+
+    monkeypatch.setattr(backends, "select_backend_with_reason", boom)
+    (tmp_path / ".rudra").mkdir(exist_ok=True)
+    (tmp_path / ".rudra" / "config.toml").write_text(
+        '[decide]\nbackend = "off"\n', encoding="utf-8"
+    )
+    reset_config()
+    result = runner.invoke(app, ["doctor", "-d", str(tmp_path)])
+    assert result.exit_code == 0, result.output

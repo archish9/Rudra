@@ -72,9 +72,9 @@ start a run without it**. Install the build for your OS into the same environmen
 | Your machine | Command |
 |---|---|
 | **Apple Silicon** Mac | `pip install laya-mlx` |
-| **Linux / Windows / Intel Mac** | `pip install 'laya[onnx]'` |
+| **Linux / Windows / Intel Mac** | `pip install laya` |
 
-With `uv`, prefix with `uv pip` (e.g. `uv pip install laya-mlx`). The ONNX build is large —
+With `uv`, prefix with `uv pip` (e.g. `uv pip install laya-mlx`). The `laya` build is large —
 it pulls PyTorch — and the model checkpoint (~850 MB) downloads once on first use. Why it's
 a separate install rather than bundled, and how to run without it if you truly must:
 **[laya](Documentation/16-laya.md)**.

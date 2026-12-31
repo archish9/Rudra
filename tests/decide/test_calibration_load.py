@@ -34,7 +34,7 @@ def _cfg(calibration_dir, *, backend="mlx", mlx_repo="convaiinnovations/laya"):
             enabled=True,
             backend=backend,
             mlx_repo=mlx_repo,
-            onnx_model="convaiinnovations/laya",
+            torch_model="convaiinnovations/laya",
             calibration_dir=str(calibration_dir),
         )
     )
@@ -65,7 +65,7 @@ def test_mismatched_model_id_is_ignored(tmp_path):
 
 
 def test_mismatched_backend_is_ignored(tmp_path):
-    _write_calibration(tmp_path, backend="onnx", model_id="convaiinnovations/laya")
+    _write_calibration(tmp_path, backend="torch", model_id="convaiinnovations/laya")
     backend = _FakeBackend(name="mlx", model_id="convaiinnovations/laya")
     assert load_matching_calibration(backend, _cfg(tmp_path)) is False
     assert backend.loaded_from is None
@@ -98,7 +98,7 @@ def test_resolve_calibration_dir_defaults_to_state_home(monkeypatch, tmp_path):
             enabled=True,
             backend="mlx",
             mlx_repo="x",
-            onnx_model="y",
+            torch_model="y",
             calibration_dir=None,
         )
     )
@@ -108,7 +108,9 @@ def test_resolve_calibration_dir_defaults_to_state_home(monkeypatch, tmp_path):
 def test_build_loads_matching_calibration(tmp_path, monkeypatch):
     _write_calibration(tmp_path, backend="mlx", model_id="convaiinnovations/laya")
     backend = _FakeBackend(name="mlx", model_id="convaiinnovations/laya")
-    monkeypatch.setattr("rudra.decide.engine.select_backend", lambda cfg: backend)
+    monkeypatch.setattr(
+        "rudra.decide.engine.select_backend_with_reason", lambda cfg: (backend, None)
+    )
     engine = DecisionEngine.build(_cfg(tmp_path))
     assert engine.available() is True
     assert backend.loaded_from == str(tmp_path / "calibration.json")

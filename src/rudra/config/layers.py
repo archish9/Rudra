@@ -63,6 +63,20 @@ def _reset_deprecation_warnings() -> None:
     _warned_vars.clear()
 
 
+def warn_old_spelling(key: str, message: str) -> None:
+    """Warn once per process that a config file uses an old spelling.
+
+    A FutureWarning, not the DeprecationWarning `_legacy` raises: Python hides
+    DeprecationWarning from end users by default, and this one is meant for the
+    person who wrote the file. Deduped in the same set, so
+    `_reset_deprecation_warnings` resets both.
+    """
+    if key in _warned_vars:
+        return
+    _warned_vars.add(key)
+    warnings.warn(message, FutureWarning, stacklevel=3)
+
+
 class ConfigError(Exception):
     """A configuration file is unreadable, malformed, or invalid.
 

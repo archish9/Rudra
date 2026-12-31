@@ -182,10 +182,19 @@ class FitReport:
     calibration_written: bool
 
 
-def _lazy_calibrate():
-    """Import laya's calibrate module. Lazy: laya is a sidecar, absent in core."""
-    import laya_mlx.calibrate as calibrate  # noqa: PLC0415 - guarded optional import
+def _lazy_calibrate(backend: str):
+    """Import the calibrate module of the laya build that ``backend`` runs.
 
+    Lazy: laya is a sidecar, absent in core. The MLX build ships it as
+    ``laya_mlx.calibrate``, the torch build as ``laya.calibrate`` (laya 0.6.0
+    ``calibrate.py:640`` ``records_from_labeled``, ``:484``
+    ``fit_abstention_thresholds``). Importing the MLX one for every backend left
+    Linux unable to fit at all (OPEN-283).
+    """
+    if backend == "mlx":
+        import laya_mlx.calibrate as calibrate  # noqa: PLC0415 - guarded optional import
+    else:
+        import laya.calibrate as calibrate  # noqa: PLC0415 - guarded optional import
     return calibrate
 
 
@@ -259,11 +268,13 @@ def fit_calibration(
     # fit_temperatures does `import torch`, absent in the mlx-only install, so
     # once a qtype clears its sample floor it raises. A fit that cannot run is
     # reported and the questions stay zero-shot -- never a crash, never a
-    # fabricated gate (CLAUDE.md 8a: bookkeeping may not end a run).
-    cal = calibrate or _lazy_calibrate()
+    # fabricated gate (CLAUDE.md 8a: bookkeeping may not end a run). The import
+    # of `calibrate` is inside the guard for the same reason: a build that
+    # cannot import its calibrate module cannot fit, which is not a crash.
     fit_error: str | None = None
     thresholds: dict = {}
     try:
+        cal = calibrate or _lazy_calibrate(backend)
         records = cal.records_from_labeled(agent, rows)
         agent.fit_temperatures(records)
         thresholds = dict(
@@ -327,8 +338,8 @@ def _log_report(per_q: dict[str, QFit], backend: str) -> None:
 # --- Run-end auto-fit (OPEN-182) --------------------------------------------
 #
 # Calibration refreshes itself from the archive at run end WHERE IT CAN. The
-# fit needs torch (fit-time only; runtime loads the JSON torch-free): the ONNX
-# build bundles torch, so auto-fit calibrates with no user action; the MLX build
+# fit needs torch (fit-time only; runtime loads the JSON torch-free): the torch
+# build has it, so auto-fit calibrates with no user action; the MLX build
 # ships none, so the hook is a logged no-op and that machine stays zero-shot
 # until the user installs torch and runs `rudra decide fit` once (see
 # Documentation/16-laya.md). The hook never raises (CLAUDE.md 8a).
@@ -341,7 +352,7 @@ AUTO_FIT_MIN_NEW_RUNS = 5
 def _torch_available() -> bool:
     """Cheap probe for torch (the fit-time dependency) without importing it.
 
-    The whole MLX-vs-ONNX split turns on this: ``find_spec`` returns None on an
+    The whole MLX-vs-torch split turns on this: ``find_spec`` returns None on an
     MLX box (no torch) so the hook short-circuits before building any dataset.
     """
     return importlib.util.find_spec("torch") is not None

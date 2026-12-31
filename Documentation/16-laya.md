@@ -41,10 +41,10 @@ concrete reasons:
 - The Apple-Silicon build, `laya-mlx`, pins **NumPy below 2**. If it were a core
   dependency, *every* Rudra install — on every machine — would be forced down to that
   NumPy, whether or not it ever used laya.
-- The portable build, `laya[onnx]`, pulls in **PyTorch** and NVIDIA CUDA packages (well
-  over a gigabyte). That has no business landing in an install that didn't ask for it.
+- The portable build, `laya`, pulls in **PyTorch** and NVIDIA CUDA packages (well over a
+  gigabyte). That has no business landing in an install that didn't ask for it.
 - There is no single wheel that works everywhere: `laya-mlx` is Apple-Silicon-only, and the
-  ONNX build is for everyone else.
+  torch build, `laya`, is for everyone else.
 
 So Rudra keeps laya out of its locked dependencies to keep the base install small and
 NumPy-2-clean, and instead asks you to install the right build for **your** OS, once. That
@@ -61,15 +61,15 @@ wherever `rudra` runs from).
 | Your machine | Command |
 |---|---|
 | **Apple Silicon** (M1/M2/M3/M4 Mac) | `pip install laya-mlx` |
-| **Linux** (x86-64 or ARM) | `pip install 'laya[onnx]'` |
-| **Windows** | `pip install 'laya[onnx]'` |
-| **Intel Mac** (x86-64) | `pip install 'laya[onnx]'` |
+| **Linux** (x86-64 or ARM) | `pip install laya` |
+| **Windows** | `pip install laya` |
+| **Intel Mac** (x86-64) | `pip install laya` |
 
 **If you installed Rudra with `uv`**, prefix with `uv pip`:
 
 ```bash
 uv pip install laya-mlx        # Apple Silicon
-uv pip install 'laya[onnx]'    # everywhere else
+uv pip install laya            # everywhere else
 ```
 
 **A plain `uv sync` uninstalls laya.** laya is deliberately kept out of `uv.lock`
@@ -86,11 +86,13 @@ If a plain `uv sync` already dropped it, re-run the install line above (or
 
 Notes:
 
-- The `laya[onnx]` wheel is **large** — it pulls PyTorch and CUDA packages. This is
-  expected, and is exactly why Rudra does not bundle it.
+- The `laya` wheel is **large** — it pulls PyTorch and CUDA packages. This is expected,
+  and is exactly why Rudra does not bundle it.
+- Older instructions said `pip install 'laya[onnx]'`. That still works: the `[onnx]` extra
+  only adds ONNX packages Rudra does not use. Rudra runs laya on PyTorch.
 - On first use laya downloads its model checkpoint (**~850 MB**) from the Hugging Face Hub,
   once per machine. After that it runs fully offline.
-- `laya-mlx` requires macOS 14+ on Apple Silicon. Intel Macs use the `laya[onnx]` build.
+- `laya-mlx` requires macOS 14+ on Apple Silicon. Intel Macs use the `laya` build.
 
 ### Confirm it's installed
 
@@ -98,8 +100,15 @@ Notes:
 rudra doctor
 ```
 
-`doctor` reports whether laya is importable for your platform, and `rudra config list`
-shows your `[decide]` settings. Once laya is present, `rudra "<task>"` runs normally.
+`doctor` loads laya the way a run would and reports what it loaded and where (for
+example `loaded, torch build: convaiinnovations/laya on cuda`), or why it did not load,
+in which case `doctor` exits 1. `rudra doctor --offline` only checks that laya imports,
+because a first load downloads the checkpoint. `rudra config list` shows your `[decide]`
+settings. Once laya loads, `rudra "<task>"` runs normally.
+
+A run whose laya is installed but does not load says so at the start, as a warning and
+as a `decide-load` notice in `.rudra/run/logs/debug-<id>.jsonl`. The run still goes on,
+with every decision going to your main model.
 
 ---
 
@@ -110,16 +119,27 @@ laya is tuned under a `[decide]` section in `.rudra/config.toml`:
 ```toml
 [decide]
 enabled = true                      # the decision layer as a whole
-backend = "auto"                    # auto | mlx | onnx | off
+backend = "auto"                    # auto | mlx | torch | off
 mlx_repo = "convaiinnovations/laya"  # Apple-Silicon checkpoint
-onnx_model = "convaiinnovations/laya"
+torch_model = "convaiinnovations/laya"  # everywhere else: a Hub repo id or a local directory
+device = "auto"                     # torch build only: auto | cpu | cuda | cuda:1 ...
 auto_fit = true                     # refresh calibration from the archive at run end
 ```
 
 - `backend = "auto"` (the default) picks the right build for your machine — MLX on Apple
-  Silicon, ONNX elsewhere. Set `mlx` or `onnx` to force one. **`backend = "off"` does not
+  Silicon, torch elsewhere. Set `mlx` or `torch` to force one. **`backend = "off"` does not
   remove the requirement** — laya must still be installed; `off` only tells Rudra not to
   *use* it for decisions.
+- **`torch_model`** is the checkpoint the torch build loads with `laya.load`: a Hugging Face
+  repo id or a local checkpoint directory, so a fine-tuned laya is one line. **`device`**
+  says where it runs: `auto` (the default) lets laya choose, which is the GPU when PyTorch
+  can see one; `cpu` keeps it off the GPU, for example to leave the memory to a local model
+  server. Measured on one Linux machine (RTX 5060 Ti): about 1.6 GB of GPU memory, a 2.7 s
+  load once downloaded, under half a second for the first decision on either device.
+- **Older spellings still work.** `backend = "onnx"` is read as `"torch"` and `onnx_model`
+  as `torch_model`, with a warning to rename them. (The backend once called `onnx` never
+  loaded anything; Rudra runs laya on PyTorch.) Setting both `onnx_model` and `torch_model`
+  in one file is an error.
 - **`enabled = false` is the deliberate opt-out.** If you genuinely cannot run laya on your
   platform, set this and Rudra runs exactly as it did before laya — every decision goes to
   your main model, and the install requirement is lifted. This is the one supported way to
@@ -150,7 +170,7 @@ the one place the two builds differ:
 
 | Your build | PyTorch present? | Calibration |
 |---|---|---|
-| **ONNX** (Linux / Windows / Intel Mac — `laya[onnx]`) | **yes**, bundled with the install | **Automatic.** With `auto_fit = true` (default) it refreshes at run end, no action needed. |
+| **torch** (Linux / Windows / Intel Mac — `laya`) | **yes**, laya requires it | **Automatic.** With `auto_fit = true` (default) it refreshes at run end, no action needed. |
 | **MLX** (Apple Silicon — `laya-mlx`) | **no** (the MLX build ships none) | One-time setup — see below. Until then it stays zero-shot. |
 
 **Apple Silicon (MLX) — the one-time step.** The run-end auto-fit is a no-op here because the
@@ -174,10 +194,12 @@ bucket of its *type* was fitted, so a same-type decision can show `calibrated` b
 though it had no rows of its own; the row counts in `rudra decide fit`'s output are the
 precise picture.
 
-> **Note (ONNX is not yet live-verified).** All of laya's end-to-end verification to date is
-> on the MLX build. The ONNX backend — and therefore automatic calibration on ONNX — is wired
-> and unit-tested but has not been run on a real ONNX machine. Treat ONNX auto-calibration as
-> "should work," not "proven," until it is exercised on that platform.
+> **Note (what is verified on the torch build).** Before 2026-12-31 the backend for
+> Linux, Windows and Intel Mac (then called `onnx`) never loaded at all, so no laya decision
+> was ever made on those machines. Checked on Linux since then: laya loads, decides, and
+> `rudra decide fit` runs the fit up to laya's own sample floor. A fit that actually writes a
+> calibration on the torch build is covered by tests but has not yet been seen on a real
+> archive large enough to clear that floor. Windows and Intel Mac are untested.
 
 ---
 
