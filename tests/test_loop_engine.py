@@ -3485,3 +3485,49 @@ async def test_a_task_without_fixes_announces_nothing(monkeypatch, context):
 
     assert engine.FIXES_STILL_FAILING_NOTICE not in [name for name, _ in trace.notices]
     assert usage.as_log()["run"]["fixes_still_failing"] == 0
+
+
+async def test_an_empty_attempt_that_still_shows_fixes_is_counted_and_announced(
+    monkeypatch, context, wrote_nothing
+):
+    """RULING R1's first site: the empty-diff branch's gate is counted too.
+    No attempt here changes a file, so the writing path's call is never
+    reached; only the empty-diff branch can count these two gates."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    report = failing_report((Finding("own.py", 2, "own"),))
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+    context.failure_baseline = frozenset({"own.py:2"})
+
+    outcome, task, _ = await run_fixing(context, ("own.py:2",))
+
+    assert outcome is Outcome.BLOCKED
+    assert task.files_touched == ()
+    assert usage.as_log()["run"]["fixes_still_failing"] == 2
+    announced = [text for name, text in trace.notices if name == engine.FIXES_STILL_FAILING_NOTICE]
+    assert announced == ["t1: 1 of the failure(s) it was added to fix still fail:\n  own.py:2"] * 2
+
+
+async def test_a_task_blocked_before_any_gate_records_what_it_began_with(monkeypatch, context):
+    """Task 3 reads a blocked task's `start_failures`. A window refusal blocks
+    the task before any gate runs, and the task still records them."""
+
+    async def over(name, prompt, *, context, thread_id=None):
+        return _overflow_result(name)
+
+    def no_gate(*args, **kwargs):
+        raise AssertionError("a window refusal runs no gate")
+
+    monkeypatch.setattr(engine, "run_subagent", over)
+    monkeypatch.setattr(engine, "verify_project", no_gate)
+    context.failure_baseline = frozenset({"x.py:1", "a.py:3"})
+
+    outcome, task, _ = await run_one(context)
+
+    assert outcome is Outcome.BLOCKED
+    assert task.context_overflows == 2
+    assert task.start_failures == ("a.py:3", "x.py:1")

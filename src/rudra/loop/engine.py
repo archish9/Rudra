@@ -362,10 +362,15 @@ def _coder_prompt(
         )
     if changed_nothing:
         prompt += "\n\n" + CHANGED_NOTHING_LINE
-    # The bar a task with `fixes` is judged against, from its first attempt
-    # (OPEN-259 D1). `run_task` asks for it only while no gate has declined
-    # the task in that call; a later attempt is sent the gate's own failure
-    # text instead (Claude's call 6, 00-decisions.md).
+    # The bar a task with `fixes` is judged against (OPEN-259 D1). The owner's
+    # coder-text decision (2026-12-30) puts it in the first prompt, and says
+    # "Later attempts already get the gate's own failure text". That holds
+    # when the gate that declined the task failed. When that gate was green,
+    # under an attempt that changed no file, the next attempt is sent
+    # CHANGED_NOTHING_LINE and no failure text. Claude's call 6
+    # (00-decisions.md) reads "first" as: while no gate has declined the task
+    # in this `run_task` call (`rejected`), so a re-dispatch after a
+    # given-back error still carries the list.
     if show_fixes and task.fixes:
         prompt += "\n\n" + FIXES_HEADER + "\n" + "\n".join(f"  {key}" for key in task.fixes)
     return prompt
