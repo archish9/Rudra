@@ -129,11 +129,12 @@ while the user stays in control.
 6. When done with a work item, update `TODO.md` in the same commit as the code.
 7. **Every diagnostic number a run produces must be written to `.rudra/run/logs/`.** Rudra's only support channel is a user emailing that folder, so a number held in memory, printed to a console panel, or written only at run end cannot answer anybody. Read **§8a** before adding code that measures, guards, retries or halts anything.
 8. **Keep every run's archive, all of it, whenever you run Rudra + Vaayu** (owner, 2026-12-30). Every run is training data for laya's fine-tune (OPEN-241), and the archive deletes runs by itself:
-   - At `RudraAgent.close()` (`agent/main_agent.py:384`) Rudra copies the run to `~/.local/state/rudra/runs/<project-slug>/<run-id>/` (`$XDG_STATE_HOME` wins; `state/archive.py::archive_home`, `:104-117`). Every copy then prunes that project to its newest 20 runs and 2 GiB (`KEEP_RUNS` `:90`, `MAX_PROJECT_BYTES`, `prune_runs` `:163`).
-   - So after every run, copy the whole archive, without deleting anything, to the store the owner chose (OPEN-241 decision D1):
-     `rsync -a "${XDG_STATE_HOME:-$HOME/.local/state}/rudra/runs/" "$HOME/Documents/ai-ml/God's-Stack/laya-train/data/runs/"`
+   - At `RudraAgent.close()` (`agent/main_agent.py:342`) Rudra copies the run to `~/.local/state/rudra/runs/<project-slug>/<run-id>/` (`$XDG_STATE_HOME` wins; `state/archive.py::archive_home`, `:104-116`). Every copy then prunes that project to its newest 20 runs and 2 GiB (`KEEP_RUNS` `:90`, `MAX_PROJECT_BYTES`, `prune_runs` `:163`).
+   - So after every run, copy the whole archive, without deleting anything, to the store: `laya-train/data/runs/`, **one directory above this repo's root**, on every machine. The owner chose that on 2026-12-31 so one rule works on the Mac and on Linux without conflict; it replaced OPEN-241 D1's `~/Documents/ai-ml/God's-Stack/laya-train/data/runs/`, which exists only on the Mac. Resolve it from the repo root, never from the shell's cwd:
+     `mkdir -p "$(git rev-parse --show-toplevel)/../laya-train/data/runs"`
+     `rsync -a "${XDG_STATE_HOME:-$HOME/.local/state}/rudra/runs/" "$(git rev-parse --show-toplevel)/../laya-train/data/runs/"`
    - Never pass `--delete`, and never delete or prune anything in either folder.
-   - Then check the run's own `<run-id>/` reached the store, and add a line to `laya-train/data/runs/SNAPSHOTS.md`: the date, the run count (`ls -d */*/ | wc -l`) and the task count (tasks across every `ledger.json`).
+   - Then check the run's own `<run-id>/` reached the store, and add a line to `../laya-train/data/runs/SNAPSHOTS.md` (beside the runs; create it if missing): the date, the run count (`ls -d */*/ | wc -l` inside the store) and the task count (tasks across every `ledger.json` in it).
    - Never switch any of it off for a live run. `[agent] run_archive = false` stops the copy. `--no-debug` (or `[agent] debug_log = false`) leaves out the debug log, which holds laya's `decision` records.
    - `archive_run` is called only from `close()`. A process killed outright (SIGKILL, a closed terminal) archives nothing, so its project's `.rudra/run/` is the only copy. Say so in the run's report, and do not delete that project.
 
