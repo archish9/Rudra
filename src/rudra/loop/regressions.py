@@ -4,7 +4,8 @@ Imports nothing from Rudra, for the reason `ledger.py` and `bounds.py` do
 not: this is the arithmetic the loop's hardest decision rests on, and it is
 worth reading and testing without a graph, a gate or a model.
 
-**The rule: a task answers for what it broke, not for what it inherited.**
+**The rule: a task answers for what it broke and for what it was added to fix
+(`Task.fixes`, OPEN-259 D1), not for the rest of what it inherited.**
 
 The gate is project-wide on purpose -- a task that breaks a sibling's tests
 must not pass -- and the coder is task-scoped on purpose -- an agent that
@@ -40,7 +41,8 @@ PASSED = "passed"
 """The gate is green. Nothing to attribute."""
 
 REGRESSED = "regressed"
-"""At least one failure is new since this task started. The task owns it."""
+"""The gate failed, and the task owns it: a failure is new since the task
+started or is one it was added to fix (`Task.fixes`), or none could be located."""
 
 INHERITED = "inherited"
 """Every failure was already failing. This task introduced none of them."""
