@@ -222,6 +222,55 @@ async def test_flaky_rerun_still_failing_falls_back_to_planner(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_laya_s_rerun_passes_over_failures_older_than_the_task(tmp_path, monkeypatch):
+    """OPEN-259 D3, "One rule for both": the re-run is judged against what the
+    blocked task began with, not by a fully green gate."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    planner = _Planner()
+    findings = (Finding("old.py", 1, "x"),)
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=FAILED, blocking=True, findings=findings)]
+    )
+
+    async def _fake_verify(t, c):
+        return report
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    monkeypatch.setattr(engine_mod, "_on_task_done", lambda *a, **k: None)
+    await recover_or_consult(
+        task, ledger, "r", context=_ctx(eng, tmp_path), planner=planner, can_rerun=True
+    )
+    assert task.status is TaskStatus.DONE
+    assert planner.calls == []
+    assert task.note.startswith(
+        "recovered: the gate passed on re-run (transient/environment failure), "
+        "except for 1 failure(s)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_laya_s_rerun_is_recorded_as_a_recheck(tmp_path, monkeypatch):
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(block_gate_output="ConnectionError: reset")
+
+    class _Report:
+        passed = True
+
+    async def _fake_verify(t, c):
+        return _Report()
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    monkeypatch.setattr(engine_mod, "_on_task_done", lambda *a, **k: None)
+    await recover_or_consult(
+        task, ledger, "r", context=_ctx(eng, tmp_path), planner=_Planner(), can_rerun=True
+    )
+    assert task.rechecks == ("after laya's re-run: passed",)
+
+
+@pytest.mark.asyncio
 async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path, monkeypatch):
     """OPEN-259 D1: the RERUN_GATE re-run replaces the baseline, so `fixes` is
     read from the re-run's keys, not from the block-time ones."""

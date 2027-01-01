@@ -1184,12 +1184,12 @@ def _record_block_signal(task: Task, report: Any, context: LoopContext) -> None:
 async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outcome:
     """Write, verify, fix, reverify -- until the gate passes or we stop.
 
-    DONE is written in three places. Here, after an attempt that changed a file,
+    DONE is written in two places. Here, after an attempt that changed a file,
     on a gate that passed or failed only on what was failing before the task
     began and is not among the failures it was added to fix (`task.fixes`,
-    OPEN-259 D1). In `recheck_blocked`, when a BLOCKED task's re-checked gate
-    is judged the same way (OPEN-259 D3). And in `recover_or_consult`, when
-    laya's gate re-run passes on a BLOCKED task.
+    OPEN-259 D1). And in `recheck_blocked`, when a BLOCKED task's re-checked
+    gate is judged the same way (OPEN-259 D3) -- which is how laya's gate
+    re-run, in `recover_or_consult`, marks a task DONE.
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1807,6 +1807,10 @@ async def recover_or_consult(
     tree (serial ``work()``); the parallel path's worktree is removed before the
     consult, so RERUN_GATE there degrades to a re-consult.
 
+    RERUN_GATE goes through `recheck_blocked`, which judges the gate against
+    what the blocked task began with (``start_failures - fixes``), not by a
+    fully green one (OPEN-259 D3, the owner's "One rule for both").
+
     Mutates the ledger/task. Everything it adds is worked NEXT, inside the one
     ``ledger.unblocking(task.id)`` window the planner path already used
     (OPEN-158), so the recovery task carries ``unblocks`` and is inserted ahead
@@ -1824,22 +1828,16 @@ async def recover_or_consult(
                 packages=task.block_packages,
             )
         if action is RecoveryAction.RERUN_GATE and can_rerun:
-            report = await _verify(task, context)
-            # The gate just ran: update what the NEXT task inherits, exactly as
-            # run_task does after any gate, so a now-green suite is not carried
-            # forward as a stale red baseline.
-            context.failure_baseline = failure_keys(report)
-            if getattr(report, "passed", False):
-                task.status = TaskStatus.DONE
-                task.note = "recovered: the gate passed on re-run (transient/environment failure)"
-                _on_task_done(context, task, verdict=PASSED)
+            if await recheck_blocked(task, context, trigger=LAYA_RERUN):
                 return
-            # Still failing: re-running again will not help -> re-consult below.
+            # Still failing (or escalated): re-running again will not help, so
+            # re-consult below.
         # OPEN-259 D1 (2026-12-31): whatever is added here answers for everything
         # failing now that the blocked task did not inherit. Inherited is what
         # was failing when it began, minus its `fixes`, so a blocked recovery
         # task hands on what it was added to fix and left red (OPEN-287). Read
-        # after the re-run above, which replaces the baseline. Its own `if`
+        # after the re-run above, which replaces the baseline unless its gate
+        # escalated (OPEN-291). Its own `if`
         # rather than an `elif` only so this can sit between them: the two
         # actions exclude each other.
         baseline = getattr(context, "failure_baseline", frozenset())
