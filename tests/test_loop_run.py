@@ -1024,6 +1024,44 @@ async def test_a_cancel_during_the_recheck_after_laya_s_recovery_is_a_cancel(mon
     assert t1.rechecks == ()
 
 
+async def test_a_cancel_during_laya_s_own_recheck_escapes_work_unchanged(monkeypatch, context):
+    """The other route: a Ctrl-C during laya's re-run inside
+    `recover_or_consult` is not caught by work(). It reaches the CLI, which ends
+    the run as a cancel (tests/test_cli_cancel.py). The task is unchanged,
+    because `recheck_blocked` awaits the gate before changing anything."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    ledger.add("a")
+    ledger.add("b")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+
+    async def cancelled_gate(task, context):
+        raise asyncio.CancelledError
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        return None
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", cancelled_gate)
+
+    with pytest.raises(asyncio.CancelledError):
+        await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    t1 = ledger.get("t1")
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == "t1 blocked: connection reset"
+    assert t1.rechecks == ()
+    assert all("cancelled by the user" not in task.note for task in ledger.tasks)
+    saved = Ledger.load(context.paths.ledger_json).get("t1")
+    assert (saved.status, saved.note, saved.rechecks) == (
+        TaskStatus.BLOCKED,
+        "t1 blocked: connection reset",
+        (),
+    )
+
+
 async def test_laya_s_recheck_is_on_disk_before_the_next_consult(monkeypatch, context):
     """CLAUDE.md §8a shape 2: laya's re-run appends to `rechecks` inside
     `recover_or_consult`, and `work()` saves the ledger as soon as it returns."""

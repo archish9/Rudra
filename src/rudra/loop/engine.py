@@ -1727,7 +1727,8 @@ async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> 
     leaves `note` as it was; `rechecks` and the NOTICE record it.
 
     Cascading up the `unblocks` chain (call 12) and saving the ledger are left
-    to `work()` (`_recheck_unblocked`).
+    to `work()`: `_recheck_unblocked` cascades and saves after each re-check,
+    and on laya's route `work()` saves as soon as `recover_or_consult` returns.
     """
     report = await _verify(task, context)
     left = sorted(failure_keys(report))
@@ -1791,9 +1792,9 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
 
     OPEN-259 D3 and call 12: a recovery task that becomes DONE by re-check is
     "a recovery task that passes", so the task it unblocks is re-checked in
-    turn. The walk stops at a failed re-check, or at an `unblocks` that names
-    no BLOCKED task; each step it takes turns one BLOCKED task DONE. The ledger
-    is saved after each re-check (CLAUDE.md §8a shape 2).
+    turn. The walk stops at the first failed re-check, or at an `unblocks`
+    that names no BLOCKED task; each step it climbs past turned one BLOCKED
+    task DONE. The ledger is saved after each re-check (CLAUDE.md §8a shape 2).
 
     A `CancelledError` goes through to `work()`, which ends the run as a cancel
     and writes nothing to either task (call 13).
@@ -2753,8 +2754,11 @@ async def work(
     and on up the `unblocks` chain while each re-check passes (OPEN-259 D3,
     call 12): after `run_task` returns DONE, and after laya's re-run makes a
     blocked task DONE in `recover_or_consult`. An escalating re-check leaves
-    its task BLOCKED and the run goes on (call 8). A Ctrl-C during a re-check
-    changes neither task and ends the run as a cancel (call 13). The parallel
+    its task BLOCKED and the run goes on (call 8). A Ctrl-C during one of the
+    chain's re-checks changes neither task and ends the run as a cancel here
+    (call 13). One during laya's own re-run is not caught here: it reaches the
+    CLI, which ends the run as a cancel, and the task is unchanged because
+    `recheck_blocked` awaits the gate before changing anything. The parallel
     loop re-checks nothing (loop/parallel.py).
     """
     # The one fork (Task 9a). When the endpoint allows a batch, the project
