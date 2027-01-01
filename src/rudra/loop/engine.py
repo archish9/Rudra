@@ -1192,7 +1192,8 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     `recover_or_consult`, calls it; so does `work()`, through
     `_recheck_unblocked`: once a recovery task is DONE, cascading up the
     `unblocks` chain, and once a task the stale-failures consult added is
-    DONE, for every task still BLOCKED (OPEN-296).
+    DONE, for every task still BLOCKED (OPEN-296), each at most once per
+    call.
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1801,15 +1802,20 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
     `work()`'s stale-failures consult adds that shape, since it opens the one
     `ledger.fixing` outside `ledger.unblocking` (call 1); `load` reads both
     fields back, so a resumed task of that shape sweeps too. Any other task has
-    no target. A target no longer BLOCKED is skipped.
+    no target.
 
     Each target that passes has gone DONE, so its own targets are re-checked in
-    turn (call 12): a recovery task the sweep made DONE walks its chain, and a
-    stale-consult task a re-check made DONE sweeps too (call 4). A task with
-    `unblocks` walks only its own chain and never sweeps, though the blocked
-    consult gave it `fixes` too (call 5). A target that fails is not walked on
-    from: the `unblocks` walk, which has that one target, stops there; the
-    sweep moves on to the next BLOCKED task (call 3).
+    turn (call 12), and a stale-consult task a re-check made DONE sweeps too
+    (call 4). A task with `unblocks` walks only its own chain and never sweeps,
+    though the blocked consult gave it `fixes` too (call 5). A target that
+    fails is not walked on from: the `unblocks` walk, which has that one
+    target, stops there; the sweep moves on to the next BLOCKED task (call 3).
+
+    A target is skipped when it is no longer BLOCKED, or when this call has
+    already re-checked it: nothing has changed since, so its gate would give
+    the same verdict. So each BLOCKED task is re-checked at most once per call.
+    A sweep's targets are every task then BLOCKED, so a task the sweep made
+    DONE, a recovery task or a stale-consult one, re-checks nothing more.
 
     The ledger is saved after each re-check (CLAUDE.md §8a shape 2). A
     `CancelledError` goes through to `work()`, which ends the run as a cancel
@@ -1817,6 +1823,7 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
     `recheck_blocked` awaits its gate before changing anything, and what an
     earlier re-check wrote is already saved.
     """
+    judged: set[str] = set()
     queue = [done]
     while queue:
         current = queue.pop(0)
@@ -1829,6 +1836,9 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
         for blocked in targets:
             if blocked is None or blocked.status is not TaskStatus.BLOCKED:
                 continue
+            if blocked.id in judged:  # nothing has changed since its gate ran
+                continue
+            judged.add(blocked.id)
             passed = await recheck_blocked(blocked, context, trigger=current.id)
             ledger.save(context.paths.ledger_json)
             if passed:
@@ -2788,8 +2798,9 @@ async def work(
     call 12). A task the stale-failures consult added that ends DONE
     re-checks every task still BLOCKED, in ledger order (OPEN-296). Both
     happen after `run_task` returns DONE, and after laya's re-run makes a
-    blocked task DONE in `recover_or_consult` (`_recheck_unblocked`). An
-    escalating re-check leaves its task BLOCKED and the run goes on (call 8).
+    blocked task DONE in `recover_or_consult`, in one `_recheck_unblocked`
+    call, which re-checks each BLOCKED task at most once. An escalating
+    re-check leaves its task BLOCKED and the run goes on (call 8).
     A Ctrl-C during one of these re-checks changes no task and ends the run
     as a cancel here (call 13). One during laya's own re-run is not caught
     here: it reaches the CLI, which ends the run as a cancel, and the task is
