@@ -37,7 +37,7 @@ are permanent and are deliberately **not** in execution order — the order is t
 
 **VaayuMLX integration plan (pending, separately scoped).** [Rudra work and acceptance gates](../Rudra-integration-with-VaayuMLX.md) cover MLX window discovery (`src/rudra/llm/batching.py:40-54`), typed busy-stream refusals (`src/rudra/llm/retry.py:109`), MLX single-slot admission, the two-turn tool probe and native run evidence.
 
-**Next: session 1e of OPEN-259 + OPEN-271 + OPEN-272** (OPEN-271, owner first: the wording of the next-step line under a failed run; plan `docs/superpowers/plans/2026-12-30-open-259-fail-recover/1e-1f-wording.md`). Order set by the owner 2026-12-28: every bug that can be
+**Next: OPEN-296** (decided by the owner 2027-01-01: a task the stale-failures consult adds re-checks every task still BLOCKED when it passes; needs a plan first; then 1g, the live run, whose plan is `docs/superpowers/plans/2026-12-30-open-259-fail-recover/1g-live-check.md`). Order set by the owner 2026-12-28: every bug that can be
 fixed comes first, the Linux one included, then the laya features. Work one item (or
 one listed group) per fresh session, on a branch off the latest `main`, and merge it
 before the next session starts (two branches cut from one commit conflict here).
@@ -50,16 +50,16 @@ machine first (`main` is not on GitHub until the owner pushes it).
 Phase 1: bugs, in this order
   1   OPEN-259 + OPEN-271 + OPEN-272   fail and recover: a task can be DONE without its work, a blocked task is never
         re-checked, a failed run gives no next step. Four fresh sessions remain, one fix each, in this order (owner,
-        2026-12-30: no loose ends; 1b-1d reordered by the owner in session 1a). Each on a branch off the latest
+        2026-12-30: no loose ends; 1b-1d reordered by the owner in session 1a; OPEN-296 and 1g moved ahead of 1e
+        and 1f by the owner 2027-01-01). Each on a branch off the latest
         main, merged and deleted before the next. Each opens with its plan in
         docs/superpowers/plans/2026-12-30-open-259-fail-recover/ (local); the owner's answers are in its 00-decisions.md:
-        1e  OPEN-271: the next-step line under a failed run (owner first: wording; after 1d; 1e-1f-wording.md)
-        1f  OPEN-272: the --continue refusal and README's sentence (owner first: wording; after 1e; 1e-1f-wording.md)
         296 OPEN-296: a task the stale-failures consult adds re-checks every task still BLOCKED when it passes
-            (decided by the owner 2027-01-01; needs a plan first; after 1f, before 1g; placed by Claude, the
-            owner orders)
+            (decided by the owner 2027-01-01; needs a plan first; next)
         1g  live: a Vaayu run that blocks a task, recovers it, and ends a success (1g-live-check.md; seed
             decided by the owner 2027-01-01; after the OPEN-296 fix)
+        1e  OPEN-271: the next-step line under a failed run (owner first: wording; after 1g; 1e-1f-wording.md)
+        1f  OPEN-272: the --continue refusal and README's sentence (owner first: wording; after 1e; 1e-1f-wording.md)
         1e and 1f open by putting their wording questions to the owner, then use superpowers:executing-plans
         or superpowers:subagent-driven-development; 1g uses superpowers:executing-plans. CLAUDE.md's
         owner-first rules outrank any skill, so a question the plan does not answer stops the session.
