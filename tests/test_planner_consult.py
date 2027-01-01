@@ -190,8 +190,10 @@ async def test_the_blocked_consult_says_what_its_task_will_be_held_to(captured):
     )
 
     message = captured[0]["message"]
-    assert BLOCKED_TASK_BAR in message
-    assert message.index(BLOCKED_RECOVERY) < message.index(BLOCKED_TASK_BAR)
+    bar = BLOCKED_TASK_BAR.format(task_id=task.id)
+    assert bar in message
+    assert "Rudra then re-runs t1's gate" in message
+    assert message.index(BLOCKED_RECOVERY) < message.index(bar)
 
 
 async def test_the_breakdown_prompt_does_not_ask_for_a_different_approach():
