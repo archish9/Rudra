@@ -10,7 +10,13 @@ from rich.console import Console
 
 from rudra.decide.gates import Triage
 from rudra.loop import engine
-from rudra.loop.engine import CHANGED_NOTHING_LINE, LoopContext, Outcome, run_task
+from rudra.loop.engine import (
+    CHANGED_NOTHING_LINE,
+    LoopContext,
+    Outcome,
+    recheck_blocked,
+    run_task,
+)
 from rudra.loop.engine import changed_since as real_changed_since
 from rudra.loop.engine import git_snapshot as real_git_snapshot
 from rudra.loop.ledger import Ledger, TaskStatus
@@ -3579,3 +3585,158 @@ async def test_fixes_are_counted_on_an_empty_attempt_by_the_writing_path(
     assert outcome is Outcome.BLOCKED
     assert default_fakes == ["coder", "tester", "coder"]
     assert usage.as_log()["run"]["fixes_still_failing"] == 2
+
+
+# -- OPEN-259 D3: the one re-check of a blocked task ------------------------
+
+_BLOCKED_NOTE = "no progress: the same failure twice"
+
+
+def _blocked_task():
+    ledger = Ledger()
+    task = ledger.add("write the parser")
+    task.status = TaskStatus.BLOCKED
+    task.note = _BLOCKED_NOTE
+    task.files_touched = ("a.py",)
+    return task
+
+
+def _gate(monkeypatch, report):
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: report)
+
+
+async def test_a_recheck_that_passes_marks_the_task_done_and_says_why(monkeypatch, context):
+    _gate(monkeypatch, passing_report())
+    task = _blocked_task()
+
+    assert await recheck_blocked(task, context, trigger="t3") is True
+
+    assert task.status is TaskStatus.DONE
+    assert task.note == (
+        "recovered by t3: its own gate now passes.\n\n"
+        "It had been blocked: no progress: the same failure twice"
+    )
+    assert task.rechecks == ("after t3: passed",)
+
+
+async def test_a_recheck_passes_over_failures_the_task_began_with(monkeypatch, context):
+    _gate(monkeypatch, failing_report((Finding("old.py", 1, "old"),)))
+    task = _blocked_task()
+    task.note = f"{_BLOCKED_NOTE}\nsecond line"
+    task.start_failures = ("old.py:1",)
+
+    assert await recheck_blocked(task, context, trigger="t3") is True
+
+    assert task.status is TaskStatus.DONE
+    assert task.note == (
+        "recovered by t3: its own gate now passes, except for 1 failure(s) that were "
+        "failing before it began:\n  old.py:1\n\n"
+        "It had been blocked: no progress: the same failure twice"
+    )
+    assert task.rechecks == ("after t3: passed except for inherited: old.py:1",)
+
+
+async def test_laya_s_rerun_keeps_its_note_and_names_what_is_left(monkeypatch, context):
+    _gate(monkeypatch, passing_report())
+    clean = _blocked_task()
+    await recheck_blocked(clean, context, trigger=engine.LAYA_RERUN)
+
+    _gate(monkeypatch, failing_report((Finding("old.py", 1, "old"),)))
+    inherited = _blocked_task()
+    inherited.start_failures = ("old.py:1",)
+    await recheck_blocked(inherited, context, trigger=engine.LAYA_RERUN)
+
+    assert clean.note == "recovered: the gate passed on re-run (transient/environment failure)"
+    assert inherited.note == (
+        "recovered: the gate passed on re-run (transient/environment failure), except for "
+        "1 failure(s) that were failing before it began:\n  old.py:1"
+    )
+    assert clean.rechecks == ("after laya's re-run: passed",)
+
+
+async def test_a_recheck_that_still_fails_leaves_the_note_and_records_it(monkeypatch, context):
+    _gate(monkeypatch, failing_report())
+    task = _blocked_task()
+
+    assert await recheck_blocked(task, context, trigger="t3") is False
+
+    assert task.note == _BLOCKED_NOTE
+    assert task.status is TaskStatus.BLOCKED
+    assert task.rechecks == ("after t3: still failing: a.py:3",)
+
+
+async def test_a_failing_recheck_with_no_located_failure_lists_none(monkeypatch, context):
+    _gate(monkeypatch, failing_report(()))
+    task = _blocked_task()
+
+    assert await recheck_blocked(task, context, trigger="t3") is False
+
+    assert task.rechecks == ("after t3: still failing",)
+
+
+async def test_a_failing_recheck_becomes_the_next_baseline(monkeypatch, context):
+    _gate(monkeypatch, failing_report())
+    context.failure_baseline = frozenset({"gone.py:9"})
+
+    await recheck_blocked(_blocked_task(), context, trigger="t3")
+
+    assert context.failure_baseline == frozenset({"a.py:3"})
+
+
+async def test_a_recheck_that_escalates_leaves_the_task_blocked(monkeypatch, context):
+    _gate(monkeypatch, escalating_report())
+    context.failure_baseline = frozenset({"x.py:1"})
+    task = _blocked_task()
+
+    assert await recheck_blocked(task, context, trigger="t3") is False
+
+    assert task.status is TaskStatus.BLOCKED
+    assert task.note == _BLOCKED_NOTE
+    assert task.rechecks == ("after t3: escalated",)
+    assert context.failure_baseline == frozenset({"x.py:1"})
+
+
+async def test_a_recheck_writes_the_notice_and_the_counters(monkeypatch, context):
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    task = _blocked_task()
+
+    _gate(monkeypatch, failing_report())
+    await recheck_blocked(task, context, trigger="t3")
+    _gate(monkeypatch, passing_report())
+    await recheck_blocked(task, context, trigger="t4")
+
+    assert usage.as_log()["run"]["rechecks"] == 2
+    assert usage.as_log()["run"]["rechecks_passed"] == 1
+    assert task.rechecks == ("after t3: still failing: a.py:3", "after t4: passed")
+    assert [text for name, text in trace.notices if name == engine.RECHECK_NOTICE] == [
+        "t1 re-checked after t3: regressed\n  a.py:3",
+        "t1 re-checked after t4: passed",
+    ]
+
+
+async def test_a_recheck_judges_against_start_failures_minus_fixes(monkeypatch, context):
+    _gate(monkeypatch, failing_report((Finding("own.py", 2, "own"),)))
+    task = _blocked_task()
+    task.start_failures = ("own.py:2",)
+    task.fixes = ("own.py:2",)
+
+    assert await recheck_blocked(task, context, trigger="t3") is False
+
+    assert task.status is TaskStatus.BLOCKED
+
+
+async def test_a_recheck_files_the_task_in_memory_when_it_passes(monkeypatch, context):
+    calls: list = []
+    monkeypatch.setattr(
+        engine, "_on_task_done", lambda ctx, task, *, verdict: calls.append((task.id, verdict))
+    )
+    _gate(monkeypatch, passing_report())
+
+    await recheck_blocked(_blocked_task(), context, trigger="t3")
+
+    assert calls == [("t1", engine.PASSED)]
