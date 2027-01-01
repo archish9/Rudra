@@ -1818,8 +1818,9 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
     target, stops there; the sweep moves on to the next BLOCKED task (call 3).
 
     A target is skipped when it is no longer BLOCKED, or when this call has
-    already re-checked it: nothing has changed since, so its gate would give
-    the same verdict. So each BLOCKED task is re-checked at most once per call.
+    already re-checked it: no task has run since, so a second gate run would
+    only repeat the first, and the owner's cost is one gate run per BLOCKED
+    task. So each BLOCKED task is re-checked at most once per call.
     A sweep's targets are every task then BLOCKED, so a task the sweep made
     DONE, a recovery task or a stale-consult one, re-checks nothing more.
 
@@ -1842,7 +1843,7 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
         for blocked in targets:
             if blocked is None or blocked.status is not TaskStatus.BLOCKED:
                 continue
-            if blocked.id in judged:  # nothing has changed since its gate ran
+            if blocked.id in judged:  # one gate run per BLOCKED task (owner)
                 continue
             judged.add(blocked.id)
             passed = await recheck_blocked(blocked, context, trigger=current.id)
