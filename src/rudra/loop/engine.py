@@ -1142,8 +1142,8 @@ def _supersede_upgrade(context: LoopContext, task: Task, *, upgrade_proven: bool
 
 
 def _on_task_done(context: LoopContext, task: Task, *, verdict: Any) -> None:
-    """Everything a DONE task writes to memory. The one copy both DONE
-    returns in `run_task` call."""
+    """Everything a DONE task writes to memory. The one copy both DONE writes
+    call: `run_task`'s and `recheck_blocked`'s."""
     record_task_in_memory(context.paths, task)
     record_task_memory(context, task)
     proven = verdict is PASSED and dependency_manifest_touched(task.files_touched) is not None
@@ -1727,8 +1727,9 @@ async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> 
     leaves `note` as it was; `rechecks` and the NOTICE record it.
 
     Cascading up the `unblocks` chain (call 12) and saving the ledger are left
-    to `work()`: `_recheck_unblocked` cascades and saves after each re-check,
-    and on laya's route `work()` saves as soon as `recover_or_consult` returns.
+    to the callers: `_recheck_unblocked` cascades and saves after each
+    re-check. On laya's route `recover_or_consult` saves a failed one before it
+    consults, and `work()` saves as soon as `recover_or_consult` returns.
     """
     report = await _verify(task, context)
     left = sorted(failure_keys(report))
@@ -1857,6 +1858,15 @@ async def recover_or_consult(
         if action is RecoveryAction.RERUN_GATE and can_rerun:
             if await recheck_blocked(task, context, trigger=LAYA_RERUN):
                 return
+            # The failed re-check's `rechecks` line goes to disk before the
+            # consult, which a Ctrl-C or kill may never return from (OPEN-294,
+            # CLAUDE.md §8a shape 2).
+            ledger_json = getattr(getattr(context, "paths", None), "ledger_json", None)
+            if ledger_json is not None:
+                try:
+                    ledger.save(ledger_json)
+                except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+                    _LOG.debug("failed re-check not saved", exc_info=True)
             # Still failing (or escalated): re-running again will not help, so
             # re-consult below.
         # OPEN-259 D1 (2026-12-31): whatever is added here answers for everything
@@ -2899,8 +2909,9 @@ async def work(
             await recover_or_consult(
                 task, ledger, request, context=context, planner=planner, can_rerun=True
             )
-            # laya's re-run appends to `rechecks` in there: on disk now, not at
-            # the next save (CLAUDE.md §8a shape 2).
+            # laya's re-run appends to `rechecks` in there. A passing one is on
+            # disk now, not at the next save (CLAUDE.md §8a shape 2); a failed
+            # one was saved in there too, before its consult (OPEN-294).
             ledger.save(context.paths.ledger_json)
             if task.status is TaskStatus.DONE:
                 # laya's re-run made it DONE, which makes it a recovery task

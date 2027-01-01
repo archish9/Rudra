@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -3728,6 +3730,64 @@ async def test_a_recheck_judges_against_start_failures_minus_fixes(monkeypatch, 
     assert await recheck_blocked(task, context, trigger="t3") is False
 
     assert task.status is TaskStatus.BLOCKED
+
+
+async def test_a_recheck_is_not_counted_as_fixes_still_failing(monkeypatch, context):
+    """CLAUDE.md §8a: `run.fixes_still_failing` counts the gates `run_task`
+    judged after an attempt. A re-check's gate is not one of them."""
+    from rudra.context.usage import RunUsage
+
+    usage = RunUsage()
+    context.usage = usage
+    _gate(monkeypatch, failing_report((Finding("own.py", 2, "own"),)))
+    task = _blocked_task()
+    task.fixes = ("own.py:2",)
+
+    assert await recheck_blocked(task, context, trigger="t3") is False
+
+    assert task.rechecks == ("after t3: still failing: own.py:2",)
+    assert usage.as_log()["run"]["fixes_still_failing"] == 0
+
+
+@pytest.mark.parametrize("broken", ["usage", "notice"])
+async def test_a_recheck_whose_bookkeeping_raises_still_judges(monkeypatch, context, broken):
+    """CLAUDE.md §8a: bookkeeping may never end a run."""
+    from rudra.context.usage import RunUsage
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bookkeeping broke")
+
+    usage = RunUsage()
+    context.usage = usage
+    trace = RecordingTrace()
+    context.subagents.trace = trace
+    target = (usage, "record_recheck") if broken == "usage" else (trace, "notice")
+    monkeypatch.setattr(*target, boom)
+    _gate(monkeypatch, passing_report())
+    task = _blocked_task()
+
+    assert await recheck_blocked(task, context, trigger="t3") is True
+
+    assert task.status is TaskStatus.DONE
+    assert task.rechecks == ("after t3: passed",)
+
+
+def test_only_run_task_and_recheck_blocked_write_done():
+    """`run_task`'s docstring names the two places DONE is written."""
+    tree = ast.parse(Path(engine.__file__).read_text(encoding="utf-8"))
+    writers = set()
+    for function in tree.body:
+        for node in ast.walk(function):
+            if (
+                isinstance(node, ast.Assign)
+                and ast.unparse(node.value) == "TaskStatus.DONE"
+                and any(
+                    isinstance(target, ast.Attribute) and target.attr == "status"
+                    for target in node.targets
+                )
+            ):
+                writers.add(getattr(function, "name", "<module>"))
+    assert writers == {"run_task", "recheck_blocked"}
 
 
 async def test_a_recheck_files_the_task_in_memory_when_it_passes(monkeypatch, context):

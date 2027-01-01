@@ -1084,3 +1084,56 @@ async def test_laya_s_recheck_is_on_disk_before_the_next_consult(monkeypatch, co
 
     assert ledger.get("t1").status is TaskStatus.DONE
     assert on_disk == [("ledger_empty", ("after laya's re-run: passed",))]
+
+
+async def test_a_failed_laya_recheck_is_on_disk_before_the_blocked_consult(monkeypatch, context):
+    """OPEN-294: a failed re-check goes straight on to the planner, inside
+    `recover_or_consult`. A Ctrl-C or kill during that consult must not lose the
+    `rechecks` line that `run.rechecks` already counted (CLAUDE.md §8a shape 2)."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    ledger.add("a")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    on_disk: list[tuple[str, ...]] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        if reason == "blocked":
+            on_disk.append(Ledger.load(context.paths.ledger_json).get("t1").rechecks)
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "reset")))
+
+    await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert on_disk == [("after laya's re-run: still failing: a.py:3",)]
+
+
+async def test_a_ledger_that_cannot_be_saved_does_not_stop_the_blocked_consult(
+    monkeypatch, context
+):
+    """CLAUDE.md §8a: bookkeeping never ends a run. The save before the consult
+    swallows its own failure."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    task = ledger.add("a")
+    await _flaky_block(task, ledger, context=context)
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    reasons: list[str] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        reasons.append(reason)
+
+    def full_disk(self, path, request=None):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(Ledger, "save", full_disk)
+    _gates(monkeypatch, _red())
+
+    await engine.recover_or_consult(
+        task, ledger, "build it", context=context, planner=planner, can_rerun=True
+    )
+
+    assert reasons == ["blocked"]
