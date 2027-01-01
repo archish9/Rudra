@@ -706,6 +706,54 @@ async def test_the_parallel_loop_does_not_recheck_a_blocked_task(tmp_path: Path,
     assert rechecks == []
 
 
+async def test_the_parallel_stale_consult_s_task_rechecks_nothing(tmp_path: Path, monkeypatch):
+    """OPEN-296 leaves the parallel loop as it was (OPEN-274): a task its
+    stale-failures consult adds has `fixes` and no `unblocks`, the shape that
+    sweeps in work(), and still re-checks no BLOCKED task when it passes."""
+    patch_tail(monkeypatch)
+    rechecks: list[str] = []
+
+    async def recheck(task, context, *, trigger):
+        rechecks.append(task.id)
+        return True
+
+    async def planner(ledger, request, *, stage, reason, feedback=None, task=None):
+        if reason == "stale_failures":
+            ledger.add("fix the tests")
+
+    monkeypatch.setattr(engine, "recheck_blocked", recheck)
+    ctx = build_context(
+        tmp_path,
+        limiter=EndpointLimiter({_CODER_URL: 3}),
+        make_worktree=make_worktree_for(tmp_path),
+        reroot=reroot_fn,
+        run_main_gate=lambda: frozenset({"tests/test_a.py:1"}),
+    )
+    ledger = Ledger(
+        tasks=[
+            Task(id="t1", description="a", status=TaskStatus.BLOCKED, note="t1 blocked"),
+            Task(id="t2", description="b"),
+        ]
+    )
+    recorder: list = []
+
+    await run_parallel_work(
+        "do it",
+        context=ctx,
+        planner=planner,
+        ledger=ledger,
+        run_task=make_run_task(recorder),
+        git_ops=FakeGit(),
+    )
+
+    assert recorder == ["t2", "t3"]
+    t3 = ledger.get("t3")
+    assert (t3.fixes, t3.unblocks) == (("tests/test_a.py:1",), "")
+    assert t3.status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.BLOCKED
+    assert rechecks == []
+
+
 def test_task_redo_reasons_and_worktree_roundtrip(tmp_path: Path):
     path = tmp_path / "ledger.json"
     led = Ledger(
