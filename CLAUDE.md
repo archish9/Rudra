@@ -1272,7 +1272,8 @@ project is gone:
 **`files_touched: []` on a `DONE` task is the single highest-signal line in that
 folder.** No attempt that changes no file marks a task `DONE` (OPEN-259 D2), so
 the one way left to see it is a re-check of a `BLOCKED` task (laya's gate
-re-run, or the one after its recovery task passes), whose note begins
+re-run, or the one after its recovery task or the stale-failures consult's task
+passes), whose note begins
 `recovered` — or a resumed ledger: `rudra --continue` keeps
 `ledger.json`, so a `DONE` row with `[]` written before D2 can sit in a run
 whose `usage.json` has `empty_attempts`. In an older archive (no
