@@ -118,6 +118,12 @@ class Task:
     # works again records the new process's baseline; only a task it does not
     # work again keeps the old value.
     start_failures: tuple[str, ...] = ()
+    # One line per re-check of this task while BLOCKED, naming what triggered
+    # it and the result (OPEN-259 D3, owner 2026-12-30). Append-only for
+    # `halts`' reason (CLAUDE.md §8a shape 4): a failed re-check leaves `note`
+    # as it was, so this is where it is kept. Saved in ledger.json and read
+    # back by `load`.
+    rechecks: tuple[str, ...] = ()
     # Wall clock this task consumed, in seconds (C9.6, Step 15a). Recorded
     # by loop/engine.py at every exit from run_task, including the failing
     # ones: a task that burned three attempts is the one a user most wants
@@ -378,6 +384,7 @@ class Ledger:
                 unblocks=entry.get("unblocks", ""),
                 fixes=tuple(entry.get("fixes", ())),
                 start_failures=tuple(entry.get("start_failures", ())),
+                rechecks=tuple(entry.get("rechecks", ())),
                 # .get, not [...]: a ledger written by an older Rudra is a
                 # volatile file, but a run in flight during an upgrade
                 # must not crash on it.

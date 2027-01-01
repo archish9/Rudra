@@ -403,6 +403,12 @@ class RunUsage:
     # Run-level for `dependency_gates`' reason: it is the loop's verdict on a
     # gate, not anything a role did.
     fixes_still_failing: int = 0
+    # Re-checks of a BLOCKED task, and how many of them passed (OPEN-259 D3,
+    # owner 2026-12-30). Run-level for `dependency_gates`' reason: the loop
+    # judges them, not any role. Each line behind the counts is appended to
+    # the task's `rechecks` in ledger.json (CLAUDE.md §8a shape 4).
+    rechecks: int = 0
+    rechecks_passed: int = 0
     # The optimistic worktree-parallel batch's diagnostics (Vaayu fan-out,
     # Layer 1). Run-level for `env_syncs`' reason: the scheduler, not any one
     # role, fans out, creates worktrees and redoes a collided merge.
@@ -447,6 +453,12 @@ class RunUsage:
     def record_fixes_still_failing(self) -> None:
         """One gate that still showed some of a task's `fixes` (OPEN-259 D1)."""
         self.fixes_still_failing += 1
+
+    def record_recheck(self, passed: bool) -> None:
+        """One re-check of a BLOCKED task, and its verdict (OPEN-259 D3)."""
+        self.rechecks += 1
+        if passed:
+            self.rechecks_passed += 1
 
     def record_parallel_batch(self, n: int) -> None:
         """A batch of `n` tasks dispatched concurrently; keep the max seen.
@@ -862,6 +874,8 @@ class RunUsage:
                 "env_sync_seconds": round(self.env_sync_seconds, 3),
                 "dependency_gates": self.dependency_gates,
                 "fixes_still_failing": self.fixes_still_failing,
+                "rechecks": self.rechecks,
+                "rechecks_passed": self.rechecks_passed,
                 "parallel_tasks": self.parallel_tasks,
                 "worktrees_created": self.worktrees_created,
                 "merge_conflicts": self.merge_conflicts,
