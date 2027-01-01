@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -105,6 +105,19 @@ class Task:
     # task is queued NEXT rather than last, so ledger.json's order is no
     # longer the order tasks were declared in; this field is what says why.
     unblocks: str = ""
+    # The failures this task was added to fix, as sorted `file:line` keys, or
+    # () for any other task (OPEN-259 D1, owner 2026-12-30). It exists so that
+    # such a task can be held to those failures by name. `add` sets it inside
+    # `Ledger.fixing`. Saved in ledger.json and read back by `load`, so
+    # --continue keeps it.
+    fixes: tuple[str, ...] = ()
+    # The failure keys already failing when this task started, sorted
+    # (OPEN-259 D1, owner 2026-12-30). It exists to tell, beside `fixes`, what
+    # the task began with from what it broke. Saved in ledger.json and read
+    # back by `load`. `run_task` replaces it at entry, so a task --continue
+    # works again records the new process's baseline; only a task it does not
+    # work again keeps the old value.
+    start_failures: tuple[str, ...] = ()
     # Wall clock this task consumed, in seconds (C9.6, Step 15a). Recorded
     # by loop/engine.py at every exit from run_task, including the failing
     # ones: a task that burned three attempts is the one a user most wants
@@ -174,6 +187,10 @@ class Ledger:
     # plan. `_front_at` is where the consult's next task goes.
     _unblocking: str = field(default="", repr=False)
     _front_at: int | None = field(default=None, repr=False)
+    # Set only inside `fixing`, and never persisted, for `_unblocking`'s
+    # reason: it describes one consult. Each task keeps its own copy in
+    # `Task.fixes`, which is persisted.
+    _fixing: tuple[str, ...] = field(default=(), repr=False)
     # Has this ledger ever held a task, whatever its status and whether it
     # was later dropped (OPEN-189)? A monotonic flag, NOT len(self.tasks) > 0,
     # because the two questions differ: a run that planned and then retracted
@@ -203,7 +220,7 @@ class Ledger:
         4989aefefacb's t18 was 17th in line.
         """
         self._ever_held = True
-        task = Task(id=f"t{len(self.tasks) + 1}", description=description)
+        task = Task(id=f"t{len(self.tasks) + 1}", description=description, fixes=self._fixing)
         if not self._unblocking:
             self.tasks.append(task)
             return task
@@ -234,6 +251,19 @@ class Ledger:
             yield
         finally:
             self._unblocking, self._front_at = "", None
+
+    @contextmanager
+    def fixing(self, keys: Iterable[str]) -> Iterator[None]:
+        """Every task added inside this block records `keys` as its `fixes`.
+
+        May be nested inside `unblocking`, which decides where the task goes;
+        this decides only what it records (OPEN-259 D1).
+        """
+        self._fixing = tuple(sorted(set(keys)))
+        try:
+            yield
+        finally:
+            self._fixing = ()
 
     def get(self, task_id: str) -> Task | None:
         return next((task for task in self.tasks if task.id == task_id), None)
@@ -346,6 +376,8 @@ class Ledger:
                 convergence=entry.get("convergence", ""),
                 context_overflows=entry.get("context_overflows", 0),
                 unblocks=entry.get("unblocks", ""),
+                fixes=tuple(entry.get("fixes", ())),
+                start_failures=tuple(entry.get("start_failures", ())),
                 # .get, not [...]: a ledger written by an older Rudra is a
                 # volatile file, but a run in flight during an upgrade
                 # must not crash on it.

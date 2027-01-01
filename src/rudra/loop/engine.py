@@ -104,9 +104,12 @@ class LoopContext:
     kg: Any = None
     # What the gate was failing on when it last ran, as loop/regressions.py
     # keys (OPEN-23). Mutated by run_task, read by the next task, and
-    # deliberately NOT persisted: a fresh process starts empty, every failure
-    # then reads as new, and the loop behaves exactly as it did before this
-    # field existed. The degraded mode is the old blocking one.
+    # deliberately NOT persisted: a fresh process, `--continue` included,
+    # starts empty. On the serial path a task worked before any gate has set
+    # it inherits nothing, so every failure reads as new and the degraded mode
+    # is the old blocking one. The parallel path seeds it from the main tree's
+    # gate before each batch (`run_parallel_work`), so its first tasks can
+    # inherit too.
     failure_baseline: frozenset[str] = frozenset()
     # Task ids whose known-bad upgrade the user chose to run anyway. In
     # memory, for `failure_baseline`'s reason: a fresh process asks again.
@@ -339,7 +342,18 @@ CHANGED_NOTHING_LINE = (
 )
 
 
-def _coder_prompt(task: Task, blocker_text: str = "", *, changed_nothing: bool = False) -> str:
+# What a coder is told about a task added to fix named failures (OPEN-259 D1).
+# The owner's words, 2026-12-30: do not reword. The `file:line` keys follow.
+FIXES_HEADER = "This task is done only when these failures are gone:"
+
+
+def _coder_prompt(
+    task: Task,
+    blocker_text: str = "",
+    *,
+    changed_nothing: bool = False,
+    show_fixes: bool = False,
+) -> str:
     prompt = (
         f"Task {task.id}: {task.description}\n\n"
         "Write every file this task needs. Stop when the task is complete."
@@ -351,6 +365,19 @@ def _coder_prompt(task: Task, blocker_text: str = "", *, changed_nothing: bool =
         )
     if changed_nothing:
         prompt += "\n\n" + CHANGED_NOTHING_LINE
+    # The bar a task with `fixes` is judged against (OPEN-259 D1). The owner's
+    # coder-text decision (2026-12-30) puts it in the first prompt, and says
+    # "Later attempts already get the gate's own failure text". That holds
+    # when the gate that declined the task failed. The attempt after one that
+    # changed no file is also sent CHANGED_NOTHING_LINE, and over a gate with
+    # no blocker `_empty_attempt` decides the failure text: a gate that judged
+    # the tests clears it, so none is sent, and a vacuous one leaves it as it
+    # was, which can be an earlier gate's text. Claude's call 6
+    # (00-decisions.md) reads "first" as: while no gate has declined the task
+    # in this `run_task` call (`rejected`), so a re-dispatch after a
+    # given-back error still carries the list.
+    if show_fixes and task.fixes:
+        prompt += "\n\n" + FIXES_HEADER + "\n" + "\n".join(f"  {key}" for key in task.fixes)
     return prompt
 
 
@@ -839,6 +866,12 @@ FIX_BUDGET_NOTICE = "fix-budget"
 EMPTY_ATTEMPT_NOTICE = "empty-attempt"
 
 
+# The NOTICE a gate that still shows some of a task's `fixes` is recorded
+# under (OPEN-259 D1). Spelled once, for 8a's grep. Paired with usage.json's
+# run-level `fixes_still_failing` counter.
+FIXES_STILL_FAILING_NOTICE = "fixes-still-failing"
+
+
 # The NOTICE a run whose breakdown stage declared no task is recorded under
 # (OPEN-189). Spelled once, for 8a's grep -- the maintainer greps this to find
 # the 46-minute, zero-task, no-provider-error loss the fix converts to a retry.
@@ -884,6 +917,41 @@ def _note_empty_attempt(task: Task, context: LoopContext, report: Any, *, in_a_r
         trace.notice(text, role="coder", name=EMPTY_ATTEMPT_NOTICE)
     except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
         _LOG.debug("empty attempt not announced", exc_info=True)
+
+
+def _note_fixes_still_failing(task: Task, report: Any, context: LoopContext) -> None:
+    """Count a gate that still shows some of `task.fixes`, and announce it.
+
+    The owner's diagnostics for OPEN-259 D1 (2026-12-30): usage.json's
+    `run.fixes_still_failing` counts gates that still showed some of a
+    task's `fixes`, and a `fixes-still-failing` NOTICE names the task and
+    those failures. Called once per gate `run_task` records as the next
+    task's baseline, after that gate's escalation check. A task with no
+    `fixes` has nothing to count.
+
+    Defensive like `_note_empty_attempt`: a stand-in context carries no sink,
+    a stand-in report may carry no blocker, and bookkeeping may never end a
+    run.
+    """
+    if not task.fixes:
+        return
+    try:
+        still = sorted(failure_keys(report) & frozenset(task.fixes))
+        if not still:
+            return
+        if context.usage is not None:
+            context.usage.record_fixes_still_failing()
+        trace = getattr(context.subagents, "trace", None)
+        if trace is None:
+            return
+        listed = "".join(f"\n  {key}" for key in still)
+        trace.notice(
+            f"{task.id}: {len(still)} of the failure(s) it was added to fix still fail:{listed}",
+            role="rudra",
+            name=FIXES_STILL_FAILING_NOTICE,
+        )
+    except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+        _LOG.debug("fixes still failing not announced", exc_info=True)
 
 
 def _exhaustion_line(task: Task, answered: Any, last: Any, context: LoopContext) -> str:
@@ -1107,8 +1175,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
 
     DONE is written in two places. Here, after an attempt that changed a file,
     on a gate that passed or failed only on what was failing before the task
-    began. And in `recover_or_consult`, when laya's gate re-run passes on a
-    BLOCKED task.
+    began and is not among the failures it was added to fix (`task.fixes`,
+    OPEN-259 D1). And in `recover_or_consult`, when laya's gate re-run passes
+    on a BLOCKED task.
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1144,7 +1213,15 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     # here, and deliberately not refreshed per attempt: a regression attempt 1
     # introduced must still be this task's own on attempt 2, and re-reading
     # the baseline inside the loop would launder it into an inheritance.
-    inherited = context.failure_baseline
+    #
+    # Minus the failures the task was added to fix (OPEN-259 D1; the owner,
+    # 2026-12-30: "A task's inherited failures become 'what was failing when
+    # it began, minus `fixes`'"). Those predate the task too, and are its own
+    # job. A task with no `fixes` inherits the whole baseline, as before.
+    # Recorded on the task before the upgrade guard and the window refusal
+    # below, so a task BLOCKED there still says what it began with.
+    task.start_failures = tuple(sorted(context.failure_baseline))
+    inherited = frozenset(task.start_failures) - frozenset(task.fixes)
     # Across every attempt, not per attempt: "how long did this task take"
     # is the question, and a task that failed twice before passing cost
     # the user all three tries (C9.6).
@@ -1301,7 +1378,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         carried = None
         result = await run_subagent(
             "coder",
-            _coder_prompt(task, blocker_text, changed_nothing=changed_nothing),
+            _coder_prompt(
+                task, blocker_text, changed_nothing=changed_nothing, show_fixes=not rejected
+            ),
             context=context.subagents,
             thread_id=f"{context.subagents.session_id}-{task.id}-a{task.attempts}-{dispatch}",
         )
@@ -1463,6 +1542,9 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
             # What the NEXT task inherits, as on the writing path below. No
             # verdict is read here any more: nothing on this branch is DONE.
             context.failure_baseline = failure_keys(report)
+            # This gate still shows whether the task's `fixes` are gone, so it
+            # is counted too (OPEN-259 D1).
+            _note_fixes_still_failing(task, report, context)
             stopped = _empty_attempt(report, result.text)
             if stopped is not None:
                 return stopped
@@ -1549,6 +1631,10 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
         # below so no early return can skip it.
         verdict = verdict_for(report, inherited=inherited)
         context.failure_baseline = failure_keys(report)
+        # Before the empty-attempt return below, so OPEN-142's route is
+        # counted too. A gate whose verdict is PASSED or INHERITED shows none
+        # of `fixes`, since `inherited` excludes them (OPEN-259 D1).
+        _note_fixes_still_failing(task, report, context)
 
         # OPEN-142's route gets here with an empty coder diff. If no tester
         # changed a file either, the attempt is empty and no verdict applies
@@ -1663,17 +1749,28 @@ async def recover_or_consult(
                 _on_task_done(context, task, verdict=PASSED)
                 return
             # Still failing: re-running again will not help -> re-consult below.
-        elif action is RecoveryAction.ADD_DEP_TASK and task.block_packages:
-            names = ", ".join(task.block_packages)
-            ledger.add(
-                f"The gate for task {task.id} failed only because these packages are "
-                f"not installed: {names}. Declare them in the project's dependency "
-                f"manifest (pyproject.toml dependencies, or requirements.txt) so the "
-                f"gate can import them. Do not change the blocked task's code; only add "
-                f"the dependency declaration."
-            )
-            return
-        await planner(ledger, request, stage="breakdown", reason="blocked", task=task)
+        # OPEN-259 D1 (2026-12-31): whatever is added here answers for everything
+        # failing now that the blocked task did not inherit. Inherited is what
+        # was failing when it began, minus its `fixes`, so a blocked recovery
+        # task hands on what it was added to fix and left red (OPEN-287). Read
+        # after the re-run above, which replaces the baseline. Its own `if`
+        # rather than an `elif` only so this can sit between them: the two
+        # actions exclude each other.
+        baseline = getattr(context, "failure_baseline", frozenset())
+        inherited = frozenset(task.start_failures) - frozenset(task.fixes)
+        own = frozenset(baseline) - inherited
+        with ledger.fixing(own):
+            if action is RecoveryAction.ADD_DEP_TASK and task.block_packages:
+                names = ", ".join(task.block_packages)
+                ledger.add(
+                    f"The gate for task {task.id} failed only because these packages are "
+                    f"not installed: {names}. Declare them in the project's dependency "
+                    f"manifest (pyproject.toml dependencies, or requirements.txt) so the "
+                    f"gate can import them. Do not change the blocked task's code; only add "
+                    f"the dependency declaration."
+                )
+                return
+            await planner(ledger, request, stage="breakdown", reason="blocked", task=task)
 
 
 _STATUS_MARK = {
@@ -2576,13 +2673,16 @@ async def work(
             # worked: `continue` re-enters with the new task pending.
             if context.failure_baseline and not consulted_on_stale:
                 consulted_on_stale = True
-                await planner(
-                    ledger,
-                    request,
-                    stage="breakdown",
-                    reason="stale_failures",
-                    feedback=_stale_failure_list(context.failure_baseline),
-                )
+                # OPEN-259 D1 (2026-12-31): a task added here was asked to fix
+                # these, so predating it does not make them inherited.
+                with ledger.fixing(context.failure_baseline):
+                    await planner(
+                        ledger,
+                        request,
+                        stage="breakdown",
+                        reason="stale_failures",
+                        feedback=_stale_failure_list(context.failure_baseline),
+                    )
                 continue
             if consulted_on_empty:
                 break

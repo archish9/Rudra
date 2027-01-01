@@ -8,7 +8,11 @@ import pytest
 from rich.console import Console
 
 from rudra.agent import planner_agent
-from rudra.agent.planner_agent import consult_planner
+from rudra.agent.planner_agent import (
+    BLOCKED_TASK_BAR,
+    STALE_TASK_BAR,
+    consult_planner,
+)
 from rudra.loop.ledger import Ledger, TaskStatus
 from rudra.loop.tools import BLOCKED_RECOVERY
 
@@ -165,6 +169,31 @@ async def test_a_block_says_the_work_stays_and_asks_for_the_cause(captured):
     assert "DIFFERENT approach" not in message
 
 
+async def test_the_blocked_consult_says_what_its_task_will_be_held_to(captured):
+    """OPEN-259 D1. A recovery task is judged by the failures it was added to
+    fix, and the planner was never told so. The sentence names the bar."""
+    ledger = Ledger()
+    task = ledger.add("write the parser")
+    task.status = TaskStatus.BLOCKED
+    task.note = "ModuleNotFoundError: No module named 'greenlet'"
+
+    await consult_planner(
+        object(),
+        ledger,
+        "build it",
+        stage="breakdown",
+        reason="blocked",
+        task=task,
+        gate=None,
+        console=Console(quiet=True),
+        session_id="sess",
+    )
+
+    message = captured[0]["message"]
+    assert BLOCKED_TASK_BAR in message
+    assert message.index(BLOCKED_RECOVERY) < message.index(BLOCKED_TASK_BAR)
+
+
 async def test_the_breakdown_prompt_does_not_ask_for_a_different_approach():
     """OPEN-156: the stage body told every consult the same thing up front."""
     prompt = planner_agent.build_planner_prompt("build it", tmp_ledger_path().parent)
@@ -237,6 +266,20 @@ async def test_stale_failures_asks_for_an_owner_not_a_different_approach(capture
     # It must not read like the `blocked` consult: nothing failed to be
     # done here, so "take a DIFFERENT approach" would be a wrong instruction.
     assert "DIFFERENT approach" not in message
+
+
+async def test_the_stale_consult_says_what_its_task_will_be_held_to(captured):
+    """OPEN-259 D1. The stale consult's task is judged by the failures listed
+    here, so the planner is told that bar in the same message."""
+    await _consult(
+        "breakdown",
+        reason="stale_failures",
+        feedback="  tests/test_cli.py:119",
+    )
+
+    message = captured[0]["message"]
+    assert STALE_TASK_BAR in message
+    assert message.index("add_tasks") < message.index(STALE_TASK_BAR)
 
 
 async def test_stale_failures_needs_the_failure_list(captured):

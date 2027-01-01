@@ -16,6 +16,7 @@ from rudra.decide.engine import Decision
 from rudra.loop import engine as engine_mod
 from rudra.loop.engine import recover_or_consult
 from rudra.loop.ledger import Ledger, Task, TaskStatus
+from rudra.verify.result import FAILED, Finding, StageResult, VerifyReport
 
 
 class _FakeEngine:
@@ -95,6 +96,37 @@ async def test_confident_missing_dependency_inserts_dep_task_and_skips_planner(t
     assert "sqlalchemy" in added[0].description
     # worked NEXT: inserted before the first pre-existing PENDING task (t2)
     assert ledger.tasks.index(added[0]) < ledger.tasks.index(ledger.get("t2"))
+
+
+@pytest.mark.asyncio
+async def test_laya_s_dependency_task_is_given_the_blocked_task_s_own_failures(tmp_path):
+    eng = _FakeEngine(_choice("missing_dependency"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="No module named 'sqlalchemy'",
+        block_packages=("sqlalchemy",),
+        start_failures=(),
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"tests/test_a.py:1"})
+    await recover_or_consult(task, ledger, "r", context=context, planner=_Planner(), can_rerun=True)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("tests/test_a.py:1",)]
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_recovery_task_hands_on_the_failures_it_was_added_to_fix(tmp_path):
+    """OPEN-287: the blocked task began with its own `fixes` red, so they are in
+    its `start_failures` without ever having been inherited (OPEN-259 D1)."""
+    ledger, task = _blocked_ledger(fixes=("own.py:2",), start_failures=("old.py:1", "own.py:2"))
+    context = _ctx(None, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "own.py:2", "new.py:3"})
+
+    async def planner(ledger, request, **kw):
+        ledger.add("fix the cause")
+
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=False)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("new.py:3", "own.py:2")]
 
 
 @pytest.mark.asyncio
@@ -187,6 +219,33 @@ async def test_flaky_rerun_still_failing_falls_back_to_planner(tmp_path, monkeyp
     )
     assert task.status is TaskStatus.BLOCKED
     assert len(planner.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path, monkeypatch):
+    """OPEN-259 D1: the RERUN_GATE re-run replaces the baseline, so `fixes` is
+    read from the re-run's keys, not from the block-time ones."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "blocktime.py:2"})
+    findings = (Finding("old.py", 1, "old"), Finding("rerun.py", 7, "new"))
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=FAILED, blocking=True, findings=findings)]
+    )
+
+    async def _fake_verify(t, c):
+        return report
+
+    async def planner(ledger, request, **kw):
+        ledger.add("fix the cause")
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("rerun.py:7",)]
 
 
 @pytest.mark.asyncio

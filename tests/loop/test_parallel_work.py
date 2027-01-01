@@ -574,6 +574,96 @@ async def test_parallel_work_seeds_stale_baseline(tmp_path: Path, monkeypatch):
     assert any(c["reason"] == "stale_failures" for c in planner.calls)
 
 
+async def test_the_parallel_stale_consult_s_task_is_given_the_failures_it_was_shown(
+    tmp_path: Path, monkeypatch
+):
+    """OPEN-259 D1, on the parallel path."""
+    patch_tail(monkeypatch)
+    red = frozenset({"tests/test_b.py:2", "tests/test_a.py:1"})
+    ctx = build_context(
+        tmp_path,
+        limiter=EndpointLimiter({_CODER_URL: 3}),
+        make_worktree=make_worktree_for(tmp_path),
+        reroot=reroot_fn,
+        run_main_gate=lambda: red,
+    )
+    ledger = Ledger(tasks=[Task(id="t1", description="a")])
+
+    async def planner(ledger, request, *, stage, reason, feedback=None, task=None):
+        if reason == "stale_failures":
+            ledger.add("fix the tests")
+
+    await run_parallel_work(
+        "do it",
+        context=ctx,
+        planner=planner,
+        ledger=ledger,
+        run_task=make_run_task([]),
+        git_ops=FakeGit(),
+    )
+
+    assert ledger.get("t2").fixes == ("tests/test_a.py:1", "tests/test_b.py:2")
+
+
+async def _parallel_recovery_fixes(
+    tmp_path: Path, monkeypatch, *, red: frozenset[str], fixes: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Block t1 in a batch and report the `fixes` its recovery task was given.
+
+    The fake records `start_failures` from its worktree context, as `run_task`
+    does.
+    """
+    patch_tail(monkeypatch)
+    ctx = build_context(
+        tmp_path,
+        limiter=EndpointLimiter({_CODER_URL: 3}),
+        make_worktree=make_worktree_for(tmp_path),
+        reroot=reroot_fn,
+        run_main_gate=lambda: red,
+    )
+    ledger = Ledger(tasks=[Task(id="t1", description="a", fixes=fixes)])
+    inner = make_run_task([], block_ids=("t1",))
+
+    async def run_task(task, ledger, *, context):
+        task.start_failures = tuple(sorted(context.failure_baseline))
+        return await inner(task, ledger, context=context)
+
+    await run_parallel_work(
+        "do it",
+        context=ctx,
+        planner=FakePlanner(add_on_blocked=True),
+        ledger=ledger,
+        run_task=run_task,
+        git_ops=FakeGit(),
+    )
+
+    assert ledger.get("t2").unblocks == "t1"
+    return ledger.get("t2").fixes
+
+
+async def test_a_parallel_block_with_no_fixes_gives_its_recovery_task_none(
+    tmp_path: Path, monkeypatch
+):
+    """OPEN-259 D1: the main tree's gate never held the blocked task's code."""
+    given = await _parallel_recovery_fixes(
+        tmp_path, monkeypatch, red=frozenset({"tests/test_a.py:1"}), fixes=()
+    )
+
+    assert given == ()
+
+
+async def test_a_parallel_block_hands_on_its_fixes_still_red_on_main(tmp_path: Path, monkeypatch):
+    """OPEN-287: only the part of `fixes` the main tree still fails."""
+    given = await _parallel_recovery_fixes(
+        tmp_path,
+        monkeypatch,
+        red=frozenset({"tests/test_a.py:1", "tests/test_b.py:2"}),
+        fixes=("tests/test_a.py:1", "tests/test_gone.py:9"),
+    )
+
+    assert given == ("tests/test_a.py:1",)
+
+
 def test_task_redo_reasons_and_worktree_roundtrip(tmp_path: Path):
     path = tmp_path / "ledger.json"
     led = Ledger(

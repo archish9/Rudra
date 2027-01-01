@@ -311,6 +311,9 @@ def real_backend():
     return backends._AgentBackend("mlx", agent, backends.DEFAULT_MLX_REPO)
 
 
+# real_laya: tests/conftest.py::_no_installed_laya hides laya from every other
+# test, and `decide` imports laya_mlx at call time (OPEN-286).
+@pytest.mark.real_laya
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_real_laya_reports_what_it_dropped(real_backend):
     eng = DecisionEngine(real_backend)

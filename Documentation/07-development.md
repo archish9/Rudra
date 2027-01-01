@@ -61,10 +61,14 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
 ```
 
 ```
-4938 passed, 2 skipped
+4994 passed, 3 skipped
 ```
 
-The two skips are live tests, which need a real model — see [below](#testing-against-a-real-model).
+Two of the skips are live tests, which need a real model — see [below](#testing-against-a-real-model).
+The third is `tests/decide/test_laya_torch_contract.py`, which needs the torch build of laya
+(`laya`). The count was taken on Apple Silicon with `laya-mlx` and its model installed. Without
+them, `tests/decide/test_truncation_record.py::test_real_laya_reports_what_it_dropped` skips too;
+with the torch build, the contract test runs.
 
 **The `PATH=` prefix is load-bearing for a whole-suite run.** A bare
 `.venv/bin/pytest -q` fails

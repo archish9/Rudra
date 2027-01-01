@@ -499,3 +499,100 @@ async def test_other_consults_still_append(monkeypatch, context):
     await run_loop("build it", context=context, planner=planner)
 
     assert ran == ["t1", "t2"]
+
+
+# --------------------------------------------------------------------------
+# OPEN-259 D1: a task a consult adds is told which failures it was added to fix
+# --------------------------------------------------------------------------
+
+
+async def _fixes_after_a_block(
+    monkeypatch, context, *, began_with, left, added=("fix it",)
+) -> list[tuple[str, ...]]:
+    """Run t1 to BLOCKED, let the blocked consult add `added`, and report the
+    `fixes` each added task carried when it was worked."""
+    seen: list[tuple[str, ...]] = []
+
+    async def planner(ledger, request, *, stage, reason="initial", task=None, feedback=""):
+        if stage != "breakdown":
+            return
+        if reason == "initial":
+            ledger.add("a")
+        elif reason == "blocked":
+            for description in added:
+                ledger.add(description)
+
+    async def fake_run_task(task, ledger, *, context):
+        if task.id == "t1":
+            task.start_failures = began_with
+            context.failure_baseline = frozenset(left)
+            task.status = TaskStatus.BLOCKED
+            return Outcome.BLOCKED
+        seen.append(task.fixes)
+        task.status = TaskStatus.DONE
+        return Outcome.DONE
+
+    monkeypatch.setattr(engine, "run_task", fake_run_task)
+    monkeypatch.setattr(engine, "review_once", _noop)
+
+    await run_loop("build it", context=context, planner=planner)
+    return seen
+
+
+async def test_the_blocked_consult_s_task_is_given_the_blocked_task_s_own_failures(
+    monkeypatch, context
+):
+    seen = await _fixes_after_a_block(
+        monkeypatch, context, began_with=("old.py:1",), left={"old.py:1", "own.py:2"}
+    )
+
+    assert seen == [("own.py:2",)]
+
+
+async def test_a_block_with_no_gate_gives_its_recovery_task_no_fixes(monkeypatch, context):
+    """The upgrade guard and the window refusal block without running a gate, so
+    the baseline is still what the task began with."""
+    seen = await _fixes_after_a_block(
+        monkeypatch, context, began_with=("old.py:1",), left={"old.py:1"}
+    )
+
+    assert seen == [()]
+
+
+async def test_two_recovery_tasks_from_one_consult_share_the_fixes(monkeypatch, context):
+    """A fix split over two tasks: the first answers for all of it, a cost the
+    owner accepted (OPEN-259 D1)."""
+    seen = await _fixes_after_a_block(
+        monkeypatch,
+        context,
+        began_with=("old.py:1",),
+        left={"old.py:1", "own.py:2"},
+        added=("fix one half", "fix the other"),
+    )
+
+    assert seen == [("own.py:2",), ("own.py:2",)]
+
+
+async def test_the_stale_consult_s_task_is_given_the_failures_it_was_shown(monkeypatch, context):
+    seen: dict[str, tuple[str, ...]] = {}
+
+    async def planner(ledger, request, *, stage, reason="initial", task=None, feedback=""):
+        if stage != "breakdown":
+            return
+        if reason == "initial":
+            ledger.add("a")
+        elif reason == "stale_failures":
+            ledger.add("fix the tests")
+
+    async def fake_run_task(task, ledger, *, context):
+        seen[task.description] = task.fixes
+        task.status = TaskStatus.DONE
+        return Outcome.DONE
+
+    monkeypatch.setattr(engine, "run_task", fake_run_task)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    context.failure_baseline = frozenset({"tests/test_x.py:4"})
+
+    await run_loop("build it", context=context, planner=planner)
+
+    assert seen == {"a": (), "fix the tests": ("tests/test_x.py:4",)}

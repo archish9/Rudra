@@ -4,7 +4,8 @@ Imports nothing from Rudra, for the reason `ledger.py` and `bounds.py` do
 not: this is the arithmetic the loop's hardest decision rests on, and it is
 worth reading and testing without a graph, a gate or a model.
 
-**The rule: a task answers for what it broke, not for what it inherited.**
+**The rule: a task answers for what it broke and for what it was added to fix
+(`Task.fixes`, OPEN-259 D1), not for the rest of what it inherited.**
 
 The gate is project-wide on purpose -- a task that breaks a sibling's tests
 must not pass -- and the coder is task-scoped on purpose -- an agent that
@@ -26,10 +27,13 @@ failure started answers both cases with one comparison, and keeps the
 project-wide invariant strictly: a NEW failure blocks the task whether or not
 it is in a file the task opened.
 
-The baseline is per run and in memory. A fresh process -- the first task, or
-`--continue` -- has none, every failure reads as new, and the loop behaves
-exactly as it did before this module existed. That is the safe direction: the
-degraded mode is the old blocking one, never the passing one.
+The baseline is per run and in memory. A fresh process, `--continue` included,
+starts with none. On the serial path a task worked before any gate has set it
+inherits nothing, every failure reads as new, and the loop behaves exactly as
+it did before this module existed: the degraded mode is the old blocking one,
+never the passing one. The parallel path instead seeds the baseline from the
+main tree's gate before each batch (`run_parallel_work`), so its first tasks
+can inherit too.
 """
 
 from __future__ import annotations
@@ -40,10 +44,12 @@ PASSED = "passed"
 """The gate is green. Nothing to attribute."""
 
 REGRESSED = "regressed"
-"""At least one failure is new since this task started. The task owns it."""
+"""The gate failed, and the task owns it: a failure is new since the task
+started or is one it was added to fix (`Task.fixes`), or none could be located."""
 
 INHERITED = "inherited"
-"""Every failure was already failing. This task introduced none of them."""
+"""Every failure is one the task does not answer for: already failing when it
+started, and not one it was added to fix (`Task.fixes`)."""
 
 
 def failure_keys(report: Any) -> frozenset[str]:
@@ -68,9 +74,10 @@ def verdict_for(report: Any, *, inherited: frozenset[str]) -> str:
 
     Args:
         report: A VerifyReport.
-        inherited: The failure keys that were already failing when this task
-            started -- NOT when this attempt started. A regression introduced
-            by attempt 1 must still be the task's own on attempt 2.
+        inherited: The failure keys this task does not answer for: those
+            already failing when it started -- NOT when this attempt started
+            -- minus the ones it was added to fix (`Task.fixes`). A regression
+            introduced by attempt 1 must still be the task's own on attempt 2.
 
     An empty current set is REGRESSED, never INHERITED, and that asymmetry is
     the load-bearing part: the empty set is a subset of every set, so the
