@@ -873,7 +873,8 @@ FIXES_STILL_FAILING_NOTICE = "fixes-still-failing"
 
 
 # What `recheck_blocked` is told triggered it when the trigger is laya's gate
-# re-run rather than a recovery task's id (OPEN-259 D3).
+# re-run rather than the id of the task whose DONE triggered it: a recovery
+# task (OPEN-259 D3) or the stale-failures consult's task (OPEN-296).
 LAYA_RERUN = "laya's re-run"
 
 
@@ -1719,8 +1720,9 @@ async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> 
 
     OPEN-259 D3, and the owner's "One rule for both": the re-check after a
     recovery task and laya's RERUN_GATE judge the task here, against what it
-    began with minus its `fixes`. `trigger` is the recovery task's id, or
-    `LAYA_RERUN`.
+    began with minus its `fixes`. `trigger` is the id of the task whose DONE
+    triggered it (a recovery task, or the stale-failures consult's task,
+    OPEN-296), or `LAYA_RERUN`.
 
     A gate that escalates leaves the task BLOCKED and does not stop the run
     (call 8). It also leaves the baseline alone: it did not judge the code, so
@@ -1804,10 +1806,14 @@ async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -
     fields back, so a resumed task of that shape sweeps too. Any other task has
     no target.
 
-    Each target that passes has gone DONE, so its own targets are re-checked in
-    turn (call 12), and a stale-consult task a re-check made DONE sweeps too
-    (call 4). A task with `unblocks` walks only its own chain and never sweeps,
-    though the blocked consult gave it `fixes` too (call 5). A target that
+    Each target that passes has gone DONE, so it is queued and its own targets
+    are re-checked in turn (call 12), and a stale-consult task a re-check made
+    DONE sweeps too (call 4). The queue is breadth first: a task that passes is
+    walked on from only after the rest of the current task's targets, so one
+    that passes in a sweep waits for the rest of that sweep, and the targets
+    after it there name the sweep's task as their trigger. A task with
+    `unblocks` walks only its own chain and never sweeps itself, though the
+    blocked consult gave it `fixes` too (call 5). A target that
     fails is not walked on from: the `unblocks` walk, which has that one
     target, stops there; the sweep moves on to the next BLOCKED task (call 3).
 

@@ -1460,3 +1460,87 @@ async def test_a_stale_task_laya_recovers_rechecks_every_blocked_task(monkeypatc
     assert ledger.get("t1").status is TaskStatus.DONE
     assert ledger.get("t1").rechecks == ("after t2: passed",)
     assert "blocked" not in reasons, "laya's recovery skipped the planner"
+
+
+async def test_a_cancel_mid_sweep_keeps_the_recheck_before_it(monkeypatch, context):
+    """The ledger is saved after each re-check of a sweep, not once after it. A
+    Ctrl-C during t2's re-check keeps t1's pass on disk and leaves t2 as it was
+    (call 13): nothing in run_loop or work() saves after the cancel."""
+    gates = [_green()]
+
+    async def gate_then_cancel(task, context):
+        if not gates:
+            raise asyncio.CancelledError
+        return gates.pop(0)
+
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", gate_then_cancel)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it", context=context, planner=_stale_planner(initial=("a", "b")), ledger=ledger
+    )
+
+    assert result.message.startswith("Cancelled")
+    saved = Ledger.load(context.paths.ledger_json)
+    assert saved.get("t3").status is TaskStatus.DONE
+    assert saved.get("t1").status is TaskStatus.DONE
+    assert saved.get("t1").rechecks == ("after t3: passed",)
+    assert saved.get("t2").status is TaskStatus.BLOCKED
+    assert saved.get("t2").note == "t2 blocked: the same failure twice"
+    assert saved.get("t2").rechecks == ()
+
+
+async def test_the_sweep_follows_ledger_order_not_id_order(monkeypatch, context):
+    """Call 2: "in ledger order" is the list's order. A blocked consult's task is
+    inserted ahead of the first PENDING one (Ledger.add), so t3 sits before t2
+    and the sweep re-checks t1, t3, t2."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2", "t3"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, *(_red(Finding("a.py", 3, "bad")) for _ in range(3)))
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(initial=("a", "b"), blocked={"t1": ["fix t1"]}),
+        ledger=ledger,
+    )
+
+    assert [task.id for task in ledger.tasks] == ["t1", "t3", "t2", "t4"]
+    assert ledger.get("t4").unblocks == ""
+    assert order == [("t1", "t4"), ("t3", "t4"), ("t2", "t4")]
+
+
+async def test_a_task_that_passes_in_a_sweep_is_walked_on_from_after_the_rest_of_it(
+    monkeypatch, context
+):
+    """Breadth first: t2, a stale-consult task, passes in t4's sweep, and is
+    walked on from only after the rest of that sweep. So t3 is re-checked once,
+    after t4, and t2's own sweep then skips t1 and t3, both already judged.
+    Three gates: `_gates` raises on a fourth."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2", "t3"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "bad")), _green(), _red(Finding("a.py", 3, "bad")))
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(stale=("fix one", "fix two", "fix three")),
+        ledger=ledger,
+    )
+
+    assert [task.id for task in ledger.tasks] == ["t1", "t2", "t3", "t4"]
+    assert (ledger.get("t2").fixes, ledger.get("t2").unblocks) == (tuple(sorted(_STALE)), "")
+    assert order == [("t1", "t4"), ("t2", "t4"), ("t3", "t4")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t2").note.startswith("recovered by t4: its own gate now passes.")
+    assert ledger.get("t3").rechecks == ("after t4: still failing: a.py:3",)
+    assert ledger.get("t1").rechecks == ("after t4: still failing: a.py:3",)
