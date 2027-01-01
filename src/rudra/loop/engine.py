@@ -1837,9 +1837,8 @@ async def recover_or_consult(
         # was failing when it began, minus its `fixes`, so a blocked recovery
         # task hands on what it was added to fix and left red (OPEN-287). Read
         # after the re-run above, which replaces the baseline unless its gate
-        # escalated (OPEN-291). Its own `if`
-        # rather than an `elif` only so this can sit between them: the two
-        # actions exclude each other.
+        # escalated (OPEN-291). Its own `if` rather than an `elif` only so this
+        # can sit between them: the two actions exclude each other.
         baseline = getattr(context, "failure_baseline", frozenset())
         inherited = frozenset(task.start_failures) - frozenset(task.fixes)
         own = frozenset(baseline) - inherited

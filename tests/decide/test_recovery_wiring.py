@@ -16,7 +16,7 @@ from rudra.decide.engine import Decision
 from rudra.loop import engine as engine_mod
 from rudra.loop.engine import recover_or_consult
 from rudra.loop.ledger import Ledger, Task, TaskStatus
-from rudra.verify.result import FAILED, Finding, StageResult, VerifyReport
+from rudra.verify.result import DENIED, FAILED, Finding, StageResult, VerifyReport
 
 
 class _FakeEngine:
@@ -295,6 +295,37 @@ async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path
     await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
     added = [t for t in ledger.tasks if t.unblocks == "t1"]
     assert [t.fixes for t in added] == [("rerun.py:7",)]
+
+
+@pytest.mark.asyncio
+async def test_an_escalated_rerun_leaves_fixes_on_the_block_time_baseline(tmp_path, monkeypatch):
+    """OPEN-291: an escalating re-run judged no code, so its empty key set must
+    not replace the baseline the recovery task's `fixes` are read from."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "blocktime.py:2"})
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=DENIED, blocking=True, escalate=True)]
+    )
+    planner_calls = []
+
+    async def _fake_verify(t, c):
+        return report
+
+    async def planner(ledger, request, **kw):
+        planner_calls.append(kw)
+        ledger.add("fix the cause")
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
+    assert task.status is TaskStatus.BLOCKED
+    assert len(planner_calls) == 1
+    assert context.failure_baseline == frozenset({"old.py:1", "blocktime.py:2"})
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("blocktime.py:2",)]
 
 
 @pytest.mark.asyncio
