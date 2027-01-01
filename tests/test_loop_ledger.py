@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from rudra.loop.ledger import Ledger, TaskStatus
+from rudra.loop.ledger import Ledger, Task, TaskStatus
 from rudra.state.paths import rudra_paths
 
 
@@ -415,3 +415,17 @@ def test_fixes_and_start_failures_round_trip(tmp_path):
     older = Ledger.load(path).tasks[0]
     assert older.fixes == ()
     assert older.start_failures == ()
+
+
+def test_rechecks_round_trip_and_are_optional(tmp_path):
+    """OPEN-259 D3: every re-check of a blocked task is a line that survives
+    --continue; a ledger written before the field existed loads with none."""
+    path = tmp_path / "ledger.json"
+    task = Task(id="t1", description="x", rechecks=("first", "second"))
+    Ledger(tasks=[task]).save(path)
+    assert Ledger.load(path).tasks[0].rechecks == ("first", "second")
+    path.write_text(
+        json.dumps({"tasks": [{"id": "t1", "description": "x", "status": "pending"}]}),
+        encoding="utf-8",
+    )
+    assert Ledger.load(path).tasks[0].rechecks == ()

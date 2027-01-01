@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 
 import pytest
@@ -11,6 +12,7 @@ from rudra.loop import engine
 from rudra.loop.engine import LoopContext, Outcome, run_loop
 from rudra.loop.ledger import Ledger, TaskStatus
 from rudra.state.paths import rudra_paths
+from rudra.verify.result import DENIED, FAILED, PASSED, Finding, StageResult, VerifyReport
 
 
 @dataclass
@@ -596,3 +598,542 @@ async def test_the_stale_consult_s_task_is_given_the_failures_it_was_shown(monke
     await run_loop("build it", context=context, planner=planner)
 
     assert seen == {"a": (), "fix the tests": ("tests/test_x.py:4",)}
+
+
+# --------------------------------------------------------------------------
+# OPEN-259 D3: a blocked task is re-checked once its recovery task passes
+# --------------------------------------------------------------------------
+
+_T1_NOTE = "t1 blocked: the same failure twice"
+
+
+def _green():
+    return VerifyReport.from_stages(
+        [
+            StageResult(name="syntax", outcome=PASSED, blocking=True),
+            StageResult(name="test", outcome=PASSED, blocking=True),
+        ]
+    )
+
+
+def _red(*findings):
+    return VerifyReport.from_stages(
+        [StageResult(name="test", outcome=FAILED, blocking=True, findings=findings)]
+    )
+
+
+def _escalating():
+    return VerifyReport.from_stages(
+        [StageResult(name="test", outcome=DENIED, blocking=True, escalate=True)]
+    )
+
+
+def _gates(monkeypatch, *reports):
+    """The re-check's gate: each run returns the next report, and one more run
+    than there are reports raises, so a test also pins how many ran."""
+    remaining = list(reports)
+    monkeypatch.setattr(engine, "verify_project", lambda *a, **k: remaining.pop(0))
+
+
+def _recovery_planner(adds):
+    """Adds "a" at the first breakdown, then `adds[<blocked id>]` at each
+    blocked consult -- inside `ledger.unblocking`, so each carries `unblocks`."""
+
+    async def planner(ledger, request, *, stage, reason="initial", task=None, feedback=""):
+        if stage != "breakdown":
+            return
+        if reason == "initial":
+            ledger.add("a")
+        elif reason == "blocked":
+            for description in adds.get(task.id, ()):
+                ledger.add(description)
+
+    return planner
+
+
+def _scripted(blocked=()):
+    """A run_task that blocks the ids in `blocked` and finishes every other."""
+
+    async def fake_run_task(task, ledger, *, context):
+        task.attempts = 1
+        if task.id in blocked:
+            task.status = TaskStatus.BLOCKED
+            task.note = f"{task.id} blocked: the same failure twice"
+            return Outcome.BLOCKED
+        task.status = TaskStatus.DONE
+        task.note = f"{task.id} did its own work"
+        return Outcome.DONE
+
+    return fake_run_task
+
+
+async def _flaky_block(task, ledger, *, context):
+    """Blocks every task on a gate laya reads as flaky (RERUN_GATE)."""
+    task.attempts = 1
+    task.status = TaskStatus.BLOCKED
+    task.note = f"{task.id} blocked: connection reset"
+    task.block_gate_output = "ConnectionError: reset"
+    return Outcome.BLOCKED
+
+
+def _spy_rechecks(monkeypatch):
+    """Record every re-check as (task, trigger), in order, and run the real one."""
+    order: list[tuple[str, str]] = []
+    real = engine.recheck_blocked
+
+    async def spy(task, context, *, trigger):
+        order.append((task.id, trigger))
+        return await real(task, context, trigger=trigger)
+
+    monkeypatch.setattr(engine, "recheck_blocked", spy)
+    return order
+
+
+async def test_a_recovered_run_ends_a_success(monkeypatch, context):
+    """D3: the recovery task's DONE re-runs t1's gate, and a pass makes t1 DONE,
+    so the run can succeed (wording (d): the headline counts are unchanged)."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green())
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix the cause"]}),
+        ledger=ledger,
+    )
+
+    assert ledger.get("t2").unblocks == "t1"
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert result.success is True
+    assert result.message == "Tasks: 2 requested · 2 done · 0 blocked · 0 dropped"
+    # Saved after the re-check: nothing later in this run saves the ledger.
+    assert Ledger.load(context.paths.ledger_json).get("t1").rechecks == ("after t2: passed",)
+
+
+async def test_a_failed_recheck_leaves_the_run_failed(monkeypatch, context):
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "bad")))
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix the cause"]}),
+        ledger=ledger,
+    )
+
+    t1 = ledger.get("t1")
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == _T1_NOTE, "wording (c): a failed re-check leaves the note as it was"
+    assert result.success is False
+    assert len(t1.rechecks) == 1
+
+
+async def test_two_recovery_tasks_recheck_after_each(monkeypatch, context):
+    """A fix split over two tasks: the first one's DONE re-checks t1 and fails,
+    the second one's re-checks it again and passes."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "bad")), _green())
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix one half", "fix the other"]}),
+        ledger=ledger,
+    )
+
+    t1 = ledger.get("t1")
+    assert len(t1.rechecks) == 2
+    assert t1.rechecks == ("after t2: still failing: a.py:3", "after t3: passed")
+    assert t1.status is TaskStatus.DONE
+
+
+async def test_a_task_already_recovered_is_not_rechecked_again(monkeypatch, context):
+    """The walk stops at an `unblocks` that names a task no longer BLOCKED: one
+    gate here, and `_gates` raises on a second."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green())
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix one half", "fix the other"]}),
+        ledger=ledger,
+    )
+
+    assert ledger.get("t3").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t2: passed",)
+
+
+async def test_a_recovered_recovery_task_rechecks_its_own_blocked_task(monkeypatch, context):
+    """Call 12: t3 makes t2 DONE by re-check, so t2 is "a recovery task that
+    passes" and t1 is re-checked in turn, after t2."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix t1"], "t2": ["fix t2"]}),
+        ledger=ledger,
+    )
+
+    assert ledger.get("t3").unblocks == "t2"
+    assert order == [("t2", "t3"), ("t1", "t2")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t2: passed",)
+
+
+async def test_a_failed_recheck_ends_the_chain(monkeypatch, context):
+    """Call 12 only climbs on a pass: t2 still fails, so t1 is not re-checked."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "bad")))
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix t1"], "t2": ["fix t2"]}),
+        ledger=ledger,
+    )
+
+    assert ledger.get("t2").status is TaskStatus.BLOCKED
+    assert ledger.get("t2").rechecks == ("after t3: still failing: a.py:3",)
+    assert ledger.get("t1").status is TaskStatus.BLOCKED
+    assert ledger.get("t1").rechecks == ()
+
+
+async def test_an_escalating_recheck_does_not_stop_the_run(monkeypatch, context):
+    """Call 8: the task stays BLOCKED and the next pending task is still worked."""
+    ran: list[str] = []
+    inner = _scripted(blocked={"t1"})
+
+    async def fake_run_task(task, ledger, *, context):
+        ran.append(task.id)
+        return await inner(task, ledger, context=context)
+
+    async def planner(ledger, request, *, stage, reason="initial", task=None, feedback=""):
+        if stage != "breakdown":
+            return
+        if reason == "initial":
+            ledger.add("a")
+            ledger.add("b")
+        elif reason == "blocked":
+            ledger.add("fix the cause")
+
+    monkeypatch.setattr(engine, "run_task", fake_run_task)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _escalating())
+    ledger = Ledger()
+
+    await run_loop("build it", context=context, planner=planner, ledger=ledger)
+
+    assert ran == ["t1", "t3", "t2"]
+    assert ledger.get("t1").status is TaskStatus.BLOCKED
+    assert ledger.get("t1").rechecks == ("after t3: escalated",)
+    assert ledger.get("t2").status is TaskStatus.DONE
+
+
+async def test_a_cancel_during_the_recheck_changes_neither_task(monkeypatch, context):
+    """Call 13: not "cancelled by the user" over t2's note, which is what the
+    handler around `run_task` would write if the re-check ran inside it."""
+    reviews: list[int] = []
+
+    async def review(ctx, ledger=None):
+        reviews.append(1)
+
+    async def cancelled_gate(task, context):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", review)
+    monkeypatch.setattr(engine, "_verify", cancelled_gate)
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix the cause"]}),
+        ledger=ledger,
+    )
+
+    t1, t2 = ledger.get("t1"), ledger.get("t2")
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == _T1_NOTE
+    assert t1.rechecks == ()
+    assert t2.status is TaskStatus.DONE
+    assert t2.note == "t2 did its own work"
+    assert result.message.startswith("Cancelled")
+    assert result.success is False
+    assert reviews == [], "a cancel skips the review"
+    saved = Ledger.load(context.paths.ledger_json)
+    assert saved.get("t1").status is TaskStatus.BLOCKED
+    assert saved.get("t2").note == "t2 did its own work"
+
+
+async def test_a_cancel_up_the_chain_keeps_the_recheck_before_it(monkeypatch, context):
+    """The ledger is saved after each re-check, so a Ctrl-C during t1's keeps
+    t2's pass on disk, and leaves t1 as it was (call 13)."""
+    gates = [_green()]
+
+    async def gate_then_cancel(task, context):
+        if not gates:
+            raise asyncio.CancelledError
+        return gates.pop(0)
+
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", gate_then_cancel)
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_recovery_planner({"t1": ["fix t1"], "t2": ["fix t2"]}),
+        ledger=ledger,
+    )
+
+    assert result.message.startswith("Cancelled")
+    saved = Ledger.load(context.paths.ledger_json)
+    assert saved.get("t2").status is TaskStatus.DONE
+    assert saved.get("t2").rechecks == ("after t3: passed",)
+    assert saved.get("t1").status is TaskStatus.BLOCKED
+    assert saved.get("t1").note == _T1_NOTE
+    assert saved.get("t1").rechecks == ()
+
+
+async def test_an_ordinary_done_task_triggers_no_recheck(monkeypatch, context):
+    calls: list[str] = []
+
+    async def recheck(task, context, *, trigger):
+        calls.append(task.id)
+        return True
+
+    monkeypatch.setattr(engine, "recheck_blocked", recheck)
+    monkeypatch.setattr(engine, "run_task", _scripted())
+    monkeypatch.setattr(engine, "review_once", _noop)
+
+    result = await run_loop("build it", context=context, planner=_recovery_planner({}))
+
+    assert calls == []
+    assert result.success is True
+
+
+async def test_a_resumed_recheck_uses_the_saved_start_failures(monkeypatch, context):
+    """`--continue` starts with no baseline, so t1 is judged by the
+    `start_failures` its ledger kept: `old.py:1` was failing before it began."""
+    ledger = Ledger()
+    blocked = ledger.add("a")
+    blocked.status = TaskStatus.BLOCKED
+    blocked.note = _T1_NOTE
+    blocked.start_failures = ("old.py:1",)
+    with ledger.unblocking("t1"):
+        ledger.add("fix the cause")
+    ledger.save(context.paths.ledger_json, request="build it")
+    resumed = Ledger.load(context.paths.ledger_json)
+    assert resumed.get("t1").start_failures == ("old.py:1",)
+    assert resumed.get("t2").unblocks == "t1"
+    assert context.failure_baseline == frozenset()
+    monkeypatch.setattr(engine, "run_task", _scripted())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("old.py", 1, "old")))
+
+    await engine.work("build it", context=context, planner=_recovery_planner({}), ledger=resumed)
+
+    assert resumed.get("t1").status is TaskStatus.DONE
+    assert resumed.get("t1").rechecks == ("after t2: passed except for inherited: old.py:1",)
+
+
+async def test_a_task_laya_recovers_rechecks_the_task_it_unblocks(monkeypatch, context):
+    """laya's re-run makes t2 DONE inside `recover_or_consult`, which also makes
+    it "a recovery task that passes" (call 12), so t1 is re-checked after it."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    first = ledger.add("a")
+    first.status = TaskStatus.BLOCKED
+    first.note = _T1_NOTE
+    with ledger.unblocking("t1"):
+        ledger.add("fix the cause")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    reasons: list[str] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        reasons.append(reason)
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+
+    await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert order == [("t2", engine.LAYA_RERUN), ("t1", "t2")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t2: passed",)
+    assert "blocked" not in reasons, "laya's recovery skipped the planner"
+
+
+async def test_a_cancel_during_the_recheck_after_laya_s_recovery_is_a_cancel(monkeypatch, context):
+    """Call 13 on the second route: laya's re-run makes t2 DONE, then a Ctrl-C
+    during t1's re-check leaves both as they were and ends the run as a cancel."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    first = ledger.add("a")
+    first.status = TaskStatus.BLOCKED
+    first.note = _T1_NOTE
+    with ledger.unblocking("t1"):
+        ledger.add("fix the cause")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    gates = [_green()]
+
+    async def gate_then_cancel(task, context):
+        if not gates:
+            raise asyncio.CancelledError
+        return gates.pop(0)
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        return None
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", gate_then_cancel)
+
+    result = await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert result.message.startswith("Cancelled")
+    t1, t2 = ledger.get("t1"), ledger.get("t2")
+    assert t2.status is TaskStatus.DONE
+    assert t2.note == "recovered: the gate passed on re-run (transient/environment failure)"
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == _T1_NOTE
+    assert t1.rechecks == ()
+
+
+async def test_a_cancel_during_laya_s_own_recheck_escapes_work_unchanged(monkeypatch, context):
+    """The other route: a Ctrl-C during laya's re-run inside
+    `recover_or_consult` is not caught by work(). It reaches the CLI, which ends
+    the run as a cancel (tests/test_cli_cancel.py). The task is unchanged,
+    because `recheck_blocked` awaits the gate before changing anything."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    ledger.add("a")
+    ledger.add("b")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+
+    async def cancelled_gate(task, context):
+        raise asyncio.CancelledError
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        return None
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", cancelled_gate)
+
+    with pytest.raises(asyncio.CancelledError):
+        await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    t1 = ledger.get("t1")
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == "t1 blocked: connection reset"
+    assert t1.rechecks == ()
+    assert all("cancelled by the user" not in task.note for task in ledger.tasks)
+    saved = Ledger.load(context.paths.ledger_json).get("t1")
+    assert (saved.status, saved.note, saved.rechecks) == (
+        TaskStatus.BLOCKED,
+        "t1 blocked: connection reset",
+        (),
+    )
+
+
+async def test_laya_s_recheck_is_on_disk_before_the_next_consult(monkeypatch, context):
+    """CLAUDE.md §8a shape 2: laya's re-run appends to `rechecks` inside
+    `recover_or_consult`, and `work()` saves the ledger as soon as it returns."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    ledger.add("a")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    on_disk: list[tuple[str, tuple[str, ...]]] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        saved = Ledger.load(context.paths.ledger_json)
+        on_disk.append((reason, saved.get("t1").rechecks))
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green())
+
+    await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert on_disk == [("ledger_empty", ("after laya's re-run: passed",))]
+
+
+async def test_a_failed_laya_recheck_is_on_disk_before_the_blocked_consult(monkeypatch, context):
+    """OPEN-294: a failed re-check goes straight on to the planner, inside
+    `recover_or_consult`. A Ctrl-C or kill during that consult must not lose the
+    `rechecks` line that `run.rechecks` already counted (CLAUDE.md §8a shape 2)."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    ledger.add("a")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    on_disk: list[tuple[str, ...]] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        if reason == "blocked":
+            on_disk.append(Ledger.load(context.paths.ledger_json).get("t1").rechecks)
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "reset")))
+
+    await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert on_disk == [("after laya's re-run: still failing: a.py:3",)]
+
+
+async def test_a_ledger_that_cannot_be_saved_does_not_stop_the_blocked_consult(
+    monkeypatch, context
+):
+    """CLAUDE.md §8a: bookkeeping never ends a run. The save before the consult
+    swallows its own failure."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    task = ledger.add("a")
+    await _flaky_block(task, ledger, context=context)
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    reasons: list[str] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        reasons.append(reason)
+
+    def full_disk(self, path, request=None):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(Ledger, "save", full_disk)
+    _gates(monkeypatch, _red())
+
+    await engine.recover_or_consult(
+        task, ledger, "build it", context=context, planner=planner, can_rerun=True
+    )
+
+    assert reasons == ["blocked"]

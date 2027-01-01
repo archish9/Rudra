@@ -800,3 +800,18 @@ def test_fixes_still_failing_is_written_in_the_run_block():
     run = usage.as_log(wall_now=usage.started_wall, mono_now=usage.started_mono)["run"]
 
     assert run["fixes_still_failing"] == 2
+
+
+def test_rechecks_are_written_in_the_run_block():
+    """OPEN-259 D3: a re-check of a blocked task is the loop's judgement, not
+    any role's, so both counts are in the run block."""
+    usage = RunUsage()
+    usage.record_recheck(passed=False)
+    usage.record_recheck(passed=True)
+
+    run = usage.as_log(wall_now=usage.started_wall, mono_now=usage.started_mono)["run"]
+
+    assert run["rechecks"] == 2
+    assert run["rechecks_passed"] == 1
+    assert RunUsage().as_log()["run"]["rechecks"] == 0
+    assert RunUsage().as_log()["run"]["rechecks_passed"] == 0

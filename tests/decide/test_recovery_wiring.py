@@ -16,7 +16,7 @@ from rudra.decide.engine import Decision
 from rudra.loop import engine as engine_mod
 from rudra.loop.engine import recover_or_consult
 from rudra.loop.ledger import Ledger, Task, TaskStatus
-from rudra.verify.result import FAILED, Finding, StageResult, VerifyReport
+from rudra.verify.result import DENIED, FAILED, Finding, StageResult, VerifyReport
 
 
 class _FakeEngine:
@@ -222,6 +222,55 @@ async def test_flaky_rerun_still_failing_falls_back_to_planner(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_laya_s_rerun_passes_over_failures_older_than_the_task(tmp_path, monkeypatch):
+    """OPEN-259 D3, "One rule for both": the re-run is judged against what the
+    blocked task began with, not by a fully green gate."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    planner = _Planner()
+    findings = (Finding("old.py", 1, "x"),)
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=FAILED, blocking=True, findings=findings)]
+    )
+
+    async def _fake_verify(t, c):
+        return report
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    monkeypatch.setattr(engine_mod, "_on_task_done", lambda *a, **k: None)
+    await recover_or_consult(
+        task, ledger, "r", context=_ctx(eng, tmp_path), planner=planner, can_rerun=True
+    )
+    assert task.status is TaskStatus.DONE
+    assert planner.calls == []
+    assert task.note.startswith(
+        "recovered: the gate passed on re-run (transient/environment failure), "
+        "except for 1 failure(s)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_laya_s_rerun_is_recorded_as_a_recheck(tmp_path, monkeypatch):
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(block_gate_output="ConnectionError: reset")
+
+    class _Report:
+        passed = True
+
+    async def _fake_verify(t, c):
+        return _Report()
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    monkeypatch.setattr(engine_mod, "_on_task_done", lambda *a, **k: None)
+    await recover_or_consult(
+        task, ledger, "r", context=_ctx(eng, tmp_path), planner=_Planner(), can_rerun=True
+    )
+    assert task.rechecks == ("after laya's re-run: passed",)
+
+
+@pytest.mark.asyncio
 async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path, monkeypatch):
     """OPEN-259 D1: the RERUN_GATE re-run replaces the baseline, so `fixes` is
     read from the re-run's keys, not from the block-time ones."""
@@ -246,6 +295,37 @@ async def test_a_recovery_task_answers_for_what_the_re_run_left_failing(tmp_path
     await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
     added = [t for t in ledger.tasks if t.unblocks == "t1"]
     assert [t.fixes for t in added] == [("rerun.py:7",)]
+
+
+@pytest.mark.asyncio
+async def test_an_escalated_rerun_leaves_fixes_on_the_block_time_baseline(tmp_path, monkeypatch):
+    """OPEN-291: an escalating re-run judged no code, so its empty key set must
+    not replace the baseline the recovery task's `fixes` are read from."""
+    eng = _FakeEngine(_choice("flaky_or_environment"))
+    ledger, task = _blocked_ledger(
+        block_gate_output="ConnectionError: reset", start_failures=("old.py:1",)
+    )
+    context = _ctx(eng, tmp_path)
+    context.failure_baseline = frozenset({"old.py:1", "blocktime.py:2"})
+    report = VerifyReport.from_stages(
+        [StageResult(name="test", outcome=DENIED, blocking=True, escalate=True)]
+    )
+    planner_calls = []
+
+    async def _fake_verify(t, c):
+        return report
+
+    async def planner(ledger, request, **kw):
+        planner_calls.append(kw)
+        ledger.add("fix the cause")
+
+    monkeypatch.setattr(engine_mod, "_verify", _fake_verify)
+    await recover_or_consult(task, ledger, "r", context=context, planner=planner, can_rerun=True)
+    assert task.status is TaskStatus.BLOCKED
+    assert len(planner_calls) == 1
+    assert context.failure_baseline == frozenset({"old.py:1", "blocktime.py:2"})
+    added = [t for t in ledger.tasks if t.unblocks == "t1"]
+    assert [t.fixes for t in added] == [("blocktime.py:2",)]
 
 
 @pytest.mark.asyncio

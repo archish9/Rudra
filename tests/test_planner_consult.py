@@ -171,7 +171,8 @@ async def test_a_block_says_the_work_stays_and_asks_for_the_cause(captured):
 
 async def test_the_blocked_consult_says_what_its_task_will_be_held_to(captured):
     """OPEN-259 D1. A recovery task is judged by the failures it was added to
-    fix, and the planner was never told so. The sentence names the bar."""
+    fix, and the planner was never told so. The sentence names the bar. D3: it
+    also says Rudra re-runs the blocked task's gate afterwards."""
     ledger = Ledger()
     task = ledger.add("write the parser")
     task.status = TaskStatus.BLOCKED
@@ -190,8 +191,10 @@ async def test_the_blocked_consult_says_what_its_task_will_be_held_to(captured):
     )
 
     message = captured[0]["message"]
-    assert BLOCKED_TASK_BAR in message
-    assert message.index(BLOCKED_RECOVERY) < message.index(BLOCKED_TASK_BAR)
+    bar = BLOCKED_TASK_BAR.format(task_id=task.id)
+    assert bar in message
+    assert "Rudra then re-runs t1's gate" in message
+    assert message.index(BLOCKED_RECOVERY) < message.index(bar)
 
 
 async def test_the_breakdown_prompt_does_not_ask_for_a_different_approach():

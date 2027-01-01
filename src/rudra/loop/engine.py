@@ -872,6 +872,17 @@ EMPTY_ATTEMPT_NOTICE = "empty-attempt"
 FIXES_STILL_FAILING_NOTICE = "fixes-still-failing"
 
 
+# What `recheck_blocked` is told triggered it when the trigger is laya's gate
+# re-run rather than a recovery task's id (OPEN-259 D3).
+LAYA_RERUN = "laya's re-run"
+
+
+# The NOTICE a re-check of a BLOCKED task is recorded under (OPEN-259 D3).
+# Spelled once, for 8a's grep. Paired with usage.json's run-level `rechecks`
+# and `rechecks_passed` counters.
+RECHECK_NOTICE = "recheck"
+
+
 # The NOTICE a run whose breakdown stage declared no task is recorded under
 # (OPEN-189). Spelled once, for 8a's grep -- the maintainer greps this to find
 # the 46-minute, zero-task, no-provider-error loss the fix converts to a retry.
@@ -1131,8 +1142,8 @@ def _supersede_upgrade(context: LoopContext, task: Task, *, upgrade_proven: bool
 
 
 def _on_task_done(context: LoopContext, task: Task, *, verdict: Any) -> None:
-    """Everything a DONE task writes to memory. The one copy both DONE
-    returns in `run_task` call."""
+    """Everything a DONE task writes to memory. The one copy both DONE writes
+    call: `run_task`'s and `recheck_blocked`'s."""
     record_task_in_memory(context.paths, task)
     record_task_memory(context, task)
     proven = verdict is PASSED and dependency_manifest_touched(task.files_touched) is not None
@@ -1176,8 +1187,10 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     DONE is written in two places. Here, after an attempt that changed a file,
     on a gate that passed or failed only on what was failing before the task
     began and is not among the failures it was added to fix (`task.fixes`,
-    OPEN-259 D1). And in `recover_or_consult`, when laya's gate re-run passes
-    on a BLOCKED task.
+    OPEN-259 D1). And in `recheck_blocked`, when a BLOCKED task's re-checked
+    gate is judged the same way (OPEN-259 D3). laya's gate re-run, in
+    `recover_or_consult`, calls it; so does `work()`, once a recovery task is
+    DONE, cascading up the `unblocks` chain (`_recheck_unblocked`).
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1698,6 +1711,107 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     return outcome
 
 
+async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> bool:
+    """Run a BLOCKED task's own gate once more; True when it is now DONE.
+
+    OPEN-259 D3, and the owner's "One rule for both": the re-check after a
+    recovery task and laya's RERUN_GATE judge the task here, against what it
+    began with minus its `fixes`. `trigger` is the recovery task's id, or
+    `LAYA_RERUN`.
+
+    A gate that escalates leaves the task BLOCKED and does not stop the run
+    (call 8). It also leaves the baseline alone: it did not judge the code, so
+    its empty key set would read as "nothing is failing" (OPEN-291). Every
+    other gate replaces the baseline, before any return, because
+    `recover_or_consult` reads it after a failed re-check. A failed re-check
+    leaves `note` as it was; `rechecks` and the NOTICE record it.
+
+    Cascading up the `unblocks` chain (call 12) and saving the ledger are left
+    to the callers: `_recheck_unblocked` cascades and saves after each
+    re-check. On laya's route `recover_or_consult` saves a failed one before it
+    consults, and `work()` saves as soon as `recover_or_consult` returns.
+    """
+    report = await _verify(task, context)
+    left = sorted(failure_keys(report))
+    if getattr(report, "escalate", False):
+        # The baseline stays as it was: this gate judged nothing (OPEN-291).
+        verdict = "escalated"
+        entry = f"after {trigger}: escalated"
+    else:
+        context.failure_baseline = frozenset(left)
+        inherited = frozenset(task.start_failures) - frozenset(task.fixes)
+        verdict = verdict_for(report, inherited=inherited)
+        if verdict == PASSED:
+            entry = f"after {trigger}: passed"
+        elif verdict == INHERITED:
+            entry = f"after {trigger}: passed except for inherited: {', '.join(left)}"
+        else:
+            entry = f"after {trigger}: still failing"
+            if left:
+                entry += f": {', '.join(left)}"
+    passed = verdict in (PASSED, INHERITED)
+    task.rechecks = (*task.rechecks, entry)
+
+    try:
+        usage = getattr(context, "usage", None)
+        if usage is not None:
+            usage.record_recheck(passed)
+        trace = getattr(getattr(context, "subagents", None), "trace", None)
+        if trace is not None:
+            listed = "".join(f"\n  {key}" for key in left)
+            trace.notice(
+                f"{task.id} re-checked after {trigger}: {verdict}{listed}",
+                role="rudra",
+                name=RECHECK_NOTICE,
+            )
+    except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+        _LOG.debug("re-check not announced", exc_info=True)
+
+    if not passed:
+        return False
+
+    older = ""
+    if left:
+        listed = "".join(f"\n  {key}" for key in left)
+        older = f", except for {len(left)} failure(s) that were failing before it began:{listed}"
+    if trigger == LAYA_RERUN:
+        note = f"recovered: the gate passed on re-run (transient/environment failure){older}"
+    else:
+        # Read before the note is replaced.
+        old = task.note.split("\n", 1)[0]
+        ending = older or "."
+        note = f"recovered by {trigger}: its own gate now passes{ending}"
+        note += f"\n\nIt had been blocked: {old}"
+    task.status = TaskStatus.DONE
+    task.note = note
+    _on_task_done(context, task, verdict=verdict)
+    return True
+
+
+async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -> None:
+    """Re-check the BLOCKED task `done` was added to unblock, then on up the chain.
+
+    OPEN-259 D3 and call 12: a recovery task that becomes DONE by re-check is
+    "a recovery task that passes", so the task it unblocks is re-checked in
+    turn. The walk stops at the first failed re-check, or at an `unblocks`
+    that names no BLOCKED task; each step it climbs past turned one BLOCKED
+    task DONE. The ledger is saved after each re-check (CLAUDE.md §8a shape 2).
+
+    A `CancelledError` goes through to `work()`, which ends the run as a cancel
+    and writes nothing to either task (call 13).
+    """
+    current = done
+    while current.unblocks:
+        blocked = ledger.get(current.unblocks)
+        if blocked is None or blocked.status is not TaskStatus.BLOCKED:
+            break
+        passed = await recheck_blocked(blocked, context, trigger=current.id)
+        ledger.save(context.paths.ledger_json)
+        if not passed:
+            break
+        current = blocked
+
+
 async def recover_or_consult(
     task: Task,
     ledger: Ledger,
@@ -1721,6 +1835,10 @@ async def recover_or_consult(
     tree (serial ``work()``); the parallel path's worktree is removed before the
     consult, so RERUN_GATE there degrades to a re-consult.
 
+    RERUN_GATE goes through `recheck_blocked`, which judges the gate against
+    what the blocked task began with (``start_failures - fixes``), not by a
+    fully green one (OPEN-259 D3, the owner's "One rule for both").
+
     Mutates the ledger/task. Everything it adds is worked NEXT, inside the one
     ``ledger.unblocking(task.id)`` window the planner path already used
     (OPEN-158), so the recovery task carries ``unblocks`` and is inserted ahead
@@ -1738,24 +1856,26 @@ async def recover_or_consult(
                 packages=task.block_packages,
             )
         if action is RecoveryAction.RERUN_GATE and can_rerun:
-            report = await _verify(task, context)
-            # The gate just ran: update what the NEXT task inherits, exactly as
-            # run_task does after any gate, so a now-green suite is not carried
-            # forward as a stale red baseline.
-            context.failure_baseline = failure_keys(report)
-            if getattr(report, "passed", False):
-                task.status = TaskStatus.DONE
-                task.note = "recovered: the gate passed on re-run (transient/environment failure)"
-                _on_task_done(context, task, verdict=PASSED)
+            if await recheck_blocked(task, context, trigger=LAYA_RERUN):
                 return
-            # Still failing: re-running again will not help -> re-consult below.
+            # The failed re-check's `rechecks` line goes to disk before the
+            # consult, which a Ctrl-C or kill may never return from (OPEN-294,
+            # CLAUDE.md §8a shape 2).
+            ledger_json = getattr(getattr(context, "paths", None), "ledger_json", None)
+            if ledger_json is not None:
+                try:
+                    ledger.save(ledger_json)
+                except Exception:  # noqa: BLE001 -- bookkeeping may never end a run
+                    _LOG.debug("failed re-check not saved", exc_info=True)
+            # Still failing (or escalated): re-running again will not help, so
+            # re-consult below.
         # OPEN-259 D1 (2026-12-31): whatever is added here answers for everything
         # failing now that the blocked task did not inherit. Inherited is what
         # was failing when it began, minus its `fixes`, so a blocked recovery
         # task hands on what it was added to fix and left red (OPEN-287). Read
-        # after the re-run above, which replaces the baseline. Its own `if`
-        # rather than an `elif` only so this can sit between them: the two
-        # actions exclude each other.
+        # after the re-run above, which replaces the baseline unless its gate
+        # escalated (OPEN-291). Its own `if` rather than an `elif` only so this
+        # can sit between them: the two actions exclude each other.
         baseline = getattr(context, "failure_baseline", frozenset())
         inherited = frozenset(task.start_failures) - frozenset(task.fixes)
         own = frozenset(baseline) - inherited
@@ -2639,6 +2759,17 @@ async def work(
     three re-consults that have a ledger to fall back on: a provider error
     here ends the run and `--continue` picks the pending tasks up. See
     plan() for why, and OPEN-83 for what the alternative would cost.
+
+    A recovery task that ends DONE re-checks the BLOCKED task it unblocks,
+    and on up the `unblocks` chain while each re-check passes (OPEN-259 D3,
+    call 12): after `run_task` returns DONE, and after laya's re-run makes a
+    blocked task DONE in `recover_or_consult`. An escalating re-check leaves
+    its task BLOCKED and the run goes on (call 8). A Ctrl-C during one of the
+    chain's re-checks changes neither task and ends the run as a cancel here
+    (call 13). One during laya's own re-run is not caught here: it reaches the
+    CLI, which ends the run as a cancel, and the task is unchanged because
+    `recheck_blocked` awaits the gate before changing anything. The parallel
+    loop re-checks nothing (loop/parallel.py).
     """
     # The one fork (Task 9a). When the endpoint allows a batch, the project
     # is a clean repo, and the worktree factories are wired (Task 9b), the
@@ -2741,6 +2872,15 @@ async def work(
             break
         ledger.save(context.paths.ledger_json)
 
+        if outcome is Outcome.DONE:
+            # OPEN-259 D3: a recovery task that passes re-checks the task it
+            # unblocks. Outside the `try` above, so a Ctrl-C here writes
+            # "cancelled by the user" over neither task (call 13).
+            try:
+                await _recheck_unblocked(task, ledger, context)
+            except asyncio.CancelledError:
+                cancelled = True
+                break
         if outcome is Outcome.STOP_RUN:
             context.console.print(
                 f"\n[bold red]Run stopped early.[/bold red] [dim]{task.note}[/dim]"
@@ -2769,6 +2909,18 @@ async def work(
             await recover_or_consult(
                 task, ledger, request, context=context, planner=planner, can_rerun=True
             )
+            # laya's re-run appends to `rechecks` in there. A passing one is on
+            # disk now, not at the next save (CLAUDE.md §8a shape 2); a failed
+            # one was saved in there too, before its consult (OPEN-294).
+            ledger.save(context.paths.ledger_json)
+            if task.status is TaskStatus.DONE:
+                # laya's re-run made it DONE, which makes it a recovery task
+                # that passes too (call 12), when it has `unblocks`.
+                try:
+                    await _recheck_unblocked(task, ledger, context)
+                except asyncio.CancelledError:
+                    cancelled = True
+                    break
 
     run_usage = getattr(context, "usage", None)
 

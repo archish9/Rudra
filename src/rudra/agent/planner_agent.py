@@ -78,9 +78,13 @@ from rudra.trace.stream import StreamState, is_rudra_refusal, message_is_error
 logger = logging.getLogger(__name__)
 
 # OPEN-259 D1, owner 2026-12-30: a consult's new task is held to the failures
-# it was added to fix. BLOCKED_TASK_BAR is the blocked consult's sentence; session
-# 1d extends it. STALE_TASK_BAR is the stale-failures consult's sentence.
-BLOCKED_TASK_BAR = "A task you add here is done only when the failures above are gone."
+# it was added to fix. BLOCKED_TASK_BAR is the blocked consult's sentence, and it
+# says the blocked task is re-checked (OPEN-259 D3): format it with that task's
+# id as `task_id`. STALE_TASK_BAR is the stale-failures consult's sentence.
+BLOCKED_TASK_BAR = (
+    "A task you add here is done only when the failures above are gone; "
+    "Rudra then re-runs {task_id}'s gate, and {task_id} is done if it passes."
+)
 STALE_TASK_BAR = "A task you add here is done only when these failures are gone."
 
 _COMMON_HEADER = """You are a senior software architect and planning agent for Rudra.
@@ -1475,7 +1479,8 @@ def _reconsult_message(
             f"Task {task.id} ({task.description}) failed and was given up on:\n\n"
             f"{task.note}\n\n"
             f"{task.id} is already recorded as blocked; it cannot be dropped or "
-            f"retried. {BLOCKED_RECOVERY} {BLOCKED_TASK_BAR} If this blocker also makes other tasks "
+            f"retried. {BLOCKED_RECOVERY} {BLOCKED_TASK_BAR.format(task_id=task.id)} "
+            "If this blocker also makes other tasks "
             "pointless, drop_task those -- they must still be pending. If neither "
             "applies, reply DONE and stop."
         )
