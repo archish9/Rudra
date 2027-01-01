@@ -796,11 +796,14 @@ too: `_permission_notice(cfg, grants)` appends `auto-accept on for this session`
    gate once and judges the blocked task against `start_failures − fixes`, and
    laya's RERUN_GATE calls it too. `work()` re-checks after a recovery task is
    `DONE`, and after laya's re-run makes a task `DONE`, then up the `unblocks`
-   chain while each passes, saving the ledger after each. An escalating gate
-   leaves the task `BLOCKED`, does not stop the run and does not replace the
-   baseline (OPEN-291). A failed re-check leaves `note` as it was. A Ctrl-C
-   during one changes neither task and ends the run as a cancel. The parallel
-   loop re-checks nothing (OPEN-274, held with OPEN-251).
+   chain while each passes, saving the ledger after each. A task the
+   stale-failures consult adds, told from a recovery task by having `fixes` and
+   no `unblocks`, re-checks every task still `BLOCKED` when it passes, each at
+   most once (OPEN-296). An escalating gate leaves the task `BLOCKED`, does not
+   stop the run and does not replace the baseline (OPEN-291). A failed re-check
+   leaves `note` as it was. A Ctrl-C during one changes neither task and ends
+   the run as a cancel. The parallel loop re-checks nothing (OPEN-274, held with
+   OPEN-251).
 8. Reviewer runs once at the end, advisory, printed, gating nothing. **It is shown the files the run touched, and told which tool suits which file:** `git_diff` for one that existed before the run, `read_file` for one the run created. The claim is pinned against `git_tools.py::_untracked_note`'s own source rather than restated.
 
 **The split that makes this work:** the model decides what work exists; Python
