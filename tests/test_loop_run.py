@@ -1137,3 +1137,289 @@ async def test_a_ledger_that_cannot_be_saved_does_not_stop_the_blocked_consult(
     )
 
     assert reasons == ["blocked"]
+
+
+# --------------------------------------------------------------------------
+# OPEN-296: a task the stale-failures consult adds re-checks every BLOCKED task
+# --------------------------------------------------------------------------
+
+_STALE = frozenset({"tests/test_x.py:4"})
+
+
+def _stale_planner(*, initial=("a",), blocked=None, stale=("fix the stale failures",)):
+    """Adds `initial` at the first breakdown, `blocked[<blocked id>]` at each
+    blocked consult (inside `ledger.unblocking`, so each carries `unblocks`), and
+    `stale` at the stale-failures consult (inside `ledger.fixing` alone, so each
+    carries `fixes` and no `unblocks`). Adds nothing at any other consult."""
+    blocked = blocked or {}
+
+    async def planner(ledger, request, *, stage, reason="initial", task=None, feedback=""):
+        if stage != "breakdown":
+            return
+        if reason == "initial":
+            for description in initial:
+                ledger.add(description)
+        elif reason == "blocked":
+            for description in blocked.get(task.id, ()):
+                ledger.add(description)
+        elif reason == "stale_failures":
+            for description in stale:
+                ledger.add(description)
+
+    return planner
+
+
+async def test_a_task_the_stale_consult_adds_rechecks_the_blocked_task(monkeypatch, context):
+    """OPEN-296, 1c's shape: t1's blocked consult adds nothing, the
+    stale-failures consult adds t2, and t2's DONE re-checks t1 with the same
+    `recheck_blocked` and the approved note, so the run succeeds."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green())
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop("build it", context=context, planner=_stale_planner(), ledger=ledger)
+
+    t1, t2 = ledger.get("t1"), ledger.get("t2")
+    assert t2.fixes == tuple(sorted(_STALE))
+    assert t2.unblocks == ""
+    assert t2.status is TaskStatus.DONE
+    assert t1.status is TaskStatus.DONE
+    assert t1.rechecks == ("after t2: passed",)
+    assert t1.note.startswith("recovered by t2: its own gate now passes.")
+    assert result.success is True
+    # Saved after the re-check: nothing later in this run saves the ledger.
+    assert Ledger.load(context.paths.ledger_json).get("t1").rechecks == ("after t2: passed",)
+
+
+async def test_the_stale_consult_s_task_rechecks_every_blocked_task_in_order(monkeypatch, context):
+    """Call 2: every task still BLOCKED, in ledger order, one gate each (`_gates`
+    raises on a third). A failed re-check leaves its note as it was."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green(), _red(Finding("a.py", 3, "bad")))
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it", context=context, planner=_stale_planner(initial=("a", "b")), ledger=ledger
+    )
+
+    assert order == [("t1", "t3"), ("t2", "t3")]
+    t1, t2 = ledger.get("t1"), ledger.get("t2")
+    assert t1.status is TaskStatus.DONE
+    assert t2.status is TaskStatus.BLOCKED
+    assert t2.rechecks == ("after t3: still failing: a.py:3",)
+    assert t2.note == "t2 blocked: the same failure twice"
+    assert result.success is False
+
+
+async def test_an_escalating_recheck_in_the_sweep_does_not_stop_the_run(monkeypatch, context):
+    """Call 8 on the sweep: t1's escalated re-check leaves it BLOCKED, the sweep
+    moves on to t2, and the next pending task, t4, is still worked. t4 is a
+    stale-consult task too, so it sweeps again, over t1 alone: t2 is DONE."""
+    ran: list[str] = []
+    inner = _scripted(blocked={"t1", "t2"})
+
+    async def fake_run_task(task, ledger, *, context):
+        ran.append(task.id)
+        return await inner(task, ledger, context=context)
+
+    monkeypatch.setattr(engine, "run_task", fake_run_task)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _escalating(), _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(initial=("a", "b"), stale=("fix one half", "fix the other")),
+        ledger=ledger,
+    )
+
+    assert ran == ["t1", "t2", "t3", "t4"]
+    assert order == [("t1", "t3"), ("t2", "t3"), ("t1", "t4")]
+    assert ledger.get("t1").rechecks == ("after t3: escalated", "after t4: passed")
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert result.success is True
+
+
+async def test_a_sweep_pass_walks_on_up_its_chain(monkeypatch, context):
+    """Calls 3 and 12: the sweep re-checks t1 and t2 in ledger order. t1 still
+    fails and the sweep moves on; t2, t1's recovery task, passes, so the task it
+    unblocks, t1, is re-checked again after it and passes."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("a.py", 3, "bad")), _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(blocked={"t1": ["fix t1"]}),
+        ledger=ledger,
+    )
+
+    # Ledger.add inserts t2 ahead of the first PENDING task (none), and appends
+    # t3, which no `unblocking` surrounds.
+    assert [task.id for task in ledger.tasks] == ["t1", "t2", "t3"]
+    assert ledger.get("t2").unblocks == "t1"
+    assert ledger.get("t3").unblocks == ""
+    assert order == [("t1", "t3"), ("t2", "t3"), ("t1", "t2")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t2").rechecks == ("after t3: passed",)
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t3: still failing: a.py:3", "after t2: passed")
+    assert result.success is True
+
+
+async def test_a_recovery_task_with_unblocks_does_not_sweep(monkeypatch, context):
+    """Call 5: t3 carries `fixes` too (the blocked consult adds inside
+    `ledger.fixing`), but it has `unblocks`, so it walks only its own chain and
+    t2, BLOCKED beside it, is not re-checked. One gate: `_gates` raises on a
+    second."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green())
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(blocked={"t1": ["fix one half", "fix the other"]}),
+        ledger=ledger,
+    )
+
+    t3 = ledger.get("t3")
+    assert t3.unblocks == "t1"
+    assert t3.fixes == tuple(sorted(_STALE))
+    assert order == [("t1", "t3")]
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t2").status is TaskStatus.BLOCKED
+    assert ledger.get("t2").rechecks == ()
+
+
+async def test_a_cancel_during_the_sweep_changes_no_task(monkeypatch, context):
+    """Call 13 on the sweep: a Ctrl-C during t1's re-check writes "cancelled by
+    the user" over neither task and ends the run as a cancel."""
+
+    async def cancelled_gate(task, context):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    monkeypatch.setattr(engine, "_verify", cancelled_gate)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop("build it", context=context, planner=_stale_planner(), ledger=ledger)
+
+    t1, t2 = ledger.get("t1"), ledger.get("t2")
+    assert (t2.fixes, t2.unblocks) == (tuple(sorted(_STALE)), "")
+    assert t1.status is TaskStatus.BLOCKED
+    assert t1.note == _T1_NOTE
+    assert t1.rechecks == ()
+    assert t2.status is TaskStatus.DONE
+    assert t2.note == "t2 did its own work"
+    assert result.message.startswith("Cancelled")
+    saved = Ledger.load(context.paths.ledger_json)
+    assert saved.get("t1").status is TaskStatus.BLOCKED
+    assert saved.get("t1").rechecks == ()
+    assert saved.get("t2").note == "t2 did its own work"
+
+
+async def test_a_resumed_stale_task_sweeps(monkeypatch, context):
+    """`--continue`: the stale-consult task's shape (`fixes`, no `unblocks`) is
+    read back from ledger.json, so it sweeps in a fresh process too, and t1 is
+    judged by the `start_failures` its ledger kept."""
+    ledger = Ledger()
+    blocked = ledger.add("a")
+    blocked.status = TaskStatus.BLOCKED
+    blocked.note = _T1_NOTE
+    blocked.start_failures = ("old.py:1",)
+    with ledger.fixing({"old.py:1"}):
+        ledger.add("fix the stale failures")
+    ledger.save(context.paths.ledger_json, request="build it")
+    resumed = Ledger.load(context.paths.ledger_json)
+    assert resumed.get("t2").fixes == ("old.py:1",)
+    assert resumed.get("t2").unblocks == ""
+    assert resumed.get("t2").status is TaskStatus.PENDING
+    assert context.failure_baseline == frozenset()
+    monkeypatch.setattr(engine, "run_task", _scripted())
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _red(Finding("old.py", 1, "old")))
+
+    await engine.work("build it", context=context, planner=_recovery_planner({}), ledger=resumed)
+
+    assert resumed.get("t1").status is TaskStatus.DONE
+    assert resumed.get("t1").rechecks == ("after t2: passed except for inherited: old.py:1",)
+
+
+async def test_a_stale_task_done_by_a_recheck_sweeps_too(monkeypatch, context):
+    """Call 4: t2, the stale-consult task, blocks; its recovery task t3 passes and
+    re-checks it; t2 passes, so it is a task the stale-failures consult added
+    that went DONE, and it re-checks every task still BLOCKED: t1."""
+    monkeypatch.setattr(engine, "run_task", _scripted(blocked={"t1", "t2"}))
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+    context.failure_baseline = _STALE
+    ledger = Ledger()
+
+    result = await run_loop(
+        "build it",
+        context=context,
+        planner=_stale_planner(blocked={"t2": ["fix t2"]}),
+        ledger=ledger,
+    )
+
+    assert (ledger.get("t2").fixes, ledger.get("t2").unblocks) == (tuple(sorted(_STALE)), "")
+    assert ledger.get("t3").unblocks == "t2"
+    assert order == [("t2", "t3"), ("t1", "t2")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t2: passed",)
+    assert ledger.get("t1").note.startswith("recovered by t2: its own gate now passes.")
+    assert result.success is True
+
+
+async def test_a_stale_task_laya_recovers_rechecks_every_blocked_task(monkeypatch, context):
+    """The second call site in work(): laya's re-run makes t2, a stale-consult
+    task, DONE inside `recover_or_consult`, so it re-checks every task still
+    BLOCKED (OPEN-296), as a recovery task laya makes DONE walks its chain."""
+    from tests.decide.test_recovery_wiring import _choice, _FakeEngine
+
+    ledger = Ledger()
+    first = ledger.add("a")
+    first.status = TaskStatus.BLOCKED
+    first.note = _T1_NOTE
+    with ledger.fixing(_STALE):
+        ledger.add("fix the stale failures")
+    context.decide = _FakeEngine(_choice("flaky_or_environment"))
+    reasons: list[str] = []
+
+    async def planner(ledger, request, *, stage, reason, task=None, feedback=""):
+        reasons.append(reason)
+
+    monkeypatch.setattr(engine, "run_task", _flaky_block)
+    monkeypatch.setattr(engine, "review_once", _noop)
+    _gates(monkeypatch, _green(), _green())
+    order = _spy_rechecks(monkeypatch)
+
+    await engine.work("build it", context=context, planner=planner, ledger=ledger)
+
+    assert ledger.get("t2").unblocks == ""
+    assert order == [("t2", engine.LAYA_RERUN), ("t1", "t2")]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.DONE
+    assert ledger.get("t1").rechecks == ("after t2: passed",)
+    assert "blocked" not in reasons, "laya's recovery skipped the planner"

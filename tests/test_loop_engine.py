@@ -3790,6 +3790,43 @@ def test_only_run_task_and_recheck_blocked_write_done():
     assert writers == {"run_task", "recheck_blocked"}
 
 
+def test_only_the_stale_consult_adds_fixes_without_unblocks():
+    """OPEN-296 call 1 (lesson 4): `_recheck_unblocked` reads a task with `fixes`
+    and no `unblocks` as one the stale-failures consult added. That holds only
+    while `ledger.fixing` is opened in exactly two places: in
+    `recover_or_consult`, inside `ledger.unblocking`, so its tasks carry
+    `unblocks`; and at `work()`'s stale consult, outside it."""
+    tree = ast.parse(Path(engine.__file__).read_text(encoding="utf-8"))
+    sites: list[tuple[str, bool]] = []
+
+    def calls(node, name):
+        return (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == name
+        )
+
+    def visit(node, function, unblocking):
+        if calls(node, "fixing"):
+            sites.append((function, unblocking))
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            # A `with` enters its items left to right, so a later item sits
+            # inside an earlier `unblocking`, and the body inside all of them.
+            for item in node.items:
+                visit(item, function, unblocking)
+                unblocking = unblocking or calls(item.context_expr, "unblocking")
+            for child in node.body:
+                visit(child, function, unblocking)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, function, unblocking)
+
+    for function in tree.body:
+        visit(function, getattr(function, "name", "<module>"), False)
+
+    assert sorted(sites) == [("recover_or_consult", True), ("work", False)]
+
+
 async def test_a_recheck_files_the_task_in_memory_when_it_passes(monkeypatch, context):
     calls: list = []
     monkeypatch.setattr(

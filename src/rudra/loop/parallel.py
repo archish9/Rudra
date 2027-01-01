@@ -523,7 +523,9 @@ async def run_parallel_work(
             if context.failure_baseline and not consulted_on_stale:
                 consulted_on_stale = True
                 # OPEN-259 D1 (2026-12-31), as in work(): a task added here
-                # answers for the failures it was shown.
+                # answers for the failures it was shown. A task added here does
+                # not re-check the BLOCKED tasks, as work()'s does (OPEN-296),
+                # because the parallel loop re-checks nothing (OPEN-274).
                 with ledger.fixing(context.failure_baseline):
                     await planner(
                         ledger,

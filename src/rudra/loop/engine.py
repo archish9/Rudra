@@ -1189,8 +1189,10 @@ async def run_task(task: Task, ledger: Ledger, *, context: LoopContext) -> Outco
     began and is not among the failures it was added to fix (`task.fixes`,
     OPEN-259 D1). And in `recheck_blocked`, when a BLOCKED task's re-checked
     gate is judged the same way (OPEN-259 D3). laya's gate re-run, in
-    `recover_or_consult`, calls it; so does `work()`, once a recovery task is
-    DONE, cascading up the `unblocks` chain (`_recheck_unblocked`).
+    `recover_or_consult`, calls it; so does `work()`, through
+    `_recheck_unblocked`: once a recovery task is DONE, cascading up the
+    `unblocks` chain, and once a task the stale-failures consult added is
+    DONE, for every task still BLOCKED (OPEN-296).
     """
     # The run's upgrade intent comes from the user's request, never from this
     # subtask's description, which the planner has rephrased. Fails open.
@@ -1726,9 +1728,10 @@ async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> 
     `recover_or_consult` reads it after a failed re-check. A failed re-check
     leaves `note` as it was; `rechecks` and the NOTICE record it.
 
-    Cascading up the `unblocks` chain (call 12) and saving the ledger are left
-    to the callers: `_recheck_unblocked` cascades and saves after each
-    re-check. On laya's route `recover_or_consult` saves a failed one before it
+    Cascading up the `unblocks` chain (call 12), the stale-consult sweep
+    (OPEN-296) and saving the ledger are left to the callers:
+    `_recheck_unblocked` cascades, sweeps and saves after each re-check. On
+    laya's route `recover_or_consult` saves a failed one before it
     consults, and `work()` saves as soon as `recover_or_consult` returns.
     """
     report = await _verify(task, context)
@@ -1789,27 +1792,47 @@ async def recheck_blocked(task: Task, context: LoopContext, *, trigger: str) -> 
 
 
 async def _recheck_unblocked(done: Task, ledger: Ledger, context: LoopContext) -> None:
-    """Re-check the BLOCKED task `done` was added to unblock, then on up the chain.
+    """Re-check the BLOCKED tasks that `done` going DONE may have recovered.
 
-    OPEN-259 D3 and call 12: a recovery task that becomes DONE by re-check is
-    "a recovery task that passes", so the task it unblocks is re-checked in
-    turn. The walk stops at the first failed re-check, or at an `unblocks`
-    that names no BLOCKED task; each step it climbs past turned one BLOCKED
-    task DONE. The ledger is saved after each re-check (CLAUDE.md §8a shape 2).
+    A task's targets are read when its turn comes. For a task with `unblocks`,
+    a blocked consult's recovery task, the target is the task it names
+    (OPEN-259 D3). For a task with `fixes` and no `unblocks`, it is every task
+    still BLOCKED, in ledger order: the sweep (OPEN-296). In this module only
+    `work()`'s stale-failures consult adds that shape, since it opens the one
+    `ledger.fixing` outside `ledger.unblocking` (call 1); `load` reads both
+    fields back, so a resumed task of that shape sweeps too. Any other task has
+    no target. A target no longer BLOCKED is skipped.
 
-    A `CancelledError` goes through to `work()`, which ends the run as a cancel
-    and writes nothing to either task (call 13).
+    Each target that passes has gone DONE, so its own targets are re-checked in
+    turn (call 12): a recovery task the sweep made DONE walks its chain, and a
+    stale-consult task a re-check made DONE sweeps too (call 4). A task with
+    `unblocks` walks only its own chain and never sweeps, though the blocked
+    consult gave it `fixes` too (call 5). A target that fails is not walked on
+    from: the `unblocks` walk, which has that one target, stops there; the
+    sweep moves on to the next BLOCKED task (call 3).
+
+    The ledger is saved after each re-check (CLAUDE.md §8a shape 2). A
+    `CancelledError` goes through to `work()`, which ends the run as a cancel
+    (call 13): the task being re-checked is left as it was, since
+    `recheck_blocked` awaits its gate before changing anything, and what an
+    earlier re-check wrote is already saved.
     """
-    current = done
-    while current.unblocks:
-        blocked = ledger.get(current.unblocks)
-        if blocked is None or blocked.status is not TaskStatus.BLOCKED:
-            break
-        passed = await recheck_blocked(blocked, context, trigger=current.id)
-        ledger.save(context.paths.ledger_json)
-        if not passed:
-            break
-        current = blocked
+    queue = [done]
+    while queue:
+        current = queue.pop(0)
+        if current.unblocks:
+            targets = [ledger.get(current.unblocks)]
+        elif current.fixes:  # added by the stale-failures consult (OPEN-296)
+            targets = [t for t in ledger.tasks if t.status is TaskStatus.BLOCKED]
+        else:
+            targets = []
+        for blocked in targets:
+            if blocked is None or blocked.status is not TaskStatus.BLOCKED:
+                continue
+            passed = await recheck_blocked(blocked, context, trigger=current.id)
+            ledger.save(context.paths.ledger_json)
+            if passed:
+                queue.append(blocked)
 
 
 async def recover_or_consult(
@@ -2762,14 +2785,16 @@ async def work(
 
     A recovery task that ends DONE re-checks the BLOCKED task it unblocks,
     and on up the `unblocks` chain while each re-check passes (OPEN-259 D3,
-    call 12): after `run_task` returns DONE, and after laya's re-run makes a
-    blocked task DONE in `recover_or_consult`. An escalating re-check leaves
-    its task BLOCKED and the run goes on (call 8). A Ctrl-C during one of the
-    chain's re-checks changes neither task and ends the run as a cancel here
-    (call 13). One during laya's own re-run is not caught here: it reaches the
-    CLI, which ends the run as a cancel, and the task is unchanged because
-    `recheck_blocked` awaits the gate before changing anything. The parallel
-    loop re-checks nothing (loop/parallel.py).
+    call 12). A task the stale-failures consult added that ends DONE
+    re-checks every task still BLOCKED, in ledger order (OPEN-296). Both
+    happen after `run_task` returns DONE, and after laya's re-run makes a
+    blocked task DONE in `recover_or_consult` (`_recheck_unblocked`). An
+    escalating re-check leaves its task BLOCKED and the run goes on (call 8).
+    A Ctrl-C during one of these re-checks changes no task and ends the run
+    as a cancel here (call 13). One during laya's own re-run is not caught
+    here: it reaches the CLI, which ends the run as a cancel, and the task is
+    unchanged because `recheck_blocked` awaits the gate before changing
+    anything. The parallel loop re-checks nothing (loop/parallel.py).
     """
     # The one fork (Task 9a). When the endpoint allows a batch, the project
     # is a clean repo, and the worktree factories are wired (Task 9b), the
@@ -2874,8 +2899,10 @@ async def work(
 
         if outcome is Outcome.DONE:
             # OPEN-259 D3: a recovery task that passes re-checks the task it
-            # unblocks. Outside the `try` above, so a Ctrl-C here writes
-            # "cancelled by the user" over neither task (call 13).
+            # unblocks; OPEN-296: a task the stale-failures consult added
+            # re-checks every task still BLOCKED. Outside the `try` above, so
+            # a Ctrl-C here writes "cancelled by the user" over no task
+            # (call 13).
             try:
                 await _recheck_unblocked(task, ledger, context)
             except asyncio.CancelledError:
@@ -2915,7 +2942,10 @@ async def work(
             ledger.save(context.paths.ledger_json)
             if task.status is TaskStatus.DONE:
                 # laya's re-run made it DONE, which makes it a recovery task
-                # that passes too (call 12), when it has `unblocks`.
+                # that passes too (call 12), when it has `unblocks`; or a task
+                # the stale-failures consult added that went DONE, when it has
+                # `fixes` and no `unblocks`, so it re-checks every task still
+                # BLOCKED (OPEN-296).
                 try:
                     await _recheck_unblocked(task, ledger, context)
                 except asyncio.CancelledError:
