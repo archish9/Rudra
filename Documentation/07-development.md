@@ -61,7 +61,7 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
 ```
 
 ```
-4994 passed, 3 skipped
+5031 passed, 3 skipped
 ```
 
 Two of the skips are live tests, which need a real model — see [below](#testing-against-a-real-model).
