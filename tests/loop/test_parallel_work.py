@@ -664,6 +664,48 @@ async def test_a_parallel_block_hands_on_its_fixes_still_red_on_main(tmp_path: P
     assert given == ("tests/test_a.py:1",)
 
 
+async def test_the_parallel_loop_does_not_recheck_a_blocked_task(tmp_path: Path, monkeypatch):
+    """OPEN-259 D3, the owner's "Serial now, parallel later": a BLOCKED task's
+    work is deleted with its worktree (OPEN-274), so when its recovery task
+    passes in a batch nothing re-checks it."""
+    patch_tail(monkeypatch)
+    rechecks: list[str] = []
+
+    async def recheck(task, context, *, trigger):
+        rechecks.append(task.id)
+        return True
+
+    monkeypatch.setattr(engine, "recheck_blocked", recheck)
+    ctx = build_context(
+        tmp_path,
+        limiter=EndpointLimiter({_CODER_URL: 3}),
+        make_worktree=make_worktree_for(tmp_path),
+        reroot=reroot_fn,
+        run_main_gate=lambda: frozenset(),
+    )
+    ledger = Ledger(
+        tasks=[
+            Task(id="t1", description="a", status=TaskStatus.BLOCKED, note="t1 blocked"),
+            Task(id="t2", description="fix the cause", unblocks="t1"),
+        ]
+    )
+    recorder: list = []
+
+    await run_parallel_work(
+        "do it",
+        context=ctx,
+        planner=FakePlanner(),
+        ledger=ledger,
+        run_task=make_run_task(recorder),
+        git_ops=FakeGit(),
+    )
+
+    assert recorder == ["t2"]
+    assert ledger.get("t2").status is TaskStatus.DONE
+    assert ledger.get("t1").status is TaskStatus.BLOCKED
+    assert rechecks == []
+
+
 def test_task_redo_reasons_and_worktree_roundtrip(tmp_path: Path):
     path = tmp_path / "ledger.json"
     led = Ledger(

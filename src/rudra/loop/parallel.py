@@ -480,6 +480,8 @@ async def run_parallel_work(
     Ctrl-C cancel, and the review/summary tail -- but works a FRONTIER of up
     to effective_fanout PENDING tasks per iteration through run_parallel_batch
     rather than one task through run_task. Returns exactly what work() returns.
+    Unlike work(), it does not re-check a blocked task once its recovery task
+    passes (OPEN-259 D3; see the consult below).
 
     `run_task` and `git_ops` default to the engine's and rudra.git.core, and
     are injected so this is unit-testable with fakes. The engine helpers are
@@ -627,6 +629,11 @@ async def run_parallel_work(
             # is also what that task's worktree context began with (OPEN-274).
             # So its recovery task is told to fix only the part of the blocked
             # task's `fixes` still red in `base`: nothing, for a task with none.
+            # OPEN-259 D3: unlike work(), this loop does not re-check a blocked
+            # task once its recovery task passes, because a BLOCKED task's work
+            # is deleted with its worktree (OPEN-274). Held with OPEN-251 until
+            # parallel mode can run (owner, 2026-12-30: "Serial now, parallel
+            # later").
             await recover_or_consult(
                 task, ledger, request, context=context, planner=planner, can_rerun=False
             )
